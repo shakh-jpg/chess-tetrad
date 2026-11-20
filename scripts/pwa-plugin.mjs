@@ -16,6 +16,9 @@ export function selectPrecache(files) {
     if (/^assets\/tesseract[^/]*\.js$/.test(f)) return false;
     // DjVu decoder (scanned books, coach's tool): cached on first use as well.
     if (/^assets\/djvu_rs_bg-[^/]*\.wasm$/.test(f)) return false;
+    // Square classifier network (coach's tool: diagram and scan recognition): onnxruntime-web
+    // (JS chunk + ~15 MB WASM) and the model are cached when first used.
+    if (/^assets\/ort[^/]*\.(js|wasm|mjs)$/.test(f) || /^assets\/squarenet-[^/]*\.onnx$/.test(f)) return false;
     if (/\.woff$/.test(f)) return false;
     if (/\.woff2$/.test(f)) return /-(latin|cyrillic)-\d00-(normal|italic)|symbols-2-symbols-/.test(f);
     return true;

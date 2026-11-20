@@ -31,6 +31,7 @@
     "@tesseract.js-data/rus": "^1.0.0",
     "djvu-rs": "0.45.0",
     "jszip": "3.10.1",
+    "onnxruntime-web": "1.31.1",
     "pdfjs-dist": "6.5.438",
     "stockfish": "19.0.1",
     "tesseract.js": "^7.0.0"
