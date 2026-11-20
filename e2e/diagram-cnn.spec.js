@@ -50,7 +50,7 @@ test('diagram from a screenshot: network recognizes the board and turns it', asy
 test.describe('without the network', () => {
   // requests of a service worker bypass page.route: block the worker so the model request can fail
   test.use({ serviceWorkers: 'block' });
-    test('diagram from a picture still works when the network cannot be loaded (old classifier)', async ({ page }) => {
+  test('diagram from a picture still works when the network cannot be loaded (old classifier)', async ({ page }) => {
     await page.route(/\.onnx$/, (r) => r.abort());
     const errors = await openApp(page);
     await page.locator('#btn-diagram').click();
@@ -60,6 +60,6 @@ test.describe('without the network', () => {
     await expect(page.locator('#pe-fen')).toHaveValue(/^[1-8pnbrqkPNBRQK/]+ w /);
     const used = await page.evaluate(() => performance.getEntriesByName('tetrad:recognize').map((e) => e.detail && e.detail.cnn));
     expect(used).toEqual([false]); // the old classifier did the work
-  expect(errors).toEqual([]);
+    expect(errors).toEqual([]);
   });
 });
