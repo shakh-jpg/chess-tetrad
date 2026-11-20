@@ -7,7 +7,7 @@ import { toast, openModal } from './dialogs.js';
 import { S } from './state.js';
 import { Store } from '../storage/store.js';
 import { Samples } from '../recognition/samples.js';
-import { Recog } from '../recognition/recog.js';
+import { recognizePicture } from '../scan/recognize.js';
 import { fenToMap, mapToFen } from '../board/position.js';
 import { boardSVG, sqFromEvent, pieceIcon } from '../board/svg.js';
 import { openPdf } from '../pdf-import/files.js';
@@ -124,7 +124,7 @@ export function createEditorDialog(ctx) {
       '<p class="hint-note">Загрузите картинку или PDF, затем обведите на странице только доску 8×8 без рамки и подписей. Распознавание приблизительное, результат всегда можно поправить.</p>' +
       '<div class="dg-bar"><label class="btn"><input id="dg-file" type="file" accept="image/*,.pdf" hidden>Выбрать файл</label>' +
       '<span class="dg-pg" id="dg-pg" hidden><button class="btn" id="dg-prev">‹</button> <span id="dg-pgn"></span> <button class="btn" id="dg-next">›</button></span>' +
-      '<label class="chk"><input type="checkbox" id="dg-flip"> Диаграмма повёрнута (чёрные внизу)</label></div>' +
+      '<label class="fld">Внизу<select id="dg-orient"><option value="auto">определить сама</option><option value="w">белые</option><option value="b">чёрные (доска повёрнута)</option></select></label></div>' +
       '<div class="dg-bar"><label class="fld grow">Набор образцов (книга)<input id="dg-prof" list="dg-profs" type="text" placeholder="Например: Завлечение" autocomplete="off"></label>' +
       '<datalist id="dg-profs">' + Samples.names().map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>' +
       '<span class="hint-note" id="dg-prof-info"></span><button class="btn" id="dg-prof-reset" hidden>Сбросить образцы</button></div>' +
@@ -202,7 +202,10 @@ export function createEditorDialog(ctx) {
       status.className = 'status'; status.textContent = 'Распознаю…';
       try {
         if (document.fonts && document.fonts.load) { try { await document.fonts.load('48px "Noto Sans Symbols 2"', '♚'); } catch (e) {} }
-        var flip = $('#dg-flip', m.el).checked, prof = profIn.value.trim(), res = Recog.recognize(D.cv, D.rect, flip, prof ? Samples.list(prof) : null), cells = {}, low = {};
+        var prof = profIn.value.trim();
+        var rd = await recognizePicture(D.cv, D.rect, $('#dg-orient', m.el).value, prof ? { old: Samples.list(prof), nn: Samples.nnList(prof) } : null);
+        var res = rd.squares, cells = {}, low = {};
+        if (rd.autoFlipped) toast('Похоже, доска повёрнута (чёрные внизу) — позиция развёрнута. Если это не так, выберите «Внизу: белые».');
         res.forEach(function (r) { if (r.p) { cells[r.sq] = r.p; if (r.conf < 0.1) low[r.sq] = 1; } });
         var cs = ''; if (cells.e1 === 'wK') { if (cells.h1 === 'wR') cs += 'K'; if (cells.a1 === 'wR') cs += 'Q'; } if (cells.e8 === 'bK') { if (cells.h8 === 'bR') cs += 'k'; if (cells.a8 === 'bR') cs += 'q'; }
         var fen = mapToFen(cells, 'w', cs || '-');

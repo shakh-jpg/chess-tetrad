@@ -4,6 +4,8 @@
 import { Recog } from '../recognition/recog.js';
 import { mapToFen } from '../board/position.js';
 import { Chess } from '../core/chess.js';
+import { cnnClassify } from '../recognition/cnn.js';
+import { squareFromProbs, blendWithSamples, confFromMargin, unit, detectFlip, LOW_MARGIN } from './cnn-post.js';
 
 /** Copies a rectangle of grayscale pixels to a canvas (the recognizer works on canvases). */
 export function grayToCanvas(g, r) {
@@ -232,7 +234,9 @@ export function applyChessRules(out) {
     if (kings.length === 1) return;
     var pool = kings.length ? kings : mine;
     if (!pool.length) return;
-    var king = pool.slice().sort(function (a, b) { return kingScore(b) - kingScore(a); })[0];
+    // ties (the network often gives two squares "king" as their best class): the higher king score wins
+    var kAbs = function (x) { return (x.scores || {}).K || 0; };
+    var king = pool.slice().sort(function (a, b) { return kingScore(b) - kingScore(a) || kAbs(b) - kAbs(a); })[0];
     // no king read: promote a piece only when "king" is a close second for it. Book illustrations
     // without kings exist (pawn structures); then the position stays "no king" and goes to review.
     if (!kings.length && kingScore(king) < KING_GAP) return;
@@ -246,16 +250,111 @@ export function applyChessRules(out) {
 }
 
 /**
+ * Network version of recognizeSquares (recognition/cnn.js): the same output format, plus the
+ * network features of each square (emb) for learning the book. The book's corrected squares
+ * (nn: [{p, e}]) are used as nearest neighbours. Null when the network is unavailable.
+ * @param {{row:number,col:number,gray:Uint8Array}[]} squares from boardSquares/canvasSquares
+ * @param {{p: string|null, e: number[]}[]|null} [nn] @param {boolean} [flipped] Black at the bottom
+ */
+export async function recognizeSquaresCnn(squares, nn, flipped) {
+  var res = await cnnClassify(squares.map(function (s) { return s.gray; }));
+  if (!res) return null;
+  return { squares: squaresFromCnn(squares, res, nn, flipped), cnn: true, res: res };
+}
+
+/** Squares from the network output (sync: the orientation can be changed without running it again). */
+export function squaresFromCnn(squares, res, nn, flipped) {
+  var out = squares.map(function (s, i) {
+    var sq = flipped ? 'abcdefgh'[7 - s.col] + (s.row + 1) : 'abcdefgh'[s.col] + (8 - s.row);
+    var x = /** @type {any} */ (squareFromProbs(sq, blendWithSamples(res[i].probs, res[i].emb, nn || null)));
+    x.conf = x.p ? confFromMargin(x.margin) : 1;
+    x.row = s.row; x.col = s.col;
+    x.emb = Array.from(unit(res[i].emb), function (v) { return Math.round(v * 1000) / 1000; });
+    return x;
+  });
+  applyChessRules(out);
+  return out;
+}
+
+/** Same squares as Recog.recognize cuts from a canvas or image (the "diagram from a picture" dialog). */
+export function canvasSquares(src, rect) {
+  var work = document.createElement('canvas'); work.width = work.height = S * 8;
+  var ctx = work.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, S * 8, S * 8);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(src, rect.x, rect.y, rect.w, rect.h, 0, 0, S * 8, S * 8);
+  var data = ctx.getImageData(0, 0, S * 8, S * 8).data, W = S * 8, out = [];
+  for (var row = 0; row < 8; row++) for (var col = 0; col < 8; col++) {
+    var gray = new Uint8Array(S * S);
+    for (var y = 0; y < S; y++) for (var x = 0; x < S; x++) {
+      var o = ((row * S + y) * W + col * S + x) * 4;
+      gray[y * S + x] = (0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2]) | 0;
+    }
+    out.push({ row: row, col: col, gray: gray });
+  }
+  work.width = work.height = 0;
+  return out;
+}
+
+/**
+ * A board selected on a picture (screenshot, photo of a page). orient: 'w' White at the bottom,
+ * 'b' Black at the bottom, 'auto' decided from the pawns (cnn-post.js detectFlip; White at the
+ * bottom when unsure). Network first, the old classifier when it is unavailable.
+ * @param {{old?: any[], nn?: any[]}|null} samples of the chosen book
+ * @returns {Promise<{squares: any[], flipped: boolean, autoFlipped: boolean, cnn: boolean}>}
+ */
+export async function recognizePicture(src, rect, orient, samples) {
+  var t0 = now(), s = samples || {}, flip = orient === 'b', auto = orient === 'auto' || !orient;
+  var squares = canvasSquares(src, rect);
+  var rs = await recognizeSquaresCnn(squares, s.nn || null, flip);
+  var out, cnn = !!rs;
+  if (rs) out = rs.squares;
+  else out = Recog.recognize(src, rect, flip, s.old && s.old.length ? s.old : null);
+  var autoFlipped = false;
+  if (auto) {
+    var rows = out.map(function (x) { return { row: 8 - Number(x.sq[1]), p: x.p }; }); // not flipped: rank 8 is row 0
+    if (detectFlip(rows) === true) {
+      autoFlipped = true; flip = true;
+      out = rs ? squaresFromCnn(squares, rs.res, s.nn || null, true) : Recog.recognize(src, rect, true, s.old && s.old.length ? s.old : null);
+    }
+  }
+  timing(t0, cnn);
+  return { squares: out, flipped: flip, autoFlipped: autoFlipped, cnn: cnn };
+}
+
+// Recognition time of a board, visible in the browser's performance timeline ("tetrad:recognize").
+function now() { return typeof performance !== 'undefined' ? performance.now() : 0; }
+function timing(t0, cnn) {
+  try { if (typeof performance !== 'undefined' && performance.measure) performance.measure('tetrad:recognize', { start: t0, detail: { cnn: cnn } }); } catch (e) { /* not supported */ }
+}
+
+/**
+ * Board of a scanned page: the network when it is available, otherwise the old classifier.
+ * @param samples {old: learned samples or null, nn: corrected squares or null} of this book
+ */
+export async function recognizeBoardAuto(g, board, marker, samples) {
+  var t0 = now(), s = samples || {}, out;
+  var rs = await recognizeSquaresCnn(boardSquares(g, board.inner), s.nn || null, false);
+  out = rs ? boardResult(rs.squares, marker, true) : recognizeBoard(g, board, marker, s.old && s.old.length ? s.old : null);
+  timing(t0, !!rs);
+  return out;
+}
+
+/**
  * @param g grayscale page, @param board from findBoards, @param marker from readMarker (or null),
  * @param samples learned piece samples of this book (or null)
  */
 export function recognizeBoard(g, board, marker, samples) {
-  var r = board.inner;
-  var rs = recognizeSquares(g, r, samples), res = rs.squares;
+  return boardResult(recognizeSquares(g, board.inner, samples).squares, marker, false);
+}
+
+function boardResult(res, marker, cnn) {
   var cells = {}, low = {}, lowCount = 0, confSum = 0, nPieces = 0;
   res.forEach(function (c) {
     if (c.p) { cells[c.sq] = c.p; nPieces++; confSum += Math.max(0, Math.min(1, c.conf)); }
     if (c.p && c.conf < 0.1) { low[c.sq] = 1; lowCount++; }
+    // the network can also be unsure that a square is empty (a faint or unusual piece)
+    else if (cnn && !c.p && c.margin < LOW_MARGIN) { low[c.sq] = 1; lowCount++; }
   });
   var side = marker ? marker.side : 'w';
   var problems = positionProblems(cells, side);
@@ -263,6 +362,7 @@ export function recognizeBoard(g, board, marker, samples) {
     fen: mapToFen(cells, side, castlingFrom(cells)), cells: cells, low: low, lowCount: lowCount,
     side: side, sideKnown: !!marker, task: !!(marker && marker.task),
     problems: problems, valid: !problems.length, pieces: nPieces, conf: nPieces ? confSum / nPieces : 0,
-    raw: res // per-square features, used to learn samples after the coach corrects the board
+    raw: res, // per-square features, used to learn samples after the coach corrects the board
+    cnn: !!cnn // recognized by the network (false: the old classifier)
   };
 }

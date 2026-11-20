@@ -4,7 +4,7 @@
 //  - board: the inner board at 48 px per square (PNG), so it can be recognized again with the
 //    book's learned samples after the coach corrects a few boards (stage D).
 import { findBoards, readMarker } from './boards.js';
-import { recognizeBoard, recognizeSquares, grayToCanvas } from './recognize.js';
+import { recognizeBoardAuto, recognizeSquares, recognizeSquaresCnn, boardSquares, grayToCanvas } from './recognize.js';
 import { altsFrom } from './review.js';
 import { readMoves, readPageMoves, tokenize, toMovetext, diagramNumber } from './moves.js';
 import { ocrPage } from './ocr.js';
@@ -62,12 +62,13 @@ export function movesFor(fen, text, sideKnown) {
 export async function processScanPage(img, page, file, opts) {
   var boards = findBoards(img);
   if (boards.length) await recogFontReady();
-  var samples = Samples.list(profileName(file));
+  var prof = profileName(file), samples = { old: Samples.list(prof), nn: Samples.nnList(prof) };
   var ocr = null;
   if (boards.length && opts && opts.ocr) ocr = await ocrPage(img, boards);
-  var out = boards.map(function (b, k) {
-    var mk = readMarker(img, b);
-    var rec = recognizeBoard(img, b, mk, samples.length ? samples : null);
+  var out = [];
+  for (var k = 0; k < boards.length; k++) {
+    var b = boards[k], mk = readMarker(img, b);
+    var rec = await recognizeBoardAuto(img, b, mk, samples);
     var r = {
       id: page + ':' + k, page: page, index: k,
       fen: rec.fen, side: rec.side, sideKnown: rec.sideKnown, task: rec.task,
@@ -83,8 +84,8 @@ export async function processScanPage(img, page, file, opts) {
       // the text of the moves is kept with the images (scan-store): moves are found again after the coach fixes the board
       r.text = ocr.moves || ocr.text;
     }
-    return r;
-  });
+    out.push(r);
+  }
   if (ocr) {
     // all diagrams of the page at once: a stretch of moves belongs to one diagram only.
     // Without a □/■ marker the side to move comes from the moves (movesFor tries both).
@@ -119,18 +120,24 @@ export function grayFromUrl(url) {
 }
 function wholeBoard(g) { return { x: 0, y: 0, w: g.width, h: g.height }; }
 
-/** Remembers the pieces of a corrected board as samples of the book. @returns {Promise<number>} samples added */
+/**
+ * Remembers the pieces of a corrected board as samples of the book: network features (when the
+ * network is available) and the shape features of the old classifier (its fallback).
+ * @returns {Promise<number>} samples added
+ */
 export async function learnBoard(profile, boardUrl, cells) {
   await recogFontReady();
-  var g = await grayFromUrl(boardUrl);
-  return Samples.learn(profile, null, cells, recognizeSquares(g, wholeBoard(g), null).squares);
+  var g = await grayFromUrl(boardUrl), whole = wholeBoard(g);
+  var cnn = await recognizeSquaresCnn(boardSquares(g, whole), null, false);
+  var added = cnn ? Samples.learn(profile, null, cells, cnn.squares) : 0;
+  return added + Samples.learn(profile, null, cells, recognizeSquares(g, whole, null).squares);
 }
 
 /** Recognizes a stored board again with the book's samples; returns the fields to update. */
 export async function recognizeAgain(result, boardUrl, profile) {
   await recogFontReady();
-  var g = await grayFromUrl(boardUrl), samples = Samples.list(profile);
-  var rec = recognizeBoard(g, { inner: wholeBoard(g) }, { side: result.side, task: result.task }, samples.length ? samples : null);
+  var g = await grayFromUrl(boardUrl), samples = { old: Samples.list(profile), nn: Samples.nnList(profile) };
+  var rec = await recognizeBoardAuto(g, { inner: wholeBoard(g) }, { side: result.side, task: result.task }, samples);
   return { fen: rec.fen, valid: rec.valid, problems: rec.problems, low: Object.keys(rec.low), conf: Math.round(rec.conf * 1000) / 1000, alts: altsFrom(rec.raw) };
 }
 
