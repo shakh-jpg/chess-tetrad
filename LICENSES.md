@@ -20,6 +20,8 @@ It ships the Stockfish chess engine (GPL-3.0), so the whole app is open source.
 | IBM Plex Sans, IBM Plex Mono (via @fontsource) | 5.3.0 | SIL Open Font License 1.1 | Bundled font files (no Google Fonts requests). |
 | Literata (via @fontsource) | 5.3.0 | SIL Open Font License 1.1 | Bundled font files. |
 | Noto Sans Symbols 2, "symbols" subset (via @fontsource) | 5.3.0 | SIL Open Font License 1.1 | Bundled; chess glyphs for figurine notation and diagram recognition. |
+| onnxruntime-web (Microsoft) — WASM build, `onnxruntime-web/wasm` | 1.31.1 | MIT | Runs the square classifier network. Bundled as a lazy chunk + `.wasm` (~15 MB, coach's tool: diagram and scan recognition); loaded on the first recognition and cached then, not in the first offline download. |
+| SquareNet square classifier (`src/recognition/model/squarenet.onnx`) | trained 2026-11-21 | GPL-3.0-or-later (part of this app) | Our own small CNN, trained only on synthetic boards drawn by `ml/synth.py` (see `ml/README.md`). Its training images used the free piece sets listed below; they are not shipped. |
 
 Nothing is loaded from a CDN any more (stage 2): engine, fonts, pdf.js and JSZip are all served by the app and cached for offline use.
 
@@ -32,6 +34,33 @@ Nothing is loaded from a CDN any more (stage 2): engine, fonts, pdf.js and JSZip
 | fake-indexeddb (storage tests) | Apache-2.0 |
 | @electric-sql/pglite (runs the SQL migration and RLS tests in Postgres/WASM) | Apache-2.0 (Postgres itself: PostgreSQL License) |
 | @resvg/resvg-js (renders the PNG icons once, `npm run icons`) | MPL-2.0 |
+| PyTorch (CPU build), onnx, onnxruntime (Python) — training and export of SquareNet in `ml/` | BSD-3-Clause, Apache-2.0, MIT |
+| python-chess (random legal games for the synthetic positions) | GPL-3.0-or-later |
+| NumPy, Pillow, Matplotlib (training data and the tutorial notebook) | BSD-3-Clause, MIT-CMU (HPND), Matplotlib License (PSF-style) |
+| @napi-rs/canvas (renders the Noto chess glyphs and coordinate glyphs for training, `ml/tools/render_assets.mjs`; already a dependency of pdfjs-dist) | MIT |
+
+## Training data of the square classifier (not shipped, not in the repository)
+
+`python -I ml/tools/fetch_pieces.py` downloads piece sets from the official Lichess repository
+(github.com/lichess-org/lila, `public/piece/*`) into `ml/data/` (ignored by git). Only sets that
+lila's `COPYING.md` lists under **"Exceptions (free)"** with a free licence are used:
+
+| Set | Author | License (lila COPYING.md) |
+|---|---|---|
+| cburnett | Colin M.L. Burnett | GPL-2.0-or-later |
+| merida | Armando Hernandez Marroquin | GPL-2.0-or-later |
+| chessnut | Alexis Luengas | Apache-2.0 |
+| fantasy, spatial, celtic | Maurizio Monge | MIT |
+| pirouetti | pirouetti | AGPL-3.0-or-later |
+| mpchess | Maxime Chupin | GPL-3.0-or-later |
+| firi | James Faure | CC BY 4.0 |
+| rhosgfx | RhosGFX | CC0 1.0 |
+
+Not used: sets under non-commercial licences (CC BY-NC-SA: horsey, california, maestro, staunty, …), sets listed as
+non-free (alpha, leipzig, companion, chess7, …), `mono` (one colour for both sides), and the novelty sets letter / pixel / shapes / kiwen-suwi.
+Also used: the chess glyphs of Noto Sans Symbols 2 and the coordinate glyphs of IBM Plex Sans and Literata (all SIL OFL 1.1, already bundled).
+The rendered training pictures are used only to train the network and are not distributed. No pages of books are used for training;
+hand-labelled diagrams from the coach's books are used only to measure the quality, locally (`local-e2e/`, not committed).
 
 ## Content
 
