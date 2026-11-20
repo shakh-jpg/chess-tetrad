@@ -22,3 +22,9 @@ public/pdfjs/
 test-results/
 playwright-report/
 public/ocr/
+
+# ML: downloaded piece sets, rendered assets, synthetic datasets and training runs are not committed
+ml/data/
+ml/runs/
+ml/**/__pycache__/
+ml/.ipynb_checkpoints/

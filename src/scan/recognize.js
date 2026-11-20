@@ -147,7 +147,7 @@ export function analyseHatched(gray, win) {
 }
 
 /** Cuts the board into 8x8 squares of S x S gray pixels (via a canvas, as the old recognizer did). */
-function boardSquares(g, r) {
+export function boardSquares(g, r) {
   var src = grayToCanvas(g, r), work = document.createElement('canvas');
   work.width = work.height = S * 8;
   var ctx = work.getContext('2d', { willReadFrequently: true });
