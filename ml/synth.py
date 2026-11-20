@@ -39,6 +39,10 @@ APP_THEMES = [  # (light, dark) square colours of common apps and sites
     ((240, 240, 240), (160, 160, 160)), ((234, 233, 210), (75, 115, 153)), ((243, 219, 180), (170, 120, 80)),
     ((208, 220, 232), (90, 110, 140)), ((230, 213, 238), (150, 110, 170)), ((250, 250, 250), (200, 200, 200)),
 ]
+# Experiment of 21.11 (model v2): bold/thin strokes and pieces that let the hatching through.
+# Not better on the real boards (557 -> 556 of 564 pieces, twice as many orange squares), so the
+# shipped model (v1) is trained without it. Off = exactly the v1 generator (same random numbers).
+EXTRA_STYLES = False
 HIGHLIGHTS = [(246, 246, 105), (205, 210, 106), (170, 162, 58), (155, 199, 0), (130, 151, 105), (100, 170, 230)]
 
 _piece_cache = {}
@@ -122,12 +126,25 @@ def hatch_layer(rng, h, w, cell):
     return np.clip(r - np.sqrt(fx * fx + fy * fy) + 0.5, 0, 1), 'dots'
 
 
-def paste_piece(canvas, rng, set_name, piece, x0, y0, cell, look, halo, shape):
-    """Alpha-composites a piece onto an RGB float canvas (0..1). shape = (scale, stretch, dy)."""
+def paste_piece(canvas, rng, set_name, piece, x0, y0, cell, look, halo, shape, style=None):
+    """Alpha-composites a piece onto an RGB float canvas (0..1). shape = (scale, stretch, dy).
+    style: weight -1 thin / 0 / +1 bold strokes (other fonts of books); see: 0..1, the white inside
+    of a piece lets the hatching through (some old books print pieces over the hatched square)."""
     scale, stretch, dy = shape
+    style = style or {}
     pw = max(4, int(round(cell * scale * stretch)))
     ph = max(4, int(round(cell * scale)))
     im = piece_rgba(set_name, piece).resize((pw, ph), Image.LANCZOS)
+    weight = style.get('weight', 0)
+    if weight and ph >= 26:
+        rgb_im, al = im.convert('RGB'), im.getchannel('A')
+        if weight > 0:  # bold: ink spreads inside the piece, the outline grows a little outside
+            rgb_im = rgb_im.filter(ImageFilter.MinFilter(3))
+            al = al.filter(ImageFilter.MaxFilter(3))
+        else:
+            rgb_im = rgb_im.filter(ImageFilter.MaxFilter(3))
+        im = rgb_im.convert('RGBA')
+        im.putalpha(al)
     a = np.asarray(im, np.float32) / 255.0
     px = int(round(x0 + (cell - pw) / 2 + rng.uniform(-0.03, 0.03) * cell))
     py = int(round(y0 + (cell - ph) / 2 + dy * cell))
@@ -147,6 +164,9 @@ def paste_piece(canvas, rng, set_name, piece, x0, y0, cell, look, halo, shape):
         g = rgb.mean(axis=2, keepdims=True)
         g = np.where(g > rng.uniform(0.45, 0.7), 1.0, 0.0) if rng.random() < 0.6 else g
         rgb = np.repeat(g, 3, axis=2)
+        see = style.get('see', 0)
+        if see and halo == 0:
+            alpha = alpha * np.where(g > 0.5, 1 - see, 1.0)
     canvas[sy0:sy1, sx0:sx1] = canvas[sy0:sy1, sx0:sx1] * (1 - alpha) + rgb * alpha
 
 
@@ -238,13 +258,17 @@ def draw_board(rng, position, look):
     stretch = rng.uniform(0.88, 1.12)
     dy = rng.uniform(-0.06, 0.06)
     halo = rng.choice([0, 0, 1, 1, 2, 3]) if look == 'book' else 0
+    style = None
+    if EXTRA_STYLES:
+        style = {'weight': rng.choice([-1, 0, 0, 0, 1, 1]) if look == 'book' else 0,
+                 'see': rng.uniform(0.4, 1.0) if look == 'book' and halo == 0 and rng.random() < 0.35 else 0}
     for idx, p in position.items():
         r, c = divmod(idx, 8)
         sname = set_name if rng.random() < 0.8 else set2
         if look == 'app' and sname == 'pirouetti' and light.mean() > 0.92:
             sname = 'cburnett'  # no outline: white pieces vanish on a white square
         jit = (scale * rng.uniform(0.96, 1.04), stretch, dy + rng.uniform(-0.02, 0.02))
-        paste_piece(img, rng, sname, p, x0 + c * cell, y0 + r * cell, cell, look, halo, jit)
+        paste_piece(img, rng, sname, p, x0 + c * cell, y0 + r * cell, cell, look, halo, jit, style)
     # coordinates inside the corner of edge squares (apps; some books print them outside the board)
     if look == 'app' and rng.random() < 0.7:
         font = rng.choice(['PlexBold', 'Plex', 'Literata'])
