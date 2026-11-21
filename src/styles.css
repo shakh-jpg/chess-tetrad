@@ -375,3 +375,9 @@ svg.bd.shake { animation: shake .3s; }
 .cv-report-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font: 13px/1.5 var(--f-ui); max-height: 40vh; overflow: auto; }
 .cv-report textarea { width: 100%; font-size: 16px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); resize: vertical; }
 a.btn { text-decoration: none; color: inherit; }
+.cv-tips { border-color: var(--accent); background: var(--accent-soft); }
+.cv-tips-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cv-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.cv-steps li { display: flex; gap: 10px; align-items: flex-start; }
+.cv-step-n { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-weight: 600; font-size: 13px; }
+.cv-steps li.done .cv-step-n { background: var(--good); color: #fff; }

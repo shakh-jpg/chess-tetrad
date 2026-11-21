@@ -10,6 +10,7 @@ import { setFromBook, isRemoteBook } from '../sync/model.js';
 import { coachStats, studentStats } from '../coach/stats.js';
 import { groupHTML, studentRowHTML, studentDetailHTML } from './coach-view.js';
 import { renderParentReport } from './coach-report.js';
+import { tipsSteps, tipsHTML, TIPS_KEY, LESSON_FLAG } from './coach-tips.js';
 import { makeCloudBackup, parseCloudBackup, backupToData, backupSetsToBooks } from '../coach/backup.js';
 import { countLabel } from './plural.js';
 
@@ -237,12 +238,15 @@ export function initAccount(ctx) {
     var data = got.data, missing = data.missing || [];
     var st = coachStats(data, Date.now());
     var noAttempts = missing.indexOf('attempts') >= 0, noConsent = missing.indexOf('consent') >= 0;
+    var tipsHidden = !!(ctx.lsGet(TIPS_KEY, {}) || {}).hidden;
     var p = (sync && sync.state.profile) || {};
     var off = got.offline ? ' disabled' : '';
     body.innerHTML = '<p class="status good">Вы тренер' + (p.display_name ? ': ' + esc(p.display_name) : '') + '.</p>' +
       (got.offline ? '<p class="status warn">Нет связи с облаком. Показаны данные, загруженные ' + esc(new Date(got.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) + '. Добавлять учеников и назначать наборы можно, когда появится интернет.</p>' : '') +
+      (tipsHidden ? '' : tipsHTML(tipsSteps(data, { lessonStarted: !!ctx.lsGet(LESSON_FLAG, 0) }))) +
       '<div class="seg wrap"><button class="btn primary" id="acc-add"' + off + '>Добавить ученика</button><button class="btn" id="acc-assign"' + (data.students.length && !got.offline ? '' : ' disabled') + '>Назначить набор</button><button class="btn" id="acc-refresh">Обновить</button><button class="btn" id="acc-out"' + off + '>Выйти</button></div>' +
-      '<div class="seg wrap"><button class="btn" id="acc-backup"' + off + '>Скачать копию облака</button><button class="btn" id="acc-restore">Открыть копию облака</button><a class="btn" href="' + RULES_URL + '" target="_blank" rel="noopener">Правила и данные</a></div>' +
+      '<div class="seg wrap"><button class="btn" id="acc-backup"' + off + '>Скачать копию облака</button><button class="btn" id="acc-restore">Открыть копию облака</button><a class="btn" href="' + RULES_URL + '" target="_blank" rel="noopener">Правила и данные</a>' +
+      (tipsHidden ? '<button class="btn" id="cv-tips-show">Показать подсказки снова</button>' : '') + '</div>' +
       '<div id="acc-panel"></div>' +
       groupHTML(st, { noAttempts: noAttempts }) +
       '<h4>Ученики</h4>' + (st.students.length ? '<div class="acc-list">' + st.students.map(function (s) {
@@ -251,6 +255,9 @@ export function initAccount(ctx) {
       }).join('') + '</div>' : '<p class="empty-note">Учеников пока нет.</p>') +
       '<p class="hint-note">«Статистика» — решено и не решено по наборам, ошибки, что пора повторить, занятия по дням. «Новый код» нужен, если ученик сменил телефон или потерял код. Код одноразовый и действует 7 дней. «Удалить» стирает ученика и весь его прогресс из облака.</p>';
     var panel = body.querySelector('#acc-panel');
+    var tipsClose = body.querySelector('#cv-tips-close'), tipsShow = body.querySelector('#cv-tips-show');
+    if (tipsClose) tipsClose.addEventListener('click', function () { ctx.lsSet(TIPS_KEY, { hidden: true }); renderCoach(m, body, got); });
+    if (tipsShow) tipsShow.addEventListener('click', function () { ctx.lsSet(TIPS_KEY, { hidden: false }); renderCoach(m, body, got); });
     body.querySelector('#acc-refresh').addEventListener('click', function () { renderCoach(m, body); });
     body.querySelector('#acc-out').addEventListener('click', async function () {
       await api.signOut(); ctx.lsSet('st.cloud', false);

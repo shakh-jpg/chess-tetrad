@@ -148,6 +148,7 @@ export function createLive(ctx) {
         var r = await backend.startLesson(ids);
         if (!r || !r.ok) { st.className = 'status bad'; st.textContent = r && r.error === 'not_found' ? 'Ученик не найден. Обновите список.' : 'Не удалось начать урок.'; go.disabled = false; return; }
         m.close();
+        lsSet('st.tips.lesson', Date.now()); // the coach's «first steps» list ticks «Начать урок»
         await beginCoach(r.lesson_id);
         toast('Урок начат. Приглашённые ученики увидят «Присоединиться».');
       } catch (e) {
