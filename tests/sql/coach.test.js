@@ -10,7 +10,7 @@ const SHIM = read('./supabase-shim.sql');
 const RT = read('./realtime-shim.sql');
 const MIG = (n) => read('../../supabase/migrations/' + n);
 const EARLIER = ['20261114000001_init.sql', '20261116000001_student_password.sql', '20261118000001_live_lessons.sql'];
-const STAGE6 = ['20261122000001_attempts.sql', '20261122000002_parent_consent.sql'];
+const STAGE6 = ['20261122000001_attempts.sql', '20261122000002_parent_consent.sql', '20261122000003_cleanup.sql'];
 
 const U = {
   coach: { sub: '00000000-0000-4000-8000-0000000000c1', email: 'coach@example.com' },
@@ -154,5 +154,67 @@ describe('parent consent', () => {
       where n.nspname = 'public' and p.prosecdef and p.proname in ('push_attempts', 'create_student', 'set_parent_consent', 'cleanup_abandoned')`)).rows;
     expect(r.length).toBeGreaterThanOrEqual(4);
     for (const f of r) expect((f.proconfig || []).join(',')).toMatch(/search_path=("")?$/);
+  });
+});
+
+describe('cleanup of abandoned anonymous accounts', () => {
+  const OLD = { // anonymous users made "old" directly in the database
+    gone: { sub: '00000000-0000-4000-8000-000000000041', is_anonymous: true },    // student, not seen for 200 days
+    recent: { sub: '00000000-0000-4000-8000-000000000042', is_anonymous: true },  // student, seen 10 days ago
+    lost: { sub: '00000000-0000-4000-8000-000000000043', is_anonymous: true },    // never became a student, 8 days old
+    fresh: { sub: '00000000-0000-4000-8000-000000000044', is_anonymous: true }    // never became a student, 2 days old
+  };
+  let sGone, sRecent;
+  const users = async () => (await db.query('select id from auth.users')).rows.map((r) => r.id);
+  beforeAll(async () => {
+    for (const u of Object.values(OLD)) await db.query('insert into auth.users (id, is_anonymous) values ($1, true)', [u.sub]);
+    sGone = await student(U.coach, OLD.gone, 'Давно');
+    sRecent = await student(U.coach, OLD.recent, 'Недавно');
+    await db.query("update public.students set last_seen_at = now() - interval '200 days', bound_at = now() - interval '300 days' where id = $1", [sGone]);
+    await db.query("update public.students set last_seen_at = now() - interval '10 days' where id = $1", [sRecent]);
+    await db.query("update auth.users set created_at = now() - interval '400 days' where id in ($1, $2)", [OLD.gone.sub, OLD.recent.sub]);
+    await db.query("update auth.users set created_at = now() - interval '8 days' where id = $1", [OLD.lost.sub]);
+    await db.query("update auth.users set created_at = now() - interval '2 days' where id = $1", [OLD.fresh.sub]);
+    await db.query("update auth.users set created_at = now() - interval '900 days' where id = $1", [U.coach.sub]); // old coach: never touched
+    await db.query("insert into public.redeem_attempts (user_id, at, ok) values ($1, now() - interval '40 days', false), ($1, now(), false)", [OLD.lost.sub]);
+    await db.query("insert into public.attempts (id, student_id, item_id, result, at) values ($1, $2, $3, 'clean', now() - interval '500 days')", [A(90), s1, item1]);
+  });
+  it('nobody can call it through the API', async () => {
+    await expect(as(U.coach, 'select public.cleanup_abandoned()')).rejects.toThrow(/permission denied/);
+    await expect(as(U.st1, 'select public.cleanup_abandoned()')).rejects.toThrow(/permission denied/);
+    await expect(as(null, 'select public.cleanup_abandoned()')).rejects.toThrow(/permission denied/);
+  });
+  it('guards against a typo that would sign out everybody', async () => {
+    await expect(db.query('select public.cleanup_abandoned(1)')).rejects.toThrow(/at least 30/);
+    await expect(db.query('select public.cleanup_abandoned(180, 0)')).rejects.toThrow(/at least 1/);
+  });
+  it('dry run only counts', async () => {
+    const before = await users();
+    const r = (await db.query('select public.cleanup_abandoned(p_dry_run => true) as r')).rows[0].r;
+    expect(r).toMatchObject({ dry_run: true, inactive_student_devices: 1, unbound_anonymous_users: 1, old_code_tries: 1, old_attempts: 1 });
+    expect(await users()).toEqual(before);
+  });
+  it('deletes the device of a long-inactive student (the student and progress stay) and old unbound anonymous users', async () => {
+    const r = (await db.query('select public.cleanup_abandoned() as r')).rows[0].r;
+    expect(r).toMatchObject({ dry_run: false, inactive_student_devices: 1, unbound_anonymous_users: 1 });
+    const left = await users();
+    expect(left).not.toContain(OLD.gone.sub);
+    expect(left).not.toContain(OLD.lost.sub);
+    for (const u of [OLD.recent, OLD.fresh, U.coach, U.coach2, U.st1, U.st2, U.other]) expect(left).toContain(u.sub);
+    const g = (await db.query('select nick, user_id from public.students where id = $1', [sGone])).rows[0];
+    expect(g).toEqual({ nick: 'Давно', user_id: null }); // the coach keeps the student
+    expect((await db.query("select count(*)::int n from public.redeem_attempts where at < now() - interval '30 days'")).rows[0].n).toBe(0);
+    expect((await db.query('select count(*)::int n from public.attempts where id = $1', [A(90)])).rows[0].n).toBe(0);
+    expect((await db.query('select count(*)::int n from public.attempts')).rows[0].n).toBeGreaterThan(0); // recent attempts stay
+  });
+  it('the student signs in again with a new code: progress is still there', async () => {
+    const re = await rpc(U.coach, 'reissue_invite', { p_student_id: sGone });
+    const back = { sub: '00000000-0000-4000-8000-000000000045', is_anonymous: true };
+    await db.query('insert into auth.users (id, is_anonymous) values ($1, true)', [back.sub]);
+    expect(await rpc(back, 'redeem_invite_code', { p_code: re.code })).toMatchObject({ ok: true, student_id: sGone });
+  });
+  it('running it again changes nothing', async () => {
+    const r = (await db.query('select public.cleanup_abandoned() as r')).rows[0].r;
+    expect(r).toMatchObject({ inactive_student_devices: 0, unbound_anonymous_users: 0, old_code_tries: 0, old_attempts: 0 });
   });
 });
