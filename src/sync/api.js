@@ -67,7 +67,20 @@ export function createApi(client, opts) {
       if (r.error && /has_password/.test(r.error.message || '')) r = await client.from('students').select('id, nick, bound_at, last_seen_at, created_at').order('created_at');
       return unwrap(r);
     },
-    createStudent: function (nick) { return rpc('create_student', { p_nick: nick }); },
+    // Stage 6: a student is created only with the parent's consent (the cloud stores the date).
+    // A cloud without migration 20261122000002 has only the old one-argument function: then the
+    // consent is checked by the app only and the date is not stored (consentNotStored).
+    createStudent: async function (nick, parentConsent) {
+      if (parentConsent !== true) return { ok: false, error: 'consent_required' };
+      try { return await rpc('create_student', { p_nick: nick, p_parent_consent: true }); }
+      catch (e) {
+        if (!isMissing(e, 'create_student')) throw e;
+        var r = await rpc('create_student', { p_nick: nick });
+        if (r && r.ok) r.consentNotStored = true;
+        return r;
+      }
+    },
+    setParentConsent: function (studentId) { return rpc('set_parent_consent', { p_student_id: studentId }); },
     reissueInvite: function (studentId) { return rpc('reissue_invite', { p_student_id: studentId }); },
     deleteStudent: async function (studentId) { return unwrap(await client.from('students').delete().eq('id', studentId)); },
     renameStudent: async function (studentId, nick) { return unwrap(await client.from('students').update({ nick: nick }).eq('id', studentId)); },

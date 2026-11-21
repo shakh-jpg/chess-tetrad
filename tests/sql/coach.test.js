@@ -10,7 +10,7 @@ const SHIM = read('./supabase-shim.sql');
 const RT = read('./realtime-shim.sql');
 const MIG = (n) => read('../../supabase/migrations/' + n);
 const EARLIER = ['20261114000001_init.sql', '20261116000001_student_password.sql', '20261118000001_live_lessons.sql'];
-const STAGE6 = ['20261122000001_attempts.sql'];
+const STAGE6 = ['20261122000001_attempts.sql', '20261122000002_parent_consent.sql'];
 
 const U = {
   coach: { sub: '00000000-0000-4000-8000-0000000000c1', email: 'coach@example.com' },
@@ -115,5 +115,44 @@ describe('attempts (coach statistics)', () => {
     const r = (await db.query("select prosecdef, proconfig from pg_proc where proname = 'push_attempts'")).rows[0];
     expect(r.prosecdef).toBe(true);
     expect(r.proconfig.join(',')).toMatch(/search_path=("")?$/);
+  });
+});
+
+describe('parent consent', () => {
+  it('no consent, no student: the new call needs p_parent_consent = true, the old call is refused', async () => {
+    const before = (await db.query('select count(*)::int n from public.students')).rows[0].n;
+    expect(await rpc(U.coach, 'create_student', { p_nick: 'Без согласия', p_parent_consent: false })).toEqual({ ok: false, error: 'consent_required' });
+    expect(await rpc(U.coach, 'create_student', { p_nick: 'Без согласия', p_parent_consent: null })).toEqual({ ok: false, error: 'consent_required' });
+    expect(await rpc(U.coach, 'create_student', { p_nick: 'Старый вызов' })).toEqual({ ok: false, error: 'consent_required' });
+    expect(await rpc(U.st1, 'create_student', { p_nick: 'x', p_parent_consent: true })).toEqual({ ok: false, error: 'not_a_coach' });
+    expect((await db.query('select count(*)::int n from public.students')).rows[0].n).toBe(before);
+  });
+  it('with consent the student is created and the date is stored', async () => {
+    const r = await rpc(U.coach, 'create_student', { p_nick: 'С согласием', p_parent_consent: true });
+    expect(r).toMatchObject({ ok: true, nick: 'С согласием' });
+    expect(r.code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    const row = (await rows(U.coach, 'select consent_at from public.students where id = $1', [r.student_id]))[0];
+    expect(Math.abs(new Date(row.consent_at).getTime() - Date.now())).toBeLessThan(60000);
+  });
+  it('set_parent_consent: for own students only, the first date is kept; nobody edits consent_at directly', async () => {
+    await db.query('update public.students set consent_at = null where id = $1', [s1]);
+    const a = await rpc(U.coach, 'set_parent_consent', { p_student_id: s1 });
+    expect(a.ok).toBe(true);
+    const b = await rpc(U.coach, 'set_parent_consent', { p_student_id: s1 });
+    expect(b.consent_at).toBe(a.consent_at);
+    expect(await rpc(U.coach2, 'set_parent_consent', { p_student_id: s1 })).toEqual({ ok: false, error: 'not_found' });
+    expect(await rpc(U.st1, 'set_parent_consent', { p_student_id: s1 })).toEqual({ ok: false, error: 'not_found' });
+    await expect(as(U.coach, 'update public.students set consent_at = now() where id = $1', [s1])).rejects.toThrow(/permission denied/);
+    await expect(as(null, "select public.set_parent_consent('00000000-0000-4000-8000-000000000000')")).rejects.toThrow(/permission denied/);
+  });
+  it('another coach does not see the students (and their consent dates) of this coach', async () => {
+    expect((await rows(U.coach2, 'select nick from public.students')).map((r) => r.nick)).toEqual(['Чужой']);
+    expect((await rows(U.st2, 'select nick from public.students')).map((r) => r.nick)).toEqual(['Дана']);
+  });
+  it('every SECURITY DEFINER function of stage 6 has an empty search_path', async () => {
+    const r = (await db.query(`select p.proname, p.proconfig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.prosecdef and p.proname in ('push_attempts', 'create_student', 'set_parent_consent', 'cleanup_abandoned')`)).rows;
+    expect(r.length).toBeGreaterThanOrEqual(4);
+    for (const f of r) expect((f.proconfig || []).join(',')).toMatch(/search_path=("")?$/);
   });
 });

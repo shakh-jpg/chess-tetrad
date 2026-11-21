@@ -101,7 +101,7 @@ export function initAccount(ctx) {
       '<label class="fld">Пароль<input id="acc-pass" type="password" autocomplete="current-password"></label>' +
       '<div class="seg wrap"><button class="btn primary" id="acc-in">Войти</button><button class="btn" id="acc-up">Зарегистрироваться</button><button class="btn" id="acc-link">Ссылка на почту</button></div>' +
       '<p id="acc-coach-st" class="status"></p></section></div>' +
-      '<p class="hint-note">В облаке хранятся только ник ученика, назначенные наборы (позиции и ходы) и прогресс. Книги и PDF остаются на устройстве тренера.</p>';
+      '<p class="hint-note">В облаке хранятся только ник ученика, назначенные наборы (позиции и ходы) и прогресс. Книги и PDF остаются на устройстве тренера. Подробнее — <a href="' + RULES_URL + '" target="_blank" rel="noopener">«Правила и данные»</a>.</p>';
     var codeIn = body.querySelector('#acc-code'), jst = body.querySelector('#acc-join-st');
     function tab(pass) {
       body.querySelector('#acc-by-code').hidden = pass; body.querySelector('#acc-by-pass').hidden = !pass;
@@ -214,6 +214,7 @@ export function initAccount(ctx) {
 
   // Coach's data: from the cloud, or (offline) the last copy saved on this device.
   var COACH_CACHE = 'st.coachCache', lastGot = null;
+  var RULES_URL = './rules.html'; // template page (public/rules.html), the coach edits the text
   async function loadCoachData() {
     try {
       var data = await api.coachOverview();
@@ -235,17 +236,18 @@ export function initAccount(ctx) {
     lastGot = got;
     var data = got.data, missing = data.missing || [];
     var st = coachStats(data, Date.now());
-    var noAttempts = missing.indexOf('attempts') >= 0;
+    var noAttempts = missing.indexOf('attempts') >= 0, noConsent = missing.indexOf('consent') >= 0;
     var p = (sync && sync.state.profile) || {};
     var off = got.offline ? ' disabled' : '';
     body.innerHTML = '<p class="status good">Вы тренер' + (p.display_name ? ': ' + esc(p.display_name) : '') + '.</p>' +
       (got.offline ? '<p class="status warn">Нет связи с облаком. Показаны данные, загруженные ' + esc(new Date(got.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) + '. Добавлять учеников и назначать наборы можно, когда появится интернет.</p>' : '') +
       '<div class="seg wrap"><button class="btn primary" id="acc-add"' + off + '>Добавить ученика</button><button class="btn" id="acc-assign"' + (data.students.length && !got.offline ? '' : ' disabled') + '>Назначить набор</button><button class="btn" id="acc-refresh">Обновить</button><button class="btn" id="acc-out"' + off + '>Выйти</button></div>' +
-      '<div class="seg wrap"><button class="btn" id="acc-backup"' + off + '>Скачать копию облака</button><button class="btn" id="acc-restore">Открыть копию облака</button></div>' +
+      '<div class="seg wrap"><button class="btn" id="acc-backup"' + off + '>Скачать копию облака</button><button class="btn" id="acc-restore">Открыть копию облака</button><a class="btn" href="' + RULES_URL + '" target="_blank" rel="noopener">Правила и данные</a></div>' +
       '<div id="acc-panel"></div>' +
       groupHTML(st, { noAttempts: noAttempts }) +
       '<h4>Ученики</h4>' + (st.students.length ? '<div class="acc-list">' + st.students.map(function (s) {
-        return studentRowHTML(s, { actions: '<button class="btn" data-code="' + esc(s.id) + '"' + off + '>Новый код</button><button class="btn" data-del="' + esc(s.id) + '"' + off + '>Удалить</button>' });
+        return studentRowHTML(s, { consent: !noConsent, actions: (!noConsent && !s.consentAt ? '<button class="btn" data-consent="' + esc(s.id) + '"' + off + '>Отметить согласие</button>' : '') +
+          '<button class="btn" data-code="' + esc(s.id) + '"' + off + '>Новый код</button><button class="btn" data-del="' + esc(s.id) + '"' + off + '>Удалить</button>' });
       }).join('') + '</div>' : '<p class="empty-note">Учеников пока нет.</p>') +
       '<p class="hint-note">«Статистика» — решено и не решено по наборам, ошибки, что пора повторить, занятия по дням. «Новый код» нужен, если ученик сменил телефон или потерял код. Код одноразовый и действует 7 дней. «Удалить» стирает ученика и весь его прогресс из облака.</p>';
     var panel = body.querySelector('#acc-panel');
@@ -259,12 +261,19 @@ export function initAccount(ctx) {
       b.addEventListener('click', function () { renderStudentStats(m, body, got, b.getAttribute('data-stat')); });
     });
     body.querySelector('#acc-add').addEventListener('click', function () {
-      panel.innerHTML = '<div class="acc-card"><label class="fld">Ник ученика (без фамилии)<input id="acc-nick" type="text" maxlength="40" placeholder="Например: Арман"></label><button class="btn primary" id="acc-create">Создать и показать код</button><p id="acc-create-st" class="status"></p></div>';
-      panel.querySelector('#acc-create').addEventListener('click', async function () {
+      panel.innerHTML = '<div class="acc-card"><label class="fld">Ник ученика (без фамилии)<input id="acc-nick" type="text" maxlength="40" placeholder="Например: Арман"></label>' +
+        '<label class="chk"><input type="checkbox" id="acc-consent"> Согласие родителя получено</label>' +
+        '<p class="hint-note">Без согласия родителя (или другого законного представителя) ученик не создаётся. В облаке сохранится только дата этой отметки. Что хранится и кто видит — <a href="' + RULES_URL + '" target="_blank" rel="noopener">«Правила и данные»</a>; ссылку можно отправить родителям.</p>' +
+        '<button class="btn primary" id="acc-create" disabled>Создать и показать код</button><p id="acc-create-st" class="status"></p></div>';
+      var consent = panel.querySelector('#acc-consent'), createBtn = panel.querySelector('#acc-create');
+      consent.addEventListener('change', function () { createBtn.disabled = !consent.checked; });
+      createBtn.addEventListener('click', async function () {
         var st2 = panel.querySelector('#acc-create-st');
+        if (!consent.checked) { status(st2, 'bad', errorText('consent_required')); return; }
         try {
-          var r = await api.createStudent(panel.querySelector('#acc-nick').value);
+          var r = await api.createStudent(panel.querySelector('#acc-nick').value, consent.checked);
           if (!r.ok) { status(st2, 'bad', errorText(r.error)); return; }
+          if (r.consentNotStored) ctx.toast('Облако ещё не обновлено (этап 6, шаг 2): дата согласия не сохранилась. После обновления отметьте её кнопкой «Отметить согласие».', 'warn');
           showCode(panel, r.nick, r.code, function () { renderCoach(m, body); });
         } catch (e) { status(st2, 'bad', errMsg(e)); }
       });
@@ -273,6 +282,14 @@ export function initAccount(ctx) {
       b.addEventListener('click', async function () {
         var sid = b.getAttribute('data-code'), s = st.students.find(function (x) { return x.id === sid; });
         try { var r = await api.reissueInvite(sid); if (!r.ok) { ctx.toast(errorText(r.error)); return; } showCode(panel, s ? s.nick : '', r.code); }
+        catch (e) { ctx.toast(errMsg(e)); }
+      });
+    });
+    body.querySelectorAll('[data-consent]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        var sid = b.getAttribute('data-consent'), s = st.students.find(function (x) { return x.id === sid; });
+        if (!confirm('Подтвердите: согласие родителя ученика «' + (s ? s.nick : '') + '» получено. В облаке сохранится сегодняшняя дата.')) return;
+        try { var r = await api.setParentConsent(sid); if (!r || !r.ok) { ctx.toast(errorText(r && r.error)); return; } renderCoach(m, body); }
         catch (e) { ctx.toast(errMsg(e)); }
       });
     });
