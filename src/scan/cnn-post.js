@@ -15,6 +15,11 @@ export var LOW_MARGIN = 0.7;
 export var NN_MIN = 0.85;
 export var NN_K = 3;
 
+/** Square name of a cut square (row 0 = top of the picture). @param {number} row @param {number} col @param {boolean} [flipped] Black at the bottom */
+export function squareName(row, col, flipped) {
+  return flipped ? 'abcdefgh'[7 - col] + (row + 1) : 'abcdefgh'[col] + (8 - row);
+}
+
 /** @param {ArrayLike<number>} v @returns {Float32Array} unit vector */
 export function unit(v) {
   var s = 0, i, out = new Float32Array(v.length);

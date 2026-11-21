@@ -9,6 +9,9 @@ import { altsFrom } from './review.js';
 import { readMoves, readPageMoves, tokenize, toMovetext, diagramNumber } from './moves.js';
 import { ocrPage } from './ocr.js';
 import { Samples } from '../recognition/samples.js';
+import { makeRef } from '../recognition/refs.js';
+import { squareName } from './cnn-post.js';
+import { fenToMap } from '../board/position.js';
 
 /** Learned piece samples are kept per book (the file name without extension). */
 export function profileName(file) { return String(file && file.name || 'Скан').replace(/\.[^.]+$/, '').slice(0, 80); }
@@ -74,6 +77,8 @@ export async function processScanPage(img, page, file, opts) {
       fen: rec.fen, side: rec.side, sideKnown: rec.sideKnown, task: rec.task,
       valid: rec.valid, problems: rec.problems, low: Object.keys(rec.low), conf: Math.round(rec.conf * 1000) / 1000,
       alts: altsFrom(rec.raw),
+      // what the recognizer read, kept apart from the coach's edits (recognition references, recognition/refs.js)
+      net: rec.fen.split(' ')[0], netLow: Object.keys(rec.low), netCnn: !!rec.cnn,
       view: dataUrl(img, viewRect(img, b), 360, 'image/jpeg', 0.85),
       board: dataUrl(img, b.inner, 384, 'image/png'),
       status: 'new'
@@ -138,7 +143,26 @@ export async function recognizeAgain(result, boardUrl, profile) {
   await recogFontReady();
   var g = await grayFromUrl(boardUrl), samples = { old: Samples.list(profile), nn: Samples.nnList(profile) };
   var rec = await recognizeBoardAuto(g, { inner: wholeBoard(g) }, { side: result.side, task: result.task }, samples);
-  return { fen: rec.fen, valid: rec.valid, problems: rec.problems, low: Object.keys(rec.low), conf: Math.round(rec.conf * 1000) / 1000, alts: altsFrom(rec.raw) };
+  return { fen: rec.fen, valid: rec.valid, problems: rec.problems, low: Object.keys(rec.low), conf: Math.round(rec.conf * 1000) / 1000, alts: altsFrom(rec.raw),
+    net: rec.fen.split(' ')[0], netLow: Object.keys(rec.low), netCnn: !!rec.cnn };
+}
+
+/**
+ * Recognition reference of a confirmed scan result (recognition/refs.js): the squares are cut from
+ * the stored board image exactly as for recognition. Null for results of older versions that did
+ * not keep what the recognizer read.
+ * @param {any} result confirmed result @param {string} boardUrl stored board image
+ * @param {string} profile the book @param {string} key stable per diagram (a second confirmation replaces it)
+ */
+export async function referenceFromScan(result, boardUrl, profile, key) {
+  if (!result || !result.net || !boardUrl) return null;
+  var g = await grayFromUrl(boardUrl), grays = {};
+  boardSquares(g, wholeBoard(g)).forEach(function (q) { grays[squareName(q.row, q.col, false)] = q.gray; });
+  return makeRef({
+    src: 'scan', key: 'scan:' + key, book: profile, page: typeof result.page === 'number' ? result.page + 1 : null,
+    fen: result.fen, net: fenToMap(result.net), final: fenToMap(result.fen), cnn: !!result.netCnn,
+    unsure: result.netLow || [], grays: grays
+  });
 }
 
 // The review screen (ui/scan-review.js) is plugged in here by ui/app.js.

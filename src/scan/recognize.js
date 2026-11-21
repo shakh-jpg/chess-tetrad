@@ -5,7 +5,7 @@ import { Recog } from '../recognition/recog.js';
 import { mapToFen } from '../board/position.js';
 import { Chess } from '../core/chess.js';
 import { cnnClassify } from '../recognition/cnn.js';
-import { squareFromProbs, blendWithSamples, confFromMargin, unit, detectFlip, LOW_MARGIN } from './cnn-post.js';
+import { squareFromProbs, blendWithSamples, confFromMargin, unit, detectFlip, squareName, LOW_MARGIN } from './cnn-post.js';
 
 /** Copies a rectangle of grayscale pixels to a canvas (the recognizer works on canvases). */
 export function grayToCanvas(g, r) {
@@ -265,7 +265,7 @@ export async function recognizeSquaresCnn(squares, nn, flipped) {
 /** Squares from the network output (sync: the orientation can be changed without running it again). */
 export function squaresFromCnn(squares, res, nn, flipped) {
   var out = squares.map(function (s, i) {
-    var sq = flipped ? 'abcdefgh'[7 - s.col] + (s.row + 1) : 'abcdefgh'[s.col] + (8 - s.row);
+    var sq = squareName(s.row, s.col, flipped);
     var x = /** @type {any} */ (squareFromProbs(sq, blendWithSamples(res[i].probs, res[i].emb, nn || null)));
     x.conf = x.p ? confFromMargin(x.margin) : 1;
     x.row = s.row; x.col = s.col;
@@ -301,7 +301,8 @@ export function canvasSquares(src, rect) {
  * 'b' Black at the bottom, 'auto' decided from the pawns (cnn-post.js detectFlip; White at the
  * bottom when unsure). Network first, the old classifier when it is unavailable.
  * @param {{old?: any[], nn?: any[]}|null} samples of the chosen book
- * @returns {Promise<{squares: any[], flipped: boolean, autoFlipped: boolean, cnn: boolean}>}
+ * @returns {Promise<{squares: any[], flipped: boolean, autoFlipped: boolean, cnn: boolean, grays: Object<string, Uint8Array>}>}
+ *   grays: the 48x48 squares by square name (kept as recognition references when the coach confirms)
  */
 export async function recognizePicture(src, rect, orient, samples) {
   var t0 = now(), s = samples || {}, flip = orient === 'b', auto = orient === 'auto' || !orient;
@@ -319,7 +320,9 @@ export async function recognizePicture(src, rect, orient, samples) {
     }
   }
   timing(t0, cnn);
-  return { squares: out, flipped: flip, autoFlipped: autoFlipped, cnn: cnn };
+  var grays = {};
+  squares.forEach(function (q) { grays[squareName(q.row, q.col, flip)] = q.gray; });
+  return { squares: out, flipped: flip, autoFlipped: autoFlipped, cnn: cnn, grays: grays };
 }
 
 // Recognition time of a board, visible in the browser's performance timeline ("tetrad:recognize").

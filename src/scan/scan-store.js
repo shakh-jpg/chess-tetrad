@@ -39,3 +39,11 @@ export async function stashImages(fp, results) {
   }
   return results;
 }
+
+// Other service records of this database (recognition references, recognition/refs.js).
+/** @param {string} id @returns {Promise<any>} */
+export async function getRecord(id) { var s = await ready(); return s.get(id); }
+/** @param {{ id: string }} rec @returns {Promise<boolean>} */
+export async function putRecord(rec) { var s = await ready(); return s.put(rec); }
+/** @param {string} id @returns {Promise<boolean>} */
+export async function deleteRecord(id) { var s = await ready(); return s.del(id); }
