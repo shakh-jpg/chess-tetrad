@@ -10,6 +10,7 @@ import { setFromBook, isRemoteBook } from '../sync/model.js';
 import { coachStats, studentStats } from '../coach/stats.js';
 import { groupHTML, studentRowHTML, studentDetailHTML } from './coach-view.js';
 import { renderParentReport } from './coach-report.js';
+import { makeCloudBackup, parseCloudBackup, backupToData, backupSetsToBooks } from '../coach/backup.js';
 import { countLabel } from './plural.js';
 
 // ctx: { S, Store, toast, openModal, renderAll, esc, lsGet, lsSet }
@@ -240,6 +241,7 @@ export function initAccount(ctx) {
     body.innerHTML = '<p class="status good">Вы тренер' + (p.display_name ? ': ' + esc(p.display_name) : '') + '.</p>' +
       (got.offline ? '<p class="status warn">Нет связи с облаком. Показаны данные, загруженные ' + esc(new Date(got.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) + '. Добавлять учеников и назначать наборы можно, когда появится интернет.</p>' : '') +
       '<div class="seg wrap"><button class="btn primary" id="acc-add"' + off + '>Добавить ученика</button><button class="btn" id="acc-assign"' + (data.students.length && !got.offline ? '' : ' disabled') + '>Назначить набор</button><button class="btn" id="acc-refresh">Обновить</button><button class="btn" id="acc-out"' + off + '>Выйти</button></div>' +
+      '<div class="seg wrap"><button class="btn" id="acc-backup"' + off + '>Скачать копию облака</button><button class="btn" id="acc-restore">Открыть копию облака</button></div>' +
       '<div id="acc-panel"></div>' +
       groupHTML(st, { noAttempts: noAttempts }) +
       '<h4>Ученики</h4>' + (st.students.length ? '<div class="acc-list">' + st.students.map(function (s) {
@@ -282,6 +284,57 @@ export function initAccount(ctx) {
       });
     });
     body.querySelector('#acc-assign').addEventListener('click', function () { renderAssign(panel, data, function () { renderCoach(m, body); }); });
+    body.querySelector('#acc-backup').addEventListener('click', async function () {
+      var b = this; b.disabled = true;
+      try {
+        var file = makeCloudBackup(await api.coachBackup(), Date.now());
+        await ctx.saveFile('tetrad-cloud-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(file, null, 1), 'application/json');
+        ctx.lsSet('st.cloudBackupAt', Date.now());
+        ctx.toast('Копия облака сохранена: учеников ' + file.students.length + ', наборов ' + file.sets.length + '. Храните файл в надёжном месте: в нём ники и прогресс учеников.');
+      } catch (e) { ctx.toast(errMsg(e), 'bad'); }
+      finally { b.disabled = false; }
+    });
+    body.querySelector('#acc-restore').addEventListener('click', function () { openCloudCopy(panel); });
+  }
+
+  // «Открыть копию облака»: view the statistics from the file, add its sets to the local library.
+  // Nothing is written to the cloud (students, codes and passwords cannot be restored from a file).
+  function openCloudCopy(panel) {
+    var inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.json,application/json'; inp.id = 'acc-restore-file'; inp.hidden = true;
+    panel.appendChild(inp);
+    inp.addEventListener('change', function () {
+      var f = inp.files && inp.files[0];
+      if (!f) return;
+      f.text().then(function (text) {
+        var r = parseCloudBackup(text);
+        if (!r.ok) { panel.innerHTML = '<p class="status bad">' + esc(r.error) + '</p>'; return; }
+        showCloudCopy(panel, r);
+      });
+    });
+    inp.click();
+  }
+  function showCloudCopy(panel, r) {
+    var b = r.backup, sm = r.summary, st = coachStats(backupToData(b), Date.now());
+    panel.innerHTML = '<div class="acc-card cv-copy"><h4>Копия облака от ' + esc(new Date(b.created).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })) + '</h4>' +
+      '<p class="hint-note">Учеников: ' + sm.students + ', наборов: ' + sm.sets + ' (записей ' + sm.items + '), назначений: ' + sm.assignments + ', строк прогресса: ' + sm.progress + ', попыток: ' + sm.attempts + '. Это просмотр: в облако ничего не записывается.</p>' +
+      groupHTML(st) +
+      (st.students.length ? '<div class="acc-list">' + st.students.map(function (s) { return studentRowHTML(s); }).join('') + '</div>' : '') +
+      '<div class="seg wrap"><button class="btn primary" id="cc-import"' + (sm.sets ? '' : ' disabled') + '>Добавить наборы в библиотеку</button><button class="btn" id="cc-close">Закрыть</button></div>' +
+      '<p class="hint-note">Наборы появятся в библиотеке как ваши книги «… (из копии облака)»: их можно открыть и снова назначить ученикам. Учеников и их коды из файла восстановить нельзя: при потере облака добавьте учеников заново и выдайте новые коды.</p></div>';
+    panel.querySelectorAll('[data-stat]').forEach(function (x) { x.remove(); }); // no per-student screen in the view mode
+    panel.querySelector('#cc-close').addEventListener('click', function () { panel.innerHTML = ''; });
+    panel.querySelector('#cc-import').addEventListener('click', function () {
+      var books = backupSetsToBooks(b, Date.now()), add = 0, rep = 0;
+      books.forEach(function (bk) {
+        var i = ctx.S.books.findIndex(function (x) { return x.id === bk.id; });
+        if (i >= 0) { ctx.S.books[i] = bk; rep++; } else { ctx.S.books.push(bk); add++; }
+        ctx.Store.put(JSON.parse(JSON.stringify(bk)));
+      });
+      ctx.renderAll();
+      ctx.toast('Добавлено книг: ' + add + (rep ? ', обновлено: ' + rep : '') + '.');
+    });
+    panel.scrollIntoView({ block: 'nearest' });
   }
 
   // One student's statistics (from the data already loaded: works offline too).

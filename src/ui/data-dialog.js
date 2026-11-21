@@ -9,6 +9,7 @@ import { Samples } from '../recognition/samples.js';
 import { Refs } from '../recognition/refs.js';
 import { countLabel } from './plural.js';
 import { parseBackup, makeBackup, pgnOf, safeName } from './backup.js';
+import { parseCloudBackup, backupSetsToBooks } from '../coach/backup.js';
 
 export function createDataDialog(ctx) {
   var renderAll = ctx.renderAll;
@@ -29,7 +30,12 @@ export function createDataDialog(ctx) {
   }
   function importBackup(text) {
     var r = parseBackup(text);
-    if (r.err) return r;
+    // a coach's cloud copy (Аккаунт → Скачать копию облака): its sets become local books
+    if (r.err) {
+      var c = /"app"\s*:\s*"shakhmatnaya-tetrad-cloud"/.test(String(text).slice(0, 400)) ? parseCloudBackup(text) : null;
+      if (!c || !c.ok) return c ? { err: c.error } : r;
+      r = { books: backupSetsToBooks(c.backup, Date.now()), samples: null, skipped: 0 };
+    }
     var add = 0, rep = 0;
     r.books.forEach(function (b) {
       var i = -1; S.books.forEach(function (x, k) { if (x.id === b.id) i = k; });

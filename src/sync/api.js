@@ -28,6 +28,15 @@ export async function fetchAll(build, pageSize) {
   return { data: out, error: null };
 }
 
+// All rows of a table (through RLS), page by page, in a stable order (paging needs one).
+function pageAll(client, table, cols, orders) {
+  return fetchAll(function (a, b) {
+    var q = client.from(table).select(cols);
+    (orders || []).forEach(function (o) { q = q.order(o); });
+    return q.range(a, b);
+  });
+}
+
 export function createApi(client, opts) {
   opts = opts || {};
   var redirectTo = opts.redirectTo || null;
@@ -78,29 +87,51 @@ export function createApi(client, opts) {
     // Tables of later migrations may be missing: then the field is empty and flagged.
     coachOverview: async function (since) {
       var sinceIso = new Date(since || Date.now() - 35 * 864e5).toISOString();
-      var page = function (table, cols, order) {
-        return fetchAll(function (a, b) { var q = client.from(table).select(cols); if (order) q = q.order(order); return q.range(a, b); });
-      };
+      var page = function (table, cols, orders) { return pageAll(client, table, cols, orders); };
       var r = await Promise.all([
-        page('students', 'id, nick, bound_at, last_seen_at, created_at, has_password, consent_at', 'created_at'),
-        page('sets', 'id, title, source, created_at, allow_solution', 'created_at'),
-        page('assignments', 'set_id, student_id, assigned_at'),
-        page('set_items', 'id, set_id, position, kind, title'),
-        page('progress', 'student_id, item_id, n, ok, clean, fail, box, res, due_at, last_at'),
-        fetchAll(function (a, b) { return client.from('attempts').select('student_id, item_id, result, mistakes, hints, seconds, at').gte('at', sinceIso).order('at').range(a, b); })
+        page('students', 'id, nick, bound_at, last_seen_at, created_at, has_password, consent_at', ['created_at', 'id']),
+        page('sets', 'id, title, source, created_at, allow_solution', ['created_at', 'id']),
+        page('assignments', 'set_id, student_id, assigned_at', ['set_id', 'student_id']),
+        page('set_items', 'id, set_id, position, kind, title', ['id']),
+        page('progress', 'student_id, item_id, n, ok, clean, fail, box, res, due_at, last_at', ['student_id', 'item_id']),
+        fetchAll(function (a, b) { return client.from('attempts').select('id, student_id, item_id, result, mistakes, hints, seconds, at').gte('at', sinceIso).order('at').order('id').range(a, b); })
       ]);
       var missing = [];
       // older clouds: consent_at (20261122000002), has_password (20261116000001), allow_solution (20261118000001)
       if (r[0].error && /consent_at|has_password/.test(r[0].error.message || '')) {
         missing.push('consent');
-        r[0] = await page('students', 'id, nick, bound_at, last_seen_at, created_at, has_password', 'created_at');
-        if (r[0].error && /has_password/.test(r[0].error.message || '')) r[0] = await page('students', 'id, nick, bound_at, last_seen_at, created_at', 'created_at');
+        r[0] = await page('students', 'id, nick, bound_at, last_seen_at, created_at, has_password', ['created_at', 'id']);
+        if (r[0].error && /has_password/.test(r[0].error.message || '')) r[0] = await page('students', 'id, nick, bound_at, last_seen_at, created_at', ['created_at', 'id']);
       }
-      if (r[1].error && /allow_solution/.test(r[1].error.message || '')) r[1] = await page('sets', 'id, title, source, created_at', 'created_at');
+      if (r[1].error && /allow_solution/.test(r[1].error.message || '')) r[1] = await page('sets', 'id, title, source, created_at', ['created_at', 'id']);
       var attempts = [];
       if (r[5].error) { if (isMissing(r[5].error, 'attempts')) missing.push('attempts'); else unwrap(r[5]); }
       else attempts = r[5].data || [];
       return { students: unwrap(r[0]), sets: unwrap(r[1]), assignments: unwrap(r[2]), items: unwrap(r[3]), progress: unwrap(r[4]), attempts: attempts, missing: missing };
+    },
+
+    // Everything of this coach for «Скачать копию облака». Only whitelisted columns are read:
+    // no user ids of devices, no codes, no password hashes (those tables are closed to the API anyway).
+    coachBackup: async function () {
+      var page = function (table, cols, orders) { return pageAll(client, table, cols, orders); };
+      var optional = async function (table, cols, fallbackCols, orders) {
+        var r = await page(table, cols, orders);
+        if (r.error && fallbackCols && /consent_at|has_password|allow_solution/.test(r.error.message || '')) r = await page(table, fallbackCols, orders);
+        if (r.error && isMissing(r.error, table)) return [];
+        return unwrap(r);
+      };
+      var r = await Promise.all([
+        page('coaches', 'display_name', ['user_id']),
+        optional('students', 'id, nick, created_at, bound_at, last_seen_at, has_password, consent_at', 'id, nick, created_at, bound_at, last_seen_at', ['created_at', 'id']),
+        optional('sets', 'id, title, source, created_at, allow_solution', 'id, title, source, created_at', ['created_at', 'id']),
+        page('set_items', 'id, set_id, position, kind, title, start_fen, movetext, created_at', ['set_id', 'position', 'id']),
+        page('assignments', 'set_id, student_id, assigned_at', ['set_id', 'student_id']),
+        page('progress', 'student_id, item_id, n, ok, clean, fail, box, last_at, due_at, res, updated_at', ['student_id', 'item_id']),
+        optional('attempts', 'id, student_id, item_id, result, mistakes, hints, seconds, at', null, ['at', 'id']),
+        optional('lessons', 'id, students, status, started_at, ended_at', null, ['started_at', 'id'])
+      ]);
+      var coach = unwrap(r[0]);
+      return { coach: (coach && coach[0]) || {}, students: r[1], sets: r[2], items: unwrap(r[3]), assignments: unwrap(r[4]), progress: unwrap(r[5]), attempts: r[6], lessons: r[7] };
     },
 
     // ---- student ----

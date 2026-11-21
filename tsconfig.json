@@ -23,6 +23,7 @@
     "src/sync/code.js",
     "src/coach/stats.js",
     "src/coach/report.js",
+    "src/coach/backup.js",
     "src/ui/plural.js",
     "src/ui/library.js",
     "src/ui/backup.js",
