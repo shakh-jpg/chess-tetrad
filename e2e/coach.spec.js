@@ -59,6 +59,13 @@ async function fakeCloud(page, role) {
   }, { role, FEN });
 }
 
+// console errors of the page (the app must not log any during these flows)
+function consoleErrors(page) {
+  const list = [];
+  page.on('console', (m) => { if (m.type() === 'error') list.push(m.text()); });
+  return list;
+}
+
 async function openAccount(page) {
   const vp = page.viewportSize();
   if (vp && vp.width < 900) await page.locator('#btn-menu').click();
@@ -74,6 +81,7 @@ async function shot(page, name) {
 
 test('coach: tips, group and student statistics, parents report, consent, cloud copy', async ({ page }, info) => {
   await fakeCloud(page, 'coach');
+  const cerr = consoleErrors(page);
   const errors = await openApp(page);
   await page.evaluate(() => { navigator.clipboard.writeText = async (t) => { window.__copied = t; }; });
   await openAccount(page);
@@ -158,6 +166,7 @@ test('coach: tips, group and student statistics, parents report, consent, cloud 
   await page.locator('.modal [data-close]').last().click();
   await expect(page.locator('#books')).toContainText('Мат в 1 ход (из копии облака)');
   expect(errors).toEqual([]);
+  expect(cerr).toEqual([]);
 });
 
 test('coach on a phone (375×812): nothing is cut off', async ({ browser }, info) => {
@@ -201,6 +210,7 @@ test('coach on a phone (375×812): nothing is cut off', async ({ browser }, info
 
 test('student: a finished attempt in a coach set is uploaded with mistakes and time', async ({ page }) => {
   await fakeCloud(page, 'student');
+  const cerr = consoleErrors(page);
   const errors = await openApp(page);
   // the assigned set arrives by the automatic sync
   await expect(page.locator('#books')).toContainText('Мат в 1 ход');
@@ -220,4 +230,5 @@ test('student: a finished attempt in a coach set is uploaded with mistakes and t
   const order = await page.evaluate(() => window.__cloudLog.map((x) => x[0]).filter((x) => x === 'progress' || x === 'attempts'));
   expect(order).toEqual(['progress', 'attempts']);
   expect(errors).toEqual([]);
+  expect(cerr).toEqual([]);
 });
