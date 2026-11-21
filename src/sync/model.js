@@ -61,6 +61,32 @@ export function setFromBook(book, items, opts) {
   };
 }
 
+// One finished attempt for the coach's statistics (table public.attempts, stage 6).
+// Only what the statistics need: puzzle, result, wrong moves, hints, seconds, time.
+/**
+ * @param {string} itemId
+ * @param {{kind: string, wrong?: number, hints?: number, seconds?: number|null, at?: number}} a
+ * @param {() => string} [newId]
+ */
+export function attemptToRow(itemId, a, newId) {
+  if (!a || ['clean', 'help', 'fail'].indexOf(a.kind) < 0) return null;
+  var id = (newId || defaultId)();
+  var n = function (v, hi) { v = Math.floor(Number(v) || 0); return Math.max(0, Math.min(hi, v)); };
+  return {
+    id: id, item_id: itemId, result: a.kind, mistakes: n(a.wrong, 99), hints: n(a.hints, 9),
+    seconds: a.seconds == null ? null : n(a.seconds, 86400), at: a.at || Date.now()
+  };
+}
+function defaultId() {
+  var c = typeof crypto !== 'undefined' ? crypto : null;
+  if (c && c.randomUUID) return c.randomUUID();
+  var b = new Uint8Array(16);
+  if (c && c.getRandomValues) c.getRandomValues(b); else for (var i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256);
+  b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  var h = Array.prototype.map.call(b, function (x) { return (x + 256).toString(16).slice(1); }).join('');
+  return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+}
+
 // ---------- cloud -> student ----------
 export function statToRow(itemId, st) {
   return {

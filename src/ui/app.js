@@ -106,7 +106,7 @@ import { solutionLocked } from '../sync/model.js';
   // ---------- режим решения ----------
   function startSolve() {
     S.mode = 'solve';
-    S.solve = { node: S.root, done: false, wrong: 0, hints: 0, busy: false, msg: '' };
+    S.solve = { node: S.root, done: false, wrong: 0, hints: 0, busy: false, msg: '', t0: Date.now() };
     S.cur = S.root; S.hint = null;
   }
   function solveMove(mv) {
@@ -145,7 +145,9 @@ import { solutionLocked } from '../sync/model.js';
     if (kind !== 'fail') it.solved = true;
     lsSet('st.log', bumpLog(lsGet('st.log', {}), now));
     Store.save(S.book);
-    if (progressHook) { try { progressHook(S.book, it); } catch (e) {} }
+    // the attempt itself goes to the coach's statistics (only for a coach's set; see sync/sync.js)
+    var attempt = { kind: kind, wrong: S.solve.wrong, hints: S.solve.hints, seconds: S.solve.t0 ? Math.round((now - S.solve.t0) / 1000) : null, at: now };
+    if (progressHook) { try { progressHook(S.book, it, attempt); } catch (e) {} }
   }
   function finishSolve() {
     S.solve.done = true; S.solve.busy = false;

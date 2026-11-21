@@ -6,14 +6,19 @@ import { createApi } from '../sync/api.js';
 import { createQueue, localStorageBackend } from '../sync/queue.js';
 import { createSync } from '../sync/sync.js';
 import { normalizeCode, errorText, checkLogin } from '../sync/code.js';
-import { setFromBook, summarize, isRemoteBook } from '../sync/model.js';
+import { setFromBook, isRemoteBook } from '../sync/model.js';
+import { coachStats, studentStats } from '../coach/stats.js';
+import { groupHTML, studentRowHTML, studentDetailHTML } from './coach-view.js';
 import { countLabel } from './plural.js';
 
 // ctx: { S, Store, toast, openModal, renderAll, esc, lsGet, lsSet }
 export function initAccount(ctx) {
   var btn = document.getElementById('btn-account');
   var noop = { onProgress: function () {} };
-  if (!CONFIG.enabled || !btn) return noop;
+  // End-to-end tests inject a fake cloud API (window.__tetradCloudTest = { api }); it changes only
+  // this page and is the only way to see the coach's screens without a real Supabase project.
+  var testCloud = (typeof window !== 'undefined' && window.__tetradCloudTest && typeof window.__tetradCloudTest === 'object' && window.__tetradCloudTest.api) ? window.__tetradCloudTest : null;
+  if ((!CONFIG.enabled && !testCloud) || !btn) return noop;
   btn.hidden = false;
   var esc = ctx.esc, api = null, sync = null, readyP = null, lastAuto = 0, client = null, roleListeners = [];
   function roleChanged() { roleListeners.forEach(function (f) { try { f(sync ? sync.state.role : 'none'); } catch (e) { /* a listener must not break sync */ } }); }
@@ -30,11 +35,12 @@ export function initAccount(ctx) {
 
   function ensure() {
     if (!readyP) {
-      readyP = loadClient().then(function (c) {
+      readyP = (testCloud ? Promise.resolve(null) : loadClient()).then(function (c) {
         client = c;
-        api = createApi(client, { redirectTo: location.origin + location.pathname });
+        api = testCloud ? testCloud.api : createApi(client, { redirectTo: location.origin + location.pathname });
         sync = createSync({
           api: api, queue: createQueue(localStorageBackend('st.syncq')),
+          attempts: createQueue(Object.assign({ keyOf: function (r) { return r.id; }, max: 2000 }, localStorageBackend('st.attq'))),
           getBooks: function () { return ctx.S.books; }, putBook: putBook, onChange: ctx.renderAll
         });
         // the online lesson (live/live.js) follows the role: coach / student / signed out
@@ -64,6 +70,9 @@ export function initAccount(ctx) {
       else if (role === 'student') renderStudent(m, body);
       else renderSignedOut(m, body);
     }).catch(function (e) {
+      // offline coach: the statistics of the last download are still useful
+      var c = ctx.lsGet(COACH_CACHE, null);
+      if (c && c.data && c.data.students && api) { renderCoach(m, body, { data: c.data, at: c.at, offline: true, error: e }); return; }
       body.innerHTML = '<p class="status bad">Нет связи с облаком: ' + esc(e.message || e) + '. Приложение продолжает работать без него.</p>';
     });
   }
@@ -153,8 +162,6 @@ export function initAccount(ctx) {
     });
   }
 
-  function fmtDate(t) { return t ? new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : '—'; }
-
   function renderStudent(m, body) {
     var p = sync.state.profile || {};
     var remote = ctx.S.books.filter(isRemoteBook);
@@ -203,51 +210,86 @@ export function initAccount(ctx) {
     });
   }
 
-  async function renderCoach(m, body) {
-    body.innerHTML = '<p class="hint-note">Загружаю учеников…</p>';
-    var data;
-    try { data = await api.coachOverview(); } catch (e) { body.innerHTML = '<p class="status bad">' + esc(errMsg(e)) + '</p>'; return; }
-    var sum = summarize(data, Date.now());
-    var p = sync.state.profile || {};
+  // Coach's data: from the cloud, or (offline) the last copy saved on this device.
+  var COACH_CACHE = 'st.coachCache', lastGot = null;
+  async function loadCoachData() {
+    try {
+      var data = await api.coachOverview();
+      var at = Date.now();
+      ctx.lsSet(COACH_CACHE, { at: at, data: data });
+      return { data: data, at: at, offline: false };
+    } catch (e) {
+      var c = ctx.lsGet(COACH_CACHE, null);
+      if (c && c.data && c.data.students) return { data: c.data, at: c.at, offline: true, error: e };
+      throw e;
+    }
+  }
+
+  async function renderCoach(m, body, got) {
+    if (!got) {
+      body.innerHTML = '<p class="hint-note">Загружаю учеников…</p>';
+      try { got = await loadCoachData(); } catch (e) { body.innerHTML = '<p class="status bad">' + esc(errMsg(e)) + '</p>'; return; }
+    }
+    lastGot = got;
+    var data = got.data, missing = data.missing || [];
+    var st = coachStats(data, Date.now());
+    var noAttempts = missing.indexOf('attempts') >= 0;
+    var p = (sync && sync.state.profile) || {};
+    var off = got.offline ? ' disabled' : '';
     body.innerHTML = '<p class="status good">Вы тренер' + (p.display_name ? ': ' + esc(p.display_name) : '') + '.</p>' +
-      '<div class="seg wrap"><button class="btn primary" id="acc-add">Добавить ученика</button><button class="btn" id="acc-assign"' + (data.students.length ? '' : ' disabled') + '>Назначить набор</button><button class="btn" id="acc-refresh">Обновить</button><button class="btn" id="acc-out">Выйти</button></div>' +
+      (got.offline ? '<p class="status warn">Нет связи с облаком. Показаны данные, загруженные ' + esc(new Date(got.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) + '. Добавлять учеников и назначать наборы можно, когда появится интернет.</p>' : '') +
+      '<div class="seg wrap"><button class="btn primary" id="acc-add"' + off + '>Добавить ученика</button><button class="btn" id="acc-assign"' + (data.students.length && !got.offline ? '' : ' disabled') + '>Назначить набор</button><button class="btn" id="acc-refresh">Обновить</button><button class="btn" id="acc-out"' + off + '>Выйти</button></div>' +
       '<div id="acc-panel"></div>' +
-      '<h4>Ученики</h4>' + (sum.length ? '<div class="acc-list">' + sum.map(function (s) {
-        return '<div class="acc-row" data-sid="' + esc(s.id) + '"><div class="acc-who"><b>' + esc(s.nick) + '</b><span class="hint-note">' +
-          (s.joined ? 'вошёл · был ' + fmtDate(s.lastSeen) : 'ещё не ввёл код') + (s.hasPassword ? ' · есть пароль' : '') + '</span></div>' +
-          '<div class="acc-stats">' + (s.total ? 'решено ' + s.solved + ' из ' + s.total + (s.failed ? ' · не решено ' + s.failed : '') + (s.due ? ' · <b class="due">пора повторить ' + s.due + '</b>' : '') : 'наборов нет') + '</div>' +
-          '<div class="acc-act"><button class="btn" data-code="' + esc(s.id) + '">Новый код</button><button class="btn" data-del="' + esc(s.id) + '">Удалить</button></div></div>';
+      groupHTML(st, { noAttempts: noAttempts }) +
+      '<h4>Ученики</h4>' + (st.students.length ? '<div class="acc-list">' + st.students.map(function (s) {
+        return studentRowHTML(s, { actions: '<button class="btn" data-code="' + esc(s.id) + '"' + off + '>Новый код</button><button class="btn" data-del="' + esc(s.id) + '"' + off + '>Удалить</button>' });
       }).join('') + '</div>' : '<p class="empty-note">Учеников пока нет.</p>') +
-      '<p class="hint-note">«Новый код» нужен, если ученик сменил телефон или потерял код. Код одноразовый и действует 7 дней. «Удалить» стирает ученика и весь его прогресс из облака.</p>';
+      '<p class="hint-note">«Статистика» — решено и не решено по наборам, ошибки, что пора повторить, занятия по дням. «Новый код» нужен, если ученик сменил телефон или потерял код. Код одноразовый и действует 7 дней. «Удалить» стирает ученика и весь его прогресс из облака.</p>';
     var panel = body.querySelector('#acc-panel');
     body.querySelector('#acc-refresh').addEventListener('click', function () { renderCoach(m, body); });
-    body.querySelector('#acc-out').addEventListener('click', async function () { await api.signOut(); ctx.lsSet('st.cloud', false); sync.state.role = 'none'; sync.state.profile = null; roleChanged(); renderSignedOut(m, body); });
+    body.querySelector('#acc-out').addEventListener('click', async function () {
+      await api.signOut(); ctx.lsSet('st.cloud', false);
+      try { localStorage.removeItem(COACH_CACHE); } catch (e) {} // the students' data does not stay on a shared device
+      sync.state.role = 'none'; sync.state.profile = null; roleChanged(); renderSignedOut(m, body);
+    });
+    body.querySelectorAll('[data-stat]').forEach(function (b) {
+      b.addEventListener('click', function () { renderStudentStats(m, body, got, b.getAttribute('data-stat')); });
+    });
     body.querySelector('#acc-add').addEventListener('click', function () {
       panel.innerHTML = '<div class="acc-card"><label class="fld">Ник ученика (без фамилии)<input id="acc-nick" type="text" maxlength="40" placeholder="Например: Арман"></label><button class="btn primary" id="acc-create">Создать и показать код</button><p id="acc-create-st" class="status"></p></div>';
       panel.querySelector('#acc-create').addEventListener('click', async function () {
-        var st = panel.querySelector('#acc-create-st');
+        var st2 = panel.querySelector('#acc-create-st');
         try {
           var r = await api.createStudent(panel.querySelector('#acc-nick').value);
-          if (!r.ok) { status(st, 'bad', errorText(r.error)); return; }
+          if (!r.ok) { status(st2, 'bad', errorText(r.error)); return; }
           showCode(panel, r.nick, r.code, function () { renderCoach(m, body); });
-        } catch (e) { status(st, 'bad', errMsg(e)); }
+        } catch (e) { status(st2, 'bad', errMsg(e)); }
       });
     });
     body.querySelectorAll('[data-code]').forEach(function (b) {
       b.addEventListener('click', async function () {
-        var sid = b.getAttribute('data-code'), s = sum.find(function (x) { return x.id === sid; });
+        var sid = b.getAttribute('data-code'), s = st.students.find(function (x) { return x.id === sid; });
         try { var r = await api.reissueInvite(sid); if (!r.ok) { ctx.toast(errorText(r.error)); return; } showCode(panel, s ? s.nick : '', r.code); }
         catch (e) { ctx.toast(errMsg(e)); }
       });
     });
     body.querySelectorAll('[data-del]').forEach(function (b) {
       b.addEventListener('click', async function () {
-        var sid = b.getAttribute('data-del'), s = sum.find(function (x) { return x.id === sid; });
+        var sid = b.getAttribute('data-del'), s = st.students.find(function (x) { return x.id === sid; });
         if (!confirm('Удалить ученика «' + (s ? s.nick : '') + '» и весь его прогресс из облака? Это нельзя отменить.')) return;
         try { await api.deleteStudent(sid); renderCoach(m, body); } catch (e) { ctx.toast(errMsg(e)); }
       });
     });
     body.querySelector('#acc-assign').addEventListener('click', function () { renderAssign(panel, data, function () { renderCoach(m, body); }); });
+  }
+
+  // One student's statistics (from the data already loaded: works offline too).
+  function renderStudentStats(m, body, got, sid) {
+    var data = got.data, noAttempts = (data.missing || []).indexOf('attempts') >= 0;
+    var s = studentStats(data, sid, Date.now());
+    body.innerHTML = studentDetailHTML(s, { noAttempts: noAttempts });
+    body.querySelector('#cv-back').addEventListener('click', function () { renderCoach(m, body, lastGot || got); });
+    m.el.scrollTop = 0;
   }
 
   function showCode(panel, nick, code, done) {
@@ -325,12 +367,12 @@ export function initAccount(ctx) {
   }
 
   return {
-    onProgress: function (book, item) {
+    onProgress: function (book, item, attempt) {
       if (!isRemoteBook(book)) return;
-      ensure().then(function (s) { s.onProgress(book, item); }).catch(function () {});
+      ensure().then(function (s) { s.onProgress(book, item, attempt); }).catch(function () {});
     },
-    // for the online lesson
-    cloud: {
+    // for the online lesson (not in the fake-cloud tests: the lesson has its own test backend)
+    cloud: testCloud ? undefined : {
       ready: function () { return ensure().then(function () { return { api: api, client: client }; }); },
       role: function () { return sync ? sync.state.role : 'none'; },
       profile: function () { return sync ? sync.state.profile : null; },

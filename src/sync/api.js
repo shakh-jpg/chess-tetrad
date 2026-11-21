@@ -7,6 +7,27 @@ function unwrap(res) {
   return res ? res.data : null;
 }
 
+// The cloud has no table / function from a later migration yet (PostgREST / Postgres error).
+export function isMissing(e, name) {
+  var m = String((e && (e.message || e.code)) || e || '');
+  return new RegExp(name).test(m) && /PGRST20[25]|42883|42P01|schema cache|does not exist|Could not find/i.test(m + ' ' + ((e && e.code) || ''));
+}
+
+// PostgREST returns at most 1000 rows per request (Supabase default): read page by page.
+// build(from, to) -> query with .range(from, to). Returns { data, error }.
+export async function fetchAll(build, pageSize) {
+  pageSize = pageSize || 1000;
+  var out = [];
+  for (var from = 0; from < 200000; from += pageSize) {
+    var r = await build(from, from + pageSize - 1);
+    if (r && r.error) return { data: null, error: r.error };
+    var rows = (r && r.data) || [];
+    out = out.concat(rows);
+    if (rows.length < pageSize) break;
+  }
+  return { data: out, error: null };
+}
+
 export function createApi(client, opts) {
   opts = opts || {};
   var redirectTo = opts.redirectTo || null;
@@ -53,17 +74,33 @@ export function createApi(client, opts) {
       if (studentIds.length) unwrap(await client.from('assignments').insert(studentIds.map(function (sid) { return { set_id: setId, student_id: sid }; })));
       return setId;
     },
-    coachOverview: async function () {
+    // Everything the coach's screen needs. since: attempts newer than this (ms); default 5 weeks.
+    // Tables of later migrations may be missing: then the field is empty and flagged.
+    coachOverview: async function (since) {
+      var sinceIso = new Date(since || Date.now() - 35 * 864e5).toISOString();
+      var page = function (table, cols, order) {
+        return fetchAll(function (a, b) { var q = client.from(table).select(cols); if (order) q = q.order(order); return q.range(a, b); });
+      };
       var r = await Promise.all([
-        client.from('students').select('id, nick, bound_at, last_seen_at, created_at, has_password').order('created_at'),
-        client.from('sets').select('id, title, source, created_at').order('created_at'),
-        client.from('assignments').select('set_id, student_id, assigned_at'),
-        client.from('set_items').select('id, set_id'),
-        client.from('progress').select('student_id, item_id, n, res, due_at, last_at')
+        page('students', 'id, nick, bound_at, last_seen_at, created_at, has_password, consent_at', 'created_at'),
+        page('sets', 'id, title, source, created_at, allow_solution', 'created_at'),
+        page('assignments', 'set_id, student_id, assigned_at'),
+        page('set_items', 'id, set_id, position, kind, title'),
+        page('progress', 'student_id, item_id, n, ok, clean, fail, box, res, due_at, last_at'),
+        fetchAll(function (a, b) { return client.from('attempts').select('student_id, item_id, result, mistakes, hints, seconds, at').gte('at', sinceIso).order('at').range(a, b); })
       ]);
-      // before the 20261116 migration there is no has_password column
-      if (r[0].error && /has_password/.test(r[0].error.message || '')) r[0] = await client.from('students').select('id, nick, bound_at, last_seen_at, created_at').order('created_at');
-      return { students: unwrap(r[0]), sets: unwrap(r[1]), assignments: unwrap(r[2]), items: unwrap(r[3]), progress: unwrap(r[4]) };
+      var missing = [];
+      // older clouds: consent_at (20261122000002), has_password (20261116000001), allow_solution (20261118000001)
+      if (r[0].error && /consent_at|has_password/.test(r[0].error.message || '')) {
+        missing.push('consent');
+        r[0] = await page('students', 'id, nick, bound_at, last_seen_at, created_at, has_password', 'created_at');
+        if (r[0].error && /has_password/.test(r[0].error.message || '')) r[0] = await page('students', 'id, nick, bound_at, last_seen_at, created_at', 'created_at');
+      }
+      if (r[1].error && /allow_solution/.test(r[1].error.message || '')) r[1] = await page('sets', 'id, title, source, created_at', 'created_at');
+      var attempts = [];
+      if (r[5].error) { if (isMissing(r[5].error, 'attempts')) missing.push('attempts'); else unwrap(r[5]); }
+      else attempts = r[5].data || [];
+      return { students: unwrap(r[0]), sets: unwrap(r[1]), assignments: unwrap(r[2]), items: unwrap(r[3]), progress: unwrap(r[4]), attempts: attempts, missing: missing };
     },
 
     // ---- student ----
@@ -98,6 +135,7 @@ export function createApi(client, opts) {
       return { sets: unwrap(r[0]) || [], progress: unwrap(r[1]) || [] };
     },
     pushProgress: function (rows) { return rpc('push_progress', { p_rows: rows }); },
+    pushAttempts: function (rows) { return rpc('push_attempts', { p_rows: rows }); },
 
     // ---- online lesson (migration 20261118000001) ----
     startLesson: function (studentIds) { return rpc('start_lesson', { p_students: studentIds }); },

@@ -1,10 +1,11 @@
 // Sync orchestrator. IndexedDB stays the main storage; the cloud receives a queue of progress
 // rows and sends down the sets assigned to the student. Works only when the cloud is configured.
-import { mergeRemoteSet, statToRow, isRemoteBook, REMOTE_PREFIX } from './model.js';
+import { mergeRemoteSet, statToRow, attemptToRow, isRemoteBook, REMOTE_PREFIX } from './model.js';
 
-// deps: { api, queue, getBooks(), putBook(book), removeBook?(id), onChange(), now() }
+// deps: { api, queue, attempts?, getBooks(), putBook(book), removeBook?(id), onChange(), now(), newId?() }
+// attempts: a second queue for the attempts log (stage 6, coach's statistics); optional.
 export function createSync(deps) {
-  var api = deps.api, queue = deps.queue;
+  var api = deps.api, queue = deps.queue, attemptsQ = deps.attempts || null;
   var now = deps.now || Date.now;
   var state = { role: 'none', profile: null, lastSync: 0, error: null };
   var flushTimer = null;
@@ -38,9 +39,16 @@ export function createSync(deps) {
   }
 
   async function flush() {
-    if (state.role !== 'student' || !queue.size()) return { sent: 0 };
-    var r = await queue.flush(function (rows) { return api.pushProgress(rows); });
+    if (state.role !== 'student') return { sent: 0 };
+    var r = queue.size() ? await queue.flush(function (rows) { return api.pushProgress(rows); }) : { sent: 0 };
     if (r.error) state.error = r.error;
+    // attempts after progress (progress matters more); a cloud without the stage-6 migration
+    // keeps them queued on the device until it is updated
+    if (attemptsQ && attemptsQ.size() && api.pushAttempts) {
+      var a = await attemptsQ.flush(function (rows) { return api.pushAttempts(rows); });
+      r.attempts = a.sent || 0;
+      if (a.error) r.attemptsError = a.error;
+    }
     return r;
   }
 
@@ -61,9 +69,11 @@ export function createSync(deps) {
       return state.role;
     },
     // Called by the UI after a puzzle result was recorded locally.
-    onProgress: function (book, item) {
+    // attempt (optional): { kind, wrong, hints, seconds, at } of the attempt just finished
+    onProgress: function (book, item, attempt) {
       if (!isRemoteBook(book) || !item || !item.stat) return false;
       queue.enqueue(statToRow(item.id, item.stat));
+      if (attempt && attemptsQ) { var row = attemptToRow(item.id, attempt, deps.newId); if (row) attemptsQ.enqueue(row); }
       if (state.role === 'student') scheduleFlush();
       return true;
     }

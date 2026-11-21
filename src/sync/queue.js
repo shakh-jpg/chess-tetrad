@@ -8,6 +8,10 @@ export function createQueue(opts) {
   var load = opts.load || function () { return {}; };
   var save = opts.save || function () {};
   var batchSize = opts.batchSize || 200;
+  // keyOf: how rows are keyed (progress: one row per item; attempts: one row per attempt id)
+  var keyOf = opts.keyOf || function (row) { return row.item_id; };
+  // max: oldest rows are dropped above this size (attempts only; progress is bounded by items)
+  var max = opts.max || 0;
   var pending = load() || {};
   var busy = false;
 
@@ -15,10 +19,14 @@ export function createQueue(opts) {
 
   return {
     enqueue: function (row) {
-      var cur = pending[row.item_id];
+      var k = keyOf(row), cur = pending[k];
       // keep whichever is newer by the shared rule: more attempts, then the later attempt
-      if (!cur || row.n > cur.n || (row.n === cur.n && (row.last || 0) >= (cur.last || 0))) {
-        pending[row.item_id] = row;
+      if (!cur || opts.keyOf || row.n > cur.n || (row.n === cur.n && (row.last || 0) >= (cur.last || 0))) {
+        pending[k] = row;
+      }
+      if (max) {
+        var keys = Object.keys(pending);
+        if (keys.length > max) keys.sort(function (a, b) { return (pending[a].at || 0) - (pending[b].at || 0); }).slice(0, keys.length - max).forEach(function (x) { delete pending[x]; });
       }
       persist();
     },

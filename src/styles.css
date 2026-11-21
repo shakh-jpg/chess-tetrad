@@ -346,3 +346,29 @@ svg.bd.shake { animation: shake .3s; }
 .acc-tabs { gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
 .acc-tabs .btn.on { background: var(--accent); color: #fff; border-color: var(--accent); }
 .acc-setlogin input, #acc-by-pass input { font-size: 16px; } /* no zoom on phones */
+
+/* Coach's statistics (stage 6): tiles, 4-week activity bars, progress bars. No chart library. */
+.cv-group { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); }
+.cv-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+.cv-tile { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 0; }
+.cv-tile b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.cv-tile span { font-size: 12px; color: var(--muted); }
+.cv-tile.due b { color: var(--accent); }
+.cv-chart { margin: 0; display: flex; flex-direction: column; gap: 2px; }
+.cv-chart svg { width: 100%; height: 96px; display: block; }
+.cv-bar { fill: var(--accent); }
+.cv-day0 { fill: var(--line); }
+.cv-sep { stroke: var(--line); stroke-width: .6; }
+.cv-lbl { fill: var(--muted); font: 7px var(--f-ui); }
+.cv-sets { display: flex; flex-direction: column; gap: 6px; }
+.cv-set { display: grid; grid-template-columns: minmax(0, 1fr) minmax(80px, 160px) auto; gap: 8px; align-items: center; font-size: 13px; }
+.cv-set-t { min-width: 0; overflow-wrap: anywhere; }
+.cv-set-n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cv-pbar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--line); min-width: 60px; }
+.cv-pb-ok { background: var(--good); } .cv-pb-bad { background: var(--bad); }
+.cv-rowstats { display: flex; flex-direction: column; gap: 4px; }
+.cv-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cv-head h4 { margin: 0 !important; }
+.cv-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.acc-row b.warn { color: var(--warn); }
+@media (max-width: 899px) { .cv-set { grid-template-columns: minmax(0, 1fr) auto; } .cv-set .cv-pbar { grid-column: 1 / -1; grid-row: 2; } }
