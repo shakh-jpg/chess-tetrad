@@ -26,6 +26,12 @@ Installable PWA that works offline, with Stockfish 19 (lite, WASM) built in.
 свободного анализа и движка — только «Подсказка» и «Пропустить» (задача уходит в «не решено»).
 Если при назначении отмечено «Разрешить показ решения», кнопки обычные.
 
+**Тренеру** (нужно облако, «Меню → Аккаунт»): статистика группы и каждого ученика (решено по наборам,
+ошибки, «пора повторить», занятия по дням за 4 недели), «Отчёт для родителей» (готовый текст —
+скопировать или поделиться самому), «Скачать / Открыть копию облака», согласие родителя при добавлении
+ученика, страница «Правила и данные» (`public/rules.html`, черновик для доработки), подсказки «Первые
+шаги». Обновление облака — `docs/supabase-setup.md`, раздел «Обновление: этап 6».
+
 ## Для ученика: как установить за 3 шага
 
 **iPhone / iPad**
@@ -80,11 +86,14 @@ npm run screenshots # re-render docs/img/*.png
 | `src/engine` | engine adapter (Stockfish worker / fallback worker), UCI parsing |
 | `src/storage` | IndexedDB store (persistence request, write-error reporting) |
 | `src/srs` | spaced repetition (pure functions) |
-| `src/live` | live lesson (works only inside claude.ai for now) |
+| `src/live` | online lesson over Supabase Realtime (test backend for e2e) |
+| `src/coach` | coach's statistics, parents' report, cloud copy (pure functions) |
+| `src/sync` | Supabase API, sync queue, invite codes, optional CAPTCHA |
+| `supabase/migrations` | SQL for the cloud (run by hand, see `docs/supabase-setup.md`); tested on PGlite in `tests/sql` |
 | `src/pwa` | service worker registration, install button, iOS hint |
 | `src/ui` | `app.js` (moves, solving, navigation, rendering, events), `state.js`, `dialogs.js`, `*-dialog.js` (import, editor/diagram, progress, data), `library.js` / `moves-view.js` (escaped markup), `backup.js`, `account.js`, phone menu |
 | `scripts` | engine copy, service-worker template and Vite plugin, icon renderer |
-| `public` | manifest, icons; `public/engine/` is generated (git-ignored) |
+| `public` | manifest, icons, `rules.html` (rules and data, draft); `public/engine/` is generated (git-ignored) |
 | `e2e` | Playwright end-to-end tests and README screenshots |
 | `tests` | Vitest tests; `equivalence.test.js` compares the parser with the original prototype |
 

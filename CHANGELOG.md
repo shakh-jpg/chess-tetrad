@@ -31,6 +31,26 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   everyone sees only the moves up to the current one plus the moves made in the lesson; the hidden part
   is not sent to students at all (new message `view`). "Показать мне" shows it on the coach's screen only.
 - Optional Playwright project `webkit` (Safari's engine), non-blocking CI job.
+- Coach tools (stage 6):
+  - Statistics: group summary and per-student screen (solved / total by sets, not solved, "пора
+    повторить" from spaced repetition, mistakes and active days over 4 weeks, average time, hardest
+    puzzles), SVG bars without a chart library; offline from the last download.
+  - Attempts log `20261122000001_attempts.sql`: one row per finished attempt (puzzle, result,
+    wrong moves, hints, seconds, time), uploaded from the students' devices after progress.
+  - "Отчёт для родителей": the week's text with the coach's comment; copy, Web Share, Telegram /
+    WhatsApp share links. No bot, no stored contacts.
+  - "Скачать копию облака" (JSON without device ids, codes, logins or password hashes) and
+    "Открыть копию облака" (view, sets into the local library; also from "Данные").
+  - Parent's consent `20261122000002_parent_consent.sql`: a student is created only with the tick
+    "Согласие родителя получено" (date stored; enforced by the cloud); "Отметить согласие" for earlier
+    students. `public/rules.html`: DRAFT template of the rules and data page.
+  - First-steps tips for a new coach (closable, "Показать подсказки снова").
+  - `20261122000003_cleanup.sql`: `cleanup_abandoned()` for anonymous accounts of long-inactive
+    students (180 days) and never-bound ones (7 days), old sign-in tries and attempts; dry run; not
+    scheduled (pg_cron instructions in docs).
+  - Optional CAPTCHA (Cloudflare Turnstile / hCaptcha) for Supabase sign-in, off by default
+    (`VITE_CAPTCHA_PROVIDER`, `VITE_CAPTCHA_SITE_KEY`).
+  - The coach's overview is read page by page (PostgREST returns at most 1000 rows per request).
 
 ## [0.2.0] - 2026-11-15
 
