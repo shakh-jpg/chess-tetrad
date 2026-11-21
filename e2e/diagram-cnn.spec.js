@@ -2,6 +2,7 @@
 // app's own cburnett pieces on green squares, Black at the bottom, coordinates in the corners).
 // Checks: the network loads on demand, recognizes every square, finds that the board is turned,
 // and the position editor opens with the right FEN. No book pages are used.
+import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { Resvg } from '@resvg/resvg-js';
 import { PIECES } from '../src/board/pieces.js';
@@ -44,6 +45,43 @@ test('diagram from a screenshot: network recognizes the board and turns it', asy
   await expect(page.locator('#toast')).toContainText('доска повёрнута');
   expect(models.some((u) => /\.onnx/.test(u))).toBe(true);
   expect(models.some((u) => /\.wasm/.test(u))).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('a confirmed diagram becomes a recognition reference: counter, download, clear', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('dialog', (d) => d.accept()); // «Очистить» asks for confirmation
+  await page.goto('./');
+  await expect(page.locator('#items .item').first()).toBeAttached();
+  await page.locator('#btn-data').click();
+  await expect(page.locator('#dt-refs')).toHaveText('Эталоны распознавания: 0 досок.');
+  await expect(page.locator('#dt-refs-dl')).toBeDisabled();
+  await page.locator('.modal [data-close]').click();
+
+  await page.locator('#btn-diagram').click();
+  await page.locator('#dg-file').setInputFiles({ name: 'screenshot.png', mimeType: 'image/png', buffer: screenshotPng() });
+  await page.locator('#dg-go').click();
+  await expect(page.locator('#pe-fen')).toHaveValue(new RegExp('^' + FEN.replace(/\//g, '\\/') + ' w '));
+  // the coach corrects one square (removes the pawn on a2) and saves: one corrected square
+  await page.locator('#pe-fen').fill(FEN.replace('PPPP1PPP', '1PPP1PPP') + ' w KQkq - 0 1');
+  await page.locator('#pe-save').click();
+  await expect(page.locator('.modal')).toHaveCount(0);
+
+  await page.locator('#btn-data').click();
+  // 32 pieces in the network's reading, 31 in the confirmed position, all 31 read right
+  await expect(page.locator('#dt-refs')).toHaveText('Эталоны распознавания: 1 доска, сеть была права в 100% фигур.');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('#dt-refs-dl').click()]);
+  const json = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
+  expect(json.format).toBe('tetrad-recognition-refs');
+  expect(json.refs).toHaveLength(1);
+  expect(json.refs[0]).toMatchObject({ src: 'diagram', fixed: ['a2'], net: FEN, cnn: true });
+  expect(Object.keys(json.refs[0].cells)).toContain('a2');
+  expect(json.refs[0].cells.a2.length).toBe(3072); // 48x48 bytes in base64
+
+  await page.locator('#dt-refs-clear').click();
+  await expect(page.locator('#dt-refs')).toHaveText('Эталоны распознавания: 0 досок.');
+  await page.locator('.modal [data-close]').click();
   expect(errors).toEqual([]);
 });
 

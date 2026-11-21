@@ -114,6 +114,11 @@ test('scanned PDF: diagram found, reviewed, corrected and added to the book', as
   await expect(page.locator('#sr-empty')).toContainText('Все найденные диаграммы проверены');
   await page.locator('.sr-act [data-close]').click();
 
+  // the confirmed board is kept as a recognition reference on this device
+  await page.locator('#btn-data').click();
+  await expect(page.locator('#dt-refs')).toContainText('Эталоны распознавания: 1 доска, сеть была права в');
+  await page.locator('.modal [data-close]').click();
+
   // the book "(скан)" has the confirmed position, without the "не проверено" mark
   const item = page.locator('#items .item', { hasText: 'Диаграмма (стр. 1, диаграмма 1)' });
   await expect(item).toBeVisible();

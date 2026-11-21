@@ -24,6 +24,7 @@ var FILTERS = [['todo', 'Не проверенные'], ['bad', 'С ошибка
  *   addToBook: (results: any[]) => { added: number, updated: number, name: string },
  *   learn: (boardUrl: string, cells: Object<string, string>) => Promise<number>,
  *   again: (result: any, boardUrl: string) => Promise<any>,
+ *   reference?: (result: any) => Promise<any>,
  *   onClose?: () => void
  * }} o
  */
@@ -172,11 +173,14 @@ export function openScanReview(o) {
     var r = cur(); if (!r || V.busy) return;
     if (!confirmResult(r)) { renderStatus(r); return; }
     var res = o.addToBook([r]);
+    keepReference(r);
     saveSoon();
     toast((res.added ? 'Добавлено' : 'Обновлено') + ' в книге «' + res.name + '».');
     advance(r.id);
     await learnNow(false);
   }
+  // a confirmed board is kept as a recognition reference on this device (recognition/refs.js)
+  function keepReference(r) { if (o.reference) o.reference(r).catch(function () {}); }
   function skipCur() { var r = cur(); if (!r || V.busy) return; skipResult(r); saveSoon(); advance(r.id); }
 
   // ---------- learning the pieces of this book
@@ -234,6 +238,7 @@ export function openScanReview(o) {
       var ids = $$('.sr-card', grid).filter(function (c) { return $('input', c).checked; }).map(function (c) { return c.getAttribute('data-id'); });
       var chosen = R.filter(function (r) { return ids.indexOf(r.id) >= 0 && confirmResult(r); });
       var res = chosen.length ? o.addToBook(chosen) : { added: 0, updated: 0, name: '' };
+      chosen.forEach(keepReference);
       o.save(o.state);
       toast('Подтверждено: ' + chosen.length + (res.name ? '. В книге «' + res.name + '» добавлено: ' + res.added + (res.updated ? ', обновлено: ' + res.updated : '') : '') + '.');
       renderShell(); refilter(); renderItem();

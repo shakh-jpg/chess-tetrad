@@ -7,6 +7,7 @@ import { toast, openModal } from './dialogs.js';
 import { S } from './state.js';
 import { Store } from '../storage/store.js';
 import { Samples } from '../recognition/samples.js';
+import { Refs, makeRef, unsureSquares } from '../recognition/refs.js';
 import { recognizePicture } from '../scan/recognize.js';
 import { fenToMap, mapToFen } from '../board/position.js';
 import { boardSVG, sqFromEvent, pieceIcon } from '../board/svg.js';
@@ -95,6 +96,8 @@ export function createEditorDialog(ctx) {
       var fen = curFen(), title = $('#pe-title', m.el).value.trim() || 'Позиция ' + new Date().toLocaleDateString('ru-RU');
       var lc = $('#pe-learn', m.el);
       if (init.learn && lc && lc.checked) { var na = Samples.learn(init.learn.prof, null, E.cells, init.learn.res); toast(na ? 'Запомнено образцов: ' + na : 'Все фигуры уже распознавались уверенно.'); }
+      // the coach confirmed a recognized board: keep it as a recognition reference (on this device only)
+      if (init.ref) Refs.add(makeRef(Object.assign({}, init.ref, { fen: fen, final: E.cells }))).catch(function () {});
       var book = S.books.filter(function (b) { return b.name === 'Мои позиции'; })[0];
       if (!book) { book = { id: uid('b'), name: 'Мои позиции', created: Date.now(), items: [] }; S.books.push(book); }
       var item = { id: uid('i'), type: 'puzzle', title: title, startFen: fen, text: '', plies: 0, result: '' };
@@ -210,7 +213,8 @@ export function createEditorDialog(ctx) {
         var cs = ''; if (cells.e1 === 'wK') { if (cells.h1 === 'wR') cs += 'K'; if (cells.a1 === 'wR') cs += 'Q'; } if (cells.e8 === 'bK') { if (cells.h8 === 'bR') cs += 'k'; if (cells.a8 === 'bR') cs += 'q'; }
         var fen = mapToFen(cells, 'w', cs || '-');
         m.close();
-        openEditor({ fen: fen, low: low, title: '', learn: prof ? { prof: prof, res: res } : null });
+        var ref = { src: 'diagram', book: prof, page: D.pdf ? D.page : null, net: cells, cnn: rd.cnn, unsure: unsureSquares(res, rd.cnn), grays: rd.grays };
+        openEditor({ fen: fen, low: low, title: '', learn: prof ? { prof: prof, res: res } : null, ref: ref });
       } catch (e) { status.className = 'status bad'; status.textContent = 'Не удалось распознать: ' + (e.message || e); }
     });
   }

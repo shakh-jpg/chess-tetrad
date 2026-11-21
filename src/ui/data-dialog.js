@@ -6,6 +6,8 @@ import { toast, openModal } from './dialogs.js';
 import { S } from './state.js';
 import { Store } from '../storage/store.js';
 import { Samples } from '../recognition/samples.js';
+import { Refs } from '../recognition/refs.js';
+import { countLabel } from './plural.js';
 import { parseBackup, makeBackup, pgnOf, safeName } from './backup.js';
 
 export function createDataDialog(ctx) {
@@ -53,9 +55,29 @@ export function createDataDialog(ctx) {
       '<button class="btn" id="dt-pgn-cur"' + (S.item && !hidden ? '' : ' disabled') + '>PGN: текущая запись</button></div>' +
       (hidden ? '<p class="hint-note">Набор тренера с закрытыми решениями в PGN не выгружается.</p>' : '') +
       '<p class="hint-note">PGN сохраняется как текстовый файл (.pgn.txt). Переименуйте его в .pgn, если программа требует. Ходы, варианты, комментарии и оценки сохраняются.</p>' +
+      '<h4>Эталоны распознавания</h4><p class="hint-note" id="dt-refs">Считаю…</p>' +
+      '<p class="hint-note">Когда вы подтверждаете распознанную доску (окно «Диаграмма» или проверка скана), она сохраняется на этом устройстве как эталон: позиция и маленькие картинки исправленных или неуверенных клеток. Хранятся последние ' + Refs.max + ' досок. Никуда не отправляются. Файл нужен, чтобы проверять и улучшать распознавание.</p>' +
+      '<div class="data-list"><button class="btn" id="dt-refs-dl" disabled>Скачать эталоны (JSON)</button><button class="btn" id="dt-refs-clear" disabled>Очистить</button></div>' +
       '<div id="dt-status" class="status"></div><div class="modal-act"><button class="btn" data-close>Закрыть</button></div>');
     var st = $('#dt-status', m.el);
     $('#dt-backup', m.el).addEventListener('click', exportBackup);
+    var refsN = 0;
+    function showRefs() {
+      return Refs.stats().then(function (r) {
+        refsN = r.boards;
+        $('#dt-refs', m.el).textContent = 'Эталоны распознавания: ' + countLabel(r.boards, 'доска', 'доски', 'досок') +
+          (r.boards ? ', сеть была права в ' + String(r.pct).replace('.', ',') + '% фигур.' : '.');
+        $('#dt-refs-dl', m.el).disabled = $('#dt-refs-clear', m.el).disabled = !r.boards;
+      }, function () { $('#dt-refs', m.el).textContent = 'Эталоны распознавания: не удалось прочитать.'; });
+    }
+    showRefs();
+    $('#dt-refs-dl', m.el).addEventListener('click', function () {
+      Refs.exportAll().then(function (obj) { return saveFile('tetrad-etalony-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(obj), 'application/json'); });
+    });
+    $('#dt-refs-clear', m.el).addEventListener('click', function () {
+      if (!refsN || !confirm('Удалить все эталоны распознавания (' + countLabel(refsN, 'доска', 'доски', 'досок') + ')? Это нельзя отменить. Книги и образцы фигур не затрагиваются.')) return;
+      Refs.clear().then(function (n) { toast('Эталоны удалены: ' + n + '.'); showRefs(); });
+    });
     $('#dt-restore', m.el).addEventListener('change', function (e) {
       var f = e.target.files[0]; if (!f) return;
       f.text().then(function (t) {

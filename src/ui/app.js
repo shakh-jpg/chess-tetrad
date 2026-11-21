@@ -5,6 +5,7 @@ import { Core } from '../core/index.js';
 import { Engine, STOCKFISH_NAME } from '../engine/engine.js';
 import { scoreText, whiteShare } from '../engine/uci.js';
 import { Samples } from '../recognition/samples.js';
+import { Refs } from '../recognition/refs.js';
 import { Store } from '../storage/store.js';
 import { fenToMap, kingSq } from '../board/position.js';
 import { PIECE, boardSVG, sqFromEvent, svgPoint, ensurePieceSprite, pieceIcon } from '../board/svg.js';
@@ -20,7 +21,7 @@ import { createImportDialog } from './import-dialog.js';
 import { createEditorDialog } from './editor-dialog.js';
 import { createRecordDialog } from './record-dialog.js';
 import { createScanDialog } from './scan-dialog.js';
-import { processScanPage, onScanResults, setScanResultsHandler, profileName, learnBoard, recognizeAgain } from '../scan/process.js';
+import { processScanPage, onScanResults, setScanResultsHandler, profileName, learnBoard, recognizeAgain, referenceFromScan } from '../scan/process.js';
 import { openScanReview } from './scan-review.js';
 import { saveJob, getImages } from '../scan/scan-store.js';
 import { scanBookName, scanItemsFrom, mergeScanItems } from '../scan/to-items.js';
@@ -457,6 +458,10 @@ import { solutionLocked } from '../sync/model.js';
       },
       learn: function (boardUrl, cells) { return learnBoard(prof, boardUrl, cells); },
       again: function (result, boardUrl) { return recognizeAgain(result, boardUrl, prof); },
+      reference: function (result) {
+        return getImages(fp, result.id).then(function (im) { return im ? referenceFromScan(result, im.board, prof, fp + ':' + result.id) : null; })
+          .then(function (ref) { return ref ? Refs.add(ref) : 0; });
+      },
       onClose: function () { if (touched) { S.book = touched; S.filter = 'all'; } renderAll(); }
     });
   });
