@@ -381,3 +381,4 @@ a.btn { text-decoration: none; color: inherit; }
 .cv-steps li { display: flex; gap: 10px; align-items: flex-start; }
 .cv-step-n { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-weight: 600; font-size: 13px; }
 .cv-steps li.done .cv-step-n { background: var(--good); color: #fff; }
+.captcha-box { min-height: 70px; display: grid; place-items: center; }

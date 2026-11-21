@@ -1,6 +1,7 @@
 // "Аккаунт" dialog: student joins with a code from the coach; coach signs in, adds students,
 // assigns sets and sees progress. Hidden entirely when the cloud is not configured.
 import { CONFIG } from '../sync/config.js';
+import { CAPTCHA, getCaptchaToken, captchaErrorText } from '../sync/captcha.js';
 import { loadClient } from '../sync/client.js';
 import { createApi } from '../sync/api.js';
 import { createQueue, localStorageBackend } from '../sync/queue.js';
@@ -40,7 +41,11 @@ export function initAccount(ctx) {
     if (!readyP) {
       readyP = (testCloud ? Promise.resolve(null) : loadClient()).then(function (c) {
         client = c;
-        api = testCloud ? testCloud.api : createApi(client, { redirectTo: location.origin + location.pathname });
+        api = testCloud ? testCloud.api : createApi(client, {
+          redirectTo: location.origin + location.pathname,
+          // CAPTCHA (off by default): a token for every sign-in when VITE_CAPTCHA_* are set
+          captcha: CAPTCHA.enabled ? function () { return getCaptchaToken(CAPTCHA, { openModal: ctx.openModal }); } : null
+        });
         sync = createSync({
           api: api, queue: createQueue(localStorageBackend('st.syncq')),
           attempts: createQueue(Object.assign({ keyOf: function (r) { return r.id; }, max: 2000 }, localStorageBackend('st.attq'))),
@@ -82,7 +87,7 @@ export function initAccount(ctx) {
 
   function status(el, cls, text) { el.className = 'status ' + cls; el.textContent = text; }
   // Network failures (offline, cloud unreachable) in plain words.
-  function errMsg(e) { var t = String((e && e.message) || e || ''); return /Failed to fetch|NetworkError|Load failed|network/i.test(t) ? 'Нет связи с облаком. Проверьте интернет.' : 'Ошибка: ' + t; }
+  function errMsg(e) { var t = String((e && e.message) || e || ''); if (captchaErrorText(e)) return captchaErrorText(e); return /Failed to fetch|NetworkError|Load failed|network/i.test(t) ? 'Нет связи с облаком. Проверьте интернет.' : 'Ошибка: ' + t; }
 
   function renderSignedOut(m, body) {
     body.innerHTML =

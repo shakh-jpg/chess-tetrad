@@ -221,3 +221,36 @@ select public.cleanup_abandoned(p_dry_run => true);
 Если при ручном запуске появится ошибка `permission denied for table users` — напишите разработчику
 (значит, в вашем проекте у владельца базы нет права удалять анонимных пользователей; тогда их можно
 удалять в **Authentication → Users** фильтром «Anonymous»).
+
+### Шаг 4 (по желанию). CAPTCHA «я не робот» при входе
+Нужна, если в облаке появятся спам-регистрации или много «пустых» анонимных входов. При 5–20
+учениках можно не включать. В приложении поддержка уже есть, но **выключена**: она включается
+двумя переменными в GitHub. Ключи заводите и вводите **только сами**. Бесплатно: Cloudflare
+Turnstile (советуем) или hCaptcha.
+
+**Важно про порядок.** Сначала включаем в приложении (пункты 1–3), потом в Supabase (пункт 4).
+Если сделать наоборот, вход учеников и тренера перестанет работать, пока сайт не обновится.
+Выключать — в обратном порядке: сначала Supabase, потом переменные.
+
+1. **Ключи Turnstile.** https://dash.cloudflare.com → войти (или бесплатная регистрация) →
+   слева **Turnstile** → **Add widget** (или **Add site**):
+   - Widget name: `chess-tetrad`;
+   - Hostnames: `shakh-jpg.github.io` (для проверки на ноутбуке можно добавить `127.0.0.1`);
+   - Widget mode: **Managed** → **Create**.
+   Появятся два ключа: **Site Key** (публичный) и **Secret Key** (секретный). Secret Key никуда,
+   кроме Supabase (пункт 4), не вставляйте — ни в GitHub, ни в чат, ни в файлы.
+2. **GitHub → Settings → Secrets and variables → Actions → Variables → New repository variable**:
+   - `CAPTCHA_PROVIDER` = `turnstile`
+   - `CAPTCHA_SITE_KEY` = Site Key из пункта 1.
+3. **Пересобрать сайт:** GitHub → **Actions → Deploy → Run workflow**. Проверка: откройте сайт →
+   **Аккаунт → Я ученик → Войти по коду** с любым кодом — сначала должно появиться окно «Проверка».
+4. **Supabase → Authentication → Attack Protection** (в старом интерфейсе:
+   **Authentication → Settings → Bot and Abuse Protection**) → **Enable CAPTCHA protection** →
+   провайдер **Turnstile by Cloudflare** → в поле секрета вставьте **Secret Key** → **Save**.
+5. Проверка: вход ученика по коду и вход тренера проходят после окна «Проверка».
+
+Для hCaptcha — то же самое: ключи на https://dashboard.hcaptcha.com, `CAPTCHA_PROVIDER` = `hcaptcha`,
+в Supabase провайдер **hCaptcha**.
+
+Что нужно знать: при входе (и только при входе) загружается скрипт Cloudflare или hCaptcha с их
+сервера. Если включите CAPTCHA, добавьте об этом строчку на страницу «Правила и данные».

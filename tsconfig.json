@@ -21,6 +21,7 @@
     "src/sync/model.js",
     "src/sync/queue.js",
     "src/sync/code.js",
+    "src/sync/captcha.js",
     "src/coach/stats.js",
     "src/coach/report.js",
     "src/coach/backup.js",

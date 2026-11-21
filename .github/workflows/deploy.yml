@@ -44,6 +44,9 @@ jobs:
           # Empty -> the app is built fully local, without accounts.
           VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          # Optional CAPTCHA (empty -> off): turnstile | hcaptcha and the PUBLIC site key only.
+          VITE_CAPTCHA_PROVIDER: ${{ vars.CAPTCHA_PROVIDER }}
+          VITE_CAPTCHA_SITE_KEY: ${{ vars.CAPTCHA_SITE_KEY }}
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

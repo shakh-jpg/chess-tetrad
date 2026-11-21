@@ -40,6 +40,10 @@ function pageAll(client, table, cols, orders) {
 export function createApi(client, opts) {
   opts = opts || {};
   var redirectTo = opts.redirectTo || null;
+  // opts.captcha: () => Promise<token> when CAPTCHA is switched on (sync/captcha.js); otherwise null
+  var captcha = typeof opts.captcha === 'function' ? opts.captcha : null;
+  async function withCaptcha(o) { if (captcha) o.captchaToken = await captcha(); return o; }
+  async function anonSignIn() { return client.auth.signInAnonymously(captcha ? { options: await withCaptcha({}) } : undefined); }
   async function rpc(fn, args) { return unwrap(await client.rpc(fn, args || {})); }
   async function session() { var r = await client.auth.getSession(); return (r && r.data && r.data.session) || null; }
 
@@ -50,13 +54,14 @@ export function createApi(client, opts) {
 
     // ---- coach ----
     coachSignIn: async function (email, password) {
-      return unwrap(await client.auth.signInWithPassword({ email: email, password: password }));
+      var o = await withCaptcha({});
+      return unwrap(await client.auth.signInWithPassword(captcha ? { email: email, password: password, options: o } : { email: email, password: password }));
     },
     coachSignUp: async function (email, password) {
-      return unwrap(await client.auth.signUp({ email: email, password: password, options: redirectTo ? { emailRedirectTo: redirectTo } : {} }));
+      return unwrap(await client.auth.signUp({ email: email, password: password, options: await withCaptcha(redirectTo ? { emailRedirectTo: redirectTo } : {}) }));
     },
     sendMagicLink: async function (email) {
-      return unwrap(await client.auth.signInWithOtp({ email: email, options: Object.assign({ shouldCreateUser: true }, redirectTo ? { emailRedirectTo: redirectTo } : {}) }));
+      return unwrap(await client.auth.signInWithOtp({ email: email, options: await withCaptcha(Object.assign({ shouldCreateUser: true }, redirectTo ? { emailRedirectTo: redirectTo } : {})) }));
     },
     becomeCoach: function (name) { return rpc('become_coach', { p_display_name: name || null }); },
     signOut: async function () { return unwrap(await client.auth.signOut()); },
@@ -153,7 +158,8 @@ export function createApi(client, opts) {
       var c = normalizeCode(input);
       if (!c.valid) return { ok: false, error: 'invalid_code' };
       if (!(await session())) {
-        var a = await client.auth.signInAnonymously();
+        var a;
+        try { a = await anonSignIn(); } catch (e) { return { ok: false, error: 'captcha', message: e && e.message }; }
         if (a && a.error) return { ok: false, error: 'anon_failed', message: a.error.message };
       }
       return rpc('redeem_invite_code', { p_code: c.code });
@@ -161,7 +167,8 @@ export function createApi(client, opts) {
     // Login + password (no e-mail): a new anonymous session takes over the student. Same answer as studentJoin.
     studentLogin: async function (login, pass) {
       if (!(await session())) {
-        var a = await client.auth.signInAnonymously();
+        var a;
+        try { a = await anonSignIn(); } catch (e) { return { ok: false, error: 'captcha', message: e && e.message }; }
         if (a && a.error) return { ok: false, error: 'anon_failed', message: a.error.message };
       }
       return rpc('student_login', { p_login: String(login || '').trim(), p_password: pass });
