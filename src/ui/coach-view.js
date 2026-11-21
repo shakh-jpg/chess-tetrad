@@ -10,7 +10,7 @@ export function fmtDate(t) { return t ? new Date(t).toLocaleDateString('ru-RU', 
 
 // Bars for the last 4 weeks: one bar per day, height = attempts, darker part = mistakes share.
 export function activityChart(days, label) {
-  var W = 280, H = 72, top = 6, base = 56, n = days.length || 1, bw = W / n;
+  var W = 280, H = 58, top = 4, base = 57, n = days.length || 1, bw = W / n;
   var max = Math.max(1, ...days.map(function (d) { return d.n; }));
   var total = days.reduce(function (a, d) { return a + d.n; }, 0);
   var bars = days.map(function (d, i) {
@@ -20,16 +20,18 @@ export function activityChart(days, label) {
     var empty = '<rect class="cv-day0" x="' + x + '" y="' + (base - 1) + '" width="' + w + '" height="1"></rect>';
     return '<g>' + tip + (h ? '<rect class="cv-bar" x="' + x + '" y="' + (base - h) + '" width="' + w + '" height="' + h + '" rx="1"></rect>' : empty) + '</g>';
   }).join('');
-  // week separators and labels: first day, the start of each week, today
-  var marks = '';
+  // week separators inside the SVG; the date labels are HTML below it (the SVG is stretched to the
+  // width, text inside it would be stretched too)
+  var marks = '', labels = [];
   for (var i = 0; i < n; i += 7) {
     var x = (i * bw).toFixed(1);
     if (i) marks += '<line class="cv-sep" x1="' + x + '" y1="' + top + '" x2="' + x + '" y2="' + base + '"></line>';
-    marks += '<text class="cv-lbl" x="' + (i * bw + 1).toFixed(1) + '" y="' + (H - 3) + '">' + esc(dayLabel(days[i].day)) + '</text>';
+    labels.push('<span>' + esc(dayLabel(days[i].day)) + '</span>');
   }
-  marks += '<text class="cv-lbl" x="' + W + '" y="' + (H - 3) + '" text-anchor="end">сегодня</text>';
+  var weeks = labels.length || 1;
+  labels[labels.length - 1] = '<span class="cv-axis-last">' + (labels[labels.length - 1] || '') + '<span>сегодня</span></span>';
   return '<figure class="cv-chart"><svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc((label || 'Активность') + ' за 4 недели: ' + countLabel(total, 'попытка', 'попытки', 'попыток')) + '" preserveAspectRatio="none">' +
-    bars + marks + '</svg><figcaption class="hint-note">' + esc(label || 'Попытки по дням') + ' · 4 недели · всего ' + total + ' · максимум за день ' + (total ? max : 0) + '</figcaption></figure>';
+    bars + marks + '</svg><div class="cv-axis" style="grid-template-columns:repeat(' + weeks + ',1fr)">' + labels.join('') + '</div><figcaption class="hint-note">' + esc(label || 'Попытки по дням') + ' · 4 недели · всего ' + total + ' · максимум за день ' + (total ? max : 0) + '</figcaption></figure>';
 }
 
 // Progress bar: solved (green) + not solved (red) of total.

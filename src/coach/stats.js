@@ -156,7 +156,8 @@ export function pct(a, b) { return b ? Math.round(a * 100 / b) : 0; }
 /** "1 мин 05 с" / "40 с" */
 export function fmtSeconds(sec) {
   sec = Math.max(0, Math.round(sec || 0));
-  if (sec < 60) return sec + ' с';
+  // non-breaking spaces: "46 с" never breaks into "46" / "с"
+  if (sec < 60) return sec + '\u00a0с';
   var m = Math.floor(sec / 60), s = sec % 60;
-  return m + ' мин' + (s ? ' ' + ('0' + s).slice(-2) + ' с' : '');
+  return m + '\u00a0мин' + (s ? '\u00a0' + ('0' + s).slice(-2) + '\u00a0с' : '');
 }

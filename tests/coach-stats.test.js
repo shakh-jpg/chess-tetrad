@@ -88,9 +88,9 @@ describe('group statistics', () => {
   it('helpers', () => {
     expect(pct(1, 3)).toBe(33);
     expect(pct(1, 0)).toBe(0);
-    expect(fmtSeconds(45)).toBe('45 с');
-    expect(fmtSeconds(125)).toBe('2 мин 05 с');
-    expect(fmtSeconds(120)).toBe('2 мин');
+    expect(fmtSeconds(45)).toBe('45\u00a0с');
+    expect(fmtSeconds(125)).toBe('2\u00a0мин\u00a005\u00a0с');
+    expect(fmtSeconds(120)).toBe('2\u00a0мин');
   });
 });
 

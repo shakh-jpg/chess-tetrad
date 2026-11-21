@@ -355,11 +355,14 @@ svg.bd.shake { animation: shake .3s; }
 .cv-tile span { font-size: 12px; color: var(--muted); }
 .cv-tile.due b { color: var(--accent); }
 .cv-chart { margin: 0; display: flex; flex-direction: column; gap: 2px; }
-.cv-chart svg { width: 100%; height: 96px; display: block; }
+.cv-chart svg { width: 100%; height: 80px; display: block; }
+.cv-axis { display: grid; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cv-axis > span { border-left: 1px solid var(--line); padding-left: 3px; white-space: nowrap; }
+.cv-axis > span:first-child { border-left: 0; padding-left: 0; }
+.cv-axis-last { display: flex; justify-content: space-between; gap: 4px; }
 .cv-bar { fill: var(--accent); }
 .cv-day0 { fill: var(--line); }
 .cv-sep { stroke: var(--line); stroke-width: .6; }
-.cv-lbl { fill: var(--muted); font: 7px var(--f-ui); }
 .cv-sets { display: flex; flex-direction: column; gap: 6px; }
 .cv-set { display: grid; grid-template-columns: minmax(0, 1fr) minmax(80px, 160px) auto; gap: 8px; align-items: center; font-size: 13px; }
 .cv-set-t { min-width: 0; overflow-wrap: anywhere; }
@@ -367,13 +370,13 @@ svg.bd.shake { animation: shake .3s; }
 .cv-pbar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--line); min-width: 60px; }
 .cv-pb-ok { background: var(--good); } .cv-pb-bad { background: var(--bad); }
 .cv-rowstats { display: flex; flex-direction: column; gap: 4px; }
-.cv-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cv-head { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .cv-head h4 { margin: 0 !important; }
 .cv-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 .acc-row b.warn { color: var(--warn); }
 @media (max-width: 899px) { .cv-set { grid-template-columns: minmax(0, 1fr) auto; } .cv-set .cv-pbar { grid-column: 1 / -1; grid-row: 2; } }
-.cv-report-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font: 13px/1.5 var(--f-ui); max-height: 40vh; overflow: auto; }
-.cv-report textarea { width: 100%; font-size: 16px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); resize: vertical; }
+.cv-report-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font: 13px/1.5 var(--f-ui); }
+.cv-report textarea { width: 100%; font: 16px/1.4 var(--f-ui); padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); resize: vertical; }
 a.btn { text-decoration: none; color: inherit; }
 .cv-tips { border-color: var(--accent); background: var(--accent-soft); }
 .cv-tips-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -382,3 +385,6 @@ a.btn { text-decoration: none; color: inherit; }
 .cv-step-n { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-weight: 600; font-size: 13px; }
 .cv-steps li.done .cv-step-n { background: var(--good); color: #fff; }
 .captcha-box { min-height: 70px; display: grid; place-items: center; }
+#acc-body > .seg.wrap + .seg.wrap, #acc-body > .cv-tips + .seg.wrap { margin-top: 8px; }
+#acc-body > .cv-group { margin: 10px 0; }
+#acc-body .cv-chart { margin: 8px 0; }
