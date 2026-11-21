@@ -75,6 +75,7 @@ export function studentDetailHTML(s, opts) {
   var w = s.week;
   var html = '<div class="cv-head"><button class="btn" id="cv-back">← Все ученики</button><h4>' + esc(s.nick) + '</h4>' +
     '<span class="hint-note">' + (s.joined ? 'был ' + fmtDate(s.lastSeen) : 'ещё не ввёл код') + '</span>' + (opts.headActions || '') + '</div>' +
+    '<div id="cv-panel"></div>' +
     '<div class="cv-tiles">' +
     tile(s.solved + ' из ' + s.total, 'решено' + (s.clean ? ', сразу ' + s.clean : '')) +
     tile(s.due, 'пора повторить', s.due ? 'due' : '') +

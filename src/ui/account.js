@@ -9,6 +9,7 @@ import { normalizeCode, errorText, checkLogin } from '../sync/code.js';
 import { setFromBook, isRemoteBook } from '../sync/model.js';
 import { coachStats, studentStats } from '../coach/stats.js';
 import { groupHTML, studentRowHTML, studentDetailHTML } from './coach-view.js';
+import { renderParentReport } from './coach-report.js';
 import { countLabel } from './plural.js';
 
 // ctx: { S, Store, toast, openModal, renderAll, esc, lsGet, lsSet }
@@ -287,8 +288,13 @@ export function initAccount(ctx) {
   function renderStudentStats(m, body, got, sid) {
     var data = got.data, noAttempts = (data.missing || []).indexOf('attempts') >= 0;
     var s = studentStats(data, sid, Date.now());
-    body.innerHTML = studentDetailHTML(s, { noAttempts: noAttempts });
+    body.innerHTML = studentDetailHTML(s, { noAttempts: noAttempts, headActions: '<button class="btn primary" id="cv-report">Отчёт для родителей</button>' });
     body.querySelector('#cv-back').addEventListener('click', function () { renderCoach(m, body, lastGot || got); });
+    body.querySelector('#cv-report').addEventListener('click', function () {
+      var panel = body.querySelector('#cv-panel');
+      renderParentReport(panel, s, { coachName: ((sync && sync.state.profile) || {}).display_name || '', noAttempts: noAttempts, toast: ctx.toast, appUrl: location.origin + location.pathname });
+      panel.scrollIntoView({ block: 'nearest' });
+    });
     m.el.scrollTop = 0;
   }
 
