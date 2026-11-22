@@ -57,6 +57,31 @@ export function cleanDraw(dw) {
   return a.length || m.length ? { a: a, m: m } : undefined;
 }
 
+/**
+ * The coach's puzzle-solving state (null: free analysis). Only numbers, flags, squares and a short
+ * status text: the solution itself never travels in it (a hint is one or two squares, as on the
+ * coach's board).
+ * @param {unknown} sv
+ * @returns {{done: boolean, wrong: number, hints: number, msg: string, hint: {from: string, to?: string}|null}|null}
+ */
+export function cleanSolve(sv) {
+  if (!isObj(sv)) return null;
+  var v = /** @type {any} */ (sv);
+  /** @type {{from: string, to?: string}|null} */
+  var hint = null;
+  if (isObj(v.hint) && typeof v.hint.from === 'string' && SQ.test(v.hint.from)) {
+    hint = { from: v.hint.from };
+    if (typeof v.hint.to === 'string' && SQ.test(v.hint.to)) hint.to = v.hint.to;
+  }
+  return {
+    done: v.done === true,
+    wrong: isInt(v.wrong, 0, 999) ? v.wrong : 0,
+    hints: isInt(v.hints, 0, 999) ? v.hints : 0,
+    msg: cleanText(v.msg, 80),
+    hint: hint
+  };
+}
+
 /** @param {unknown} fen */
 export function validFen(fen) {
   if (typeof fen !== 'string' || fen.length > 100 || !/^[rnbqkpRNBQKP1-8/]+ [wb] [KQkq-]+ (?:[a-h][36]|-) \d+ \d+$/.test(fen)) return false;
@@ -161,7 +186,8 @@ export function parseCoachMsg(evt, payload) {
     return {
       t: 'state', doc: { id: p.doc.id, fen: p.doc.fen, type: p.doc.type === 'puzzle' ? 'puzzle' : 'game', title: cleanText(p.doc.title, LIMITS.title) || 'Урок' },
       rev: p.rev, mt: p.mt, cur: cur, dw: cleanDraw(p.dw),
-      lock: p.lock !== false, eng: p.eng === true, flip: p.flip === true, hide: p.hide === true, coach: cleanText(p.coach, 60)
+      lock: p.lock !== false, eng: p.eng === true, flip: p.flip === true, hide: p.hide === true, coach: cleanText(p.coach, 60),
+      sv: cleanSolve(p.sv)
     };
   }
   if (n > (evt === 'tree' || evt === 'view' ? LIMITS.bigMsg : LIMITS.smallMsg)) return null;
@@ -170,20 +196,20 @@ export function parseCoachMsg(evt, payload) {
   if (!DOC_ID.test(p.d) || !isInt(p.rev, 0, 1e9)) return null;
   var path = cleanPath(evt === 'cur' ? p.path : p.cur);
   if (!path) return null;
-  if (evt === 'cur') return { t: 'cur', d: p.d, rev: p.rev, path: path, dw: cleanDraw(p.dw) };
+  if (evt === 'cur') return { t: 'cur', d: p.d, rev: p.rev, path: path, dw: cleanDraw(p.dw), sv: cleanSolve(p.sv) };
   if (evt === 'mv') {
     var at = cleanPath(p.at);
     if (!at || typeof p.san !== 'string' || !SAN.test(p.san)) return null;
-    return { t: 'mv', d: p.d, rev: p.rev, at: at, san: p.san, cur: path, dw: cleanDraw(p.dw) };
+    return { t: 'mv', d: p.d, rev: p.rev, at: at, san: p.san, cur: path, dw: cleanDraw(p.dw), sv: cleanSolve(p.sv) };
   }
   if (evt === 'tree') {
     if (typeof p.mt !== 'string') return null;
-    return { t: 'tree', d: p.d, rev: p.rev, mt: p.mt, cur: path, dw: cleanDraw(p.dw) };
+    return { t: 'tree', d: p.d, rev: p.rev, mt: p.mt, cur: path, dw: cleanDraw(p.dw), sv: cleanSolve(p.sv) };
   }
   // "Решение: скрыто / показано" switched: the new tree (only the visible part when hidden)
   if (evt === 'view') {
     if (typeof p.mt !== 'string' || typeof p.hide !== 'boolean') return null;
-    return { t: 'view', d: p.d, rev: p.rev, hide: p.hide, mt: p.mt, cur: path, dw: cleanDraw(p.dw) };
+    return { t: 'view', d: p.d, rev: p.rev, hide: p.hide, mt: p.mt, cur: path, dw: cleanDraw(p.dw), sv: cleanSolve(p.sv) };
   }
   return null;
 }

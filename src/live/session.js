@@ -4,23 +4,32 @@
 //
 // Coach -> students ('c' channel): state (everything, only when someone (re)connects or a new
 //   record is opened), mv (one move: tiny), tree (other edits: movetext), cur (current move,
-//   arrows), mode (who moves, engine, board side), end.
+//   arrows), mode (who moves, engine, board side), end. Every message that carries the current
+//   move also carries 'sv': the coach's puzzle-solving state (null: free analysis), so a student's
+//   board is in the same mode as the coach's: «Решать», hints, «Ещё раз», «Показать решение» are
+//   the coach's buttons only, students follow them.
 // Students -> coach ('s' channel): hello (please send the state), mv / go (only when the coach
 //   lets students move). The coach checks every request with chess.js and applies it; students
-//   never apply each other's requests, so every board stays identical to the coach's.
+//   never apply each other's requests, so every board stays identical to the coach's. While the
+//   coach is solving a puzzle a student's move is a solving attempt: the coach's app checks it
+//   against the solution (hooks.solveMove), exactly like a move on the coach's own board.
 import { Core } from '../core/index.js';
 import { Chess } from '../core/chess.js';
 import * as P from './protocol.js';
 
 /**
  * @param {{ role: 'c'|'s', transport: any, S: any, me: {k: string, n: string}, coachName?: string, hooks: any }} o
- * hooks: applied(kind), info(), toast(text), engineOff(), applyDraw(dw), drawPayload(), isOwnItem(), ended(reason)
+ * hooks: applied(kind), info(), toast(text), engineOff(), applyDraw(dw), drawPayload(), isOwnItem(), ended(reason),
+ *   coach: solvePayload() -> the solving state or undefined, solving() -> a puzzle is being solved,
+ *          solveMove(san) -> false if the attempt cannot be taken now;
+ *   student: applySolve(sv|null) -> puts the board into (or out of) the coach's solving mode
  */
 export function createLessonSession(o) {
   var S = o.S, T = o.transport, H = o.hooks, isCoach = o.role === 'c';
   var st = {
     role: o.role, status: 'connecting', open: false, members: [], coachHere: false,
-    lock: true, eng: false, hide: false, rev: 0, doc: null, synced: false, coach: o.coachName || '', ended: false
+    lock: true, eng: false, hide: false, rev: 0, doc: null, synced: false, coach: o.coachName || '', ended: false,
+    solve: null
   };
   var mirror = null, lastMt = '', bookComments = null, applying = false;
   // "Решение: скрыто": nodes present when the record was opened, and the copy last sent
@@ -30,6 +39,8 @@ export function createLessonSession(o) {
   if (o.me && o.me.n) seen[o.me.n] = true;
 
   function draw() { return H.drawPayload ? H.drawPayload() : undefined; }
+  // coach: the puzzle-solving state that goes with every board update
+  function sv() { return H.solvePayload ? (H.solvePayload() || null) : null; }
   function snapshotDoc() {
     // a student who opened an own record has that record in S.root, not the lesson's board:
     // it must not overwrite the lesson's copy (itemLeaving() took the board just before)
@@ -60,15 +71,15 @@ export function createLessonSession(o) {
     return n ? n.orig : null;
   }
   function statePayload() {
-    return { doc: st.doc, rev: st.rev, mt: lastMt, cur: curPath(), dw: draw(), lock: st.lock, eng: st.eng, flip: !!S.flipped, hide: st.hide, coach: st.coach };
+    return { doc: st.doc, rev: st.rev, mt: lastMt, cur: curPath(), dw: draw(), lock: st.lock, eng: st.eng, flip: !!S.flipped, hide: st.hide, coach: st.coach, sv: sv() };
   }
   // solution hidden: navigation changes what is visible, so every change sends the visible tree
   function hiddenSync() {
     var mt = project();
     if (mt.length > P.LIMITS.bigMsg - 2000) return;
-    if (mt === lastMt) { T.sendCoach('cur', { d: st.doc.id, rev: st.rev, path: curPath(), dw: draw() }); return; }
+    if (mt === lastMt) { T.sendCoach('cur', { d: st.doc.id, rev: st.rev, path: curPath(), dw: draw(), sv: sv() }); return; }
     st.rev++; lastMt = mt; mirror = null;
-    T.sendCoach('tree', { d: st.doc.id, rev: st.rev, mt: mt, cur: curPath(), dw: draw() });
+    T.sendCoach('tree', { d: st.doc.id, rev: st.rev, mt: mt, cur: curPath(), dw: draw(), sv: sv() });
   }
   function sendState() {
     clearTimeout(stateTimer); stateTimer = null; lastState = Date.now();
@@ -112,10 +123,10 @@ export function createLessonSession(o) {
     }
     lastMt = mt;
     clearTimeout(curTimer);
-    if (one) T.sendCoach('mv', { d: st.doc.id, rev: st.rev, at: one.at, san: one.san, cur: P.nodePath(S.cur), dw: draw() });
+    if (one) T.sendCoach('mv', { d: st.doc.id, rev: st.rev, at: one.at, san: one.san, cur: P.nodePath(S.cur), dw: draw(), sv: sv() });
     else {
       mirror = P.parseTree(st.doc.fen, mt);
-      T.sendCoach('tree', { d: st.doc.id, rev: st.rev, mt: mt, cur: P.nodePath(S.cur), dw: draw() });
+      T.sendCoach('tree', { d: st.doc.id, rev: st.rev, mt: mt, cur: P.nodePath(S.cur), dw: draw(), sv: sv() });
     }
   }
   function curChanged() {
@@ -124,7 +135,7 @@ export function createLessonSession(o) {
       clearTimeout(curTimer);
       curTimer = setTimeout(function () {
         if (!st.open || !st.doc) return;
-        if (st.hide) hiddenSync(); else T.sendCoach('cur', { d: st.doc.id, rev: st.rev, path: P.nodePath(S.cur), dw: draw() });
+        if (st.hide) hiddenSync(); else T.sendCoach('cur', { d: st.doc.id, rev: st.rev, path: P.nodePath(S.cur), dw: draw(), sv: sv() });
       }, 60);
     } else if (st.synced && !st.lock) {
       T.sendStudent('go', { d: st.doc.id, rev: st.rev, at: P.nodePath(S.cur) });
@@ -139,6 +150,12 @@ export function createLessonSession(o) {
     if (st.lock || m.d !== st.doc.id || m.rev !== st.rev) return;
     var at = resolve(m.at);
     if (!at) return;
+    // the coach is solving a puzzle: no free navigation; a move is an attempt at the current position
+    // (the coach's app checks it against the solution, plays the reply and tells everyone)
+    if (H.solving && H.solving()) {
+      if (m.t === 'mv' && at === S.cur && H.solveMove) H.solveMove(m.san);
+      return;
+    }
     if (m.t === 'go') {
       applying = true;
       try { S.cur = at; S.sel = null; S.dots = []; H.applied('cur'); } finally { applying = false; }
@@ -159,9 +176,12 @@ export function createLessonSession(o) {
     lastHello = t;
     T.sendStudent('hello', {});
   }
-  function setCur(path, dw) {
+  function setCur(path, dw, solve) {
     S.cur = P.nodeAt(S.root, path) || S.root; S.sel = null; S.dots = []; S.hint = null;
     if (H.applyDraw) H.applyDraw(dw);
+    // the coach's solving mode comes with the position (never a local one: no own «Решать» in the lesson)
+    st.solve = solve || null;
+    if (H.applySolve) H.applySolve(st.solve);
   }
   function applyMode(m) {
     st.lock = m.lock; st.eng = m.eng; S.flipped = m.flip;
@@ -180,7 +200,7 @@ export function createLessonSession(o) {
     addDoc(m.doc);
     S.item = { id: 'live', type: m.doc.type, title: m.doc.title, startFen: m.doc.fen, text: '', plies: 0, result: '', section: 'Онлайн-урок' };
     S.root = root; S.mode = 'analyse'; S.solve = null;
-    setCur(m.cur, m.dw);
+    setCur(m.cur, m.dw, m.sv);
     applyMode(m);
     syncItem();
     H.applied('state');
@@ -194,7 +214,7 @@ export function createLessonSession(o) {
     if (!st.synced || !st.doc || m.d !== st.doc.id) { resync(); return; }
     if (m.t === 'cur') {
       if (m.rev !== st.rev) { if (m.rev > st.rev) resync(); return; }
-      setCur(m.path, m.dw); H.applied('cur'); return;
+      setCur(m.path, m.dw, m.sv); H.applied('cur'); return;
     }
     if (m.rev !== st.rev + 1) { if (m.rev > st.rev) resync(); return; } // a message was lost
     if (m.t === 'mv') {
@@ -206,7 +226,7 @@ export function createLessonSession(o) {
       S.root = root;
     }
     st.rev = m.rev;
-    setCur(m.cur, m.dw);
+    setCur(m.cur, m.dw, m.sv);
     syncItem();
     H.applied(m.t === 'view' ? 'view' : 'tree'); // 'view': "Решение скрыто" changed, the panel must follow
   }
@@ -281,7 +301,7 @@ export function createLessonSession(o) {
       mirror = st.hide ? null : P.parseTree(st.doc.fen, lastMt);
       st.rev++;
       clearTimeout(curTimer);
-      T.sendCoach('view', { d: st.doc.id, rev: st.rev, hide: st.hide, mt: lastMt, cur: curPath(), dw: draw() });
+      T.sendCoach('view', { d: st.doc.id, rev: st.rev, hide: st.hide, mt: lastMt, cur: curPath(), dw: draw(), sv: sv() });
     },
     // coach's own move list while hidden: the same part the students see
     visibleIds: function () { return isCoach && st.open && st.hide ? P.visibleIds(S.root, S.cur, original) : null; },

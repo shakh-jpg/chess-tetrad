@@ -40,7 +40,8 @@ import { RECORD_BOOK } from './record.js';
 
   // ================= загрузка партии =================
   function curItemRef() { return S.item; }
-  function loadItem(book, item, silent) {
+  // opts.solve: open a puzzle for solving even in the lesson («Следующая задача» while solving)
+  function loadItem(book, item, silent, opts) {
     stopEngineRun();
     Live.itemLeaving();
     S.book = book; S.item = item; S.hint = null; S.sel = null; S.dots = []; S.msg = null;
@@ -50,7 +51,7 @@ import { RECORD_BOOK } from './record.js';
     if (r.err && !silent) toast('Ход «' + r.err.token + '» нельзя сыграть после «' + r.err.before + '». Откройте «Править текст», чтобы исправить.', 'warn');
     lsSet('st.last', { b: book.id, i: item.id });
     // a coach's set without "allow the solution": always opens for solving
-    if (item.type === 'puzzle' && S.root.kids.length && (!Live.isOn() || solutionLocked(book, item))) startSolve(); else { S.mode = 'analyse'; S.solve = null; }
+    if (item.type === 'puzzle' && S.root.kids.length && (!Live.isOn() || solutionLocked(book, item) || (opts && opts.solve))) startSolve(); else { S.mode = 'analyse'; S.solve = null; }
     // a game being recorded (maybe at the board, during play): engine and its arrows are off until switched on
     if (item.recorded) S.engineOn = false;
     if (window.innerWidth < 900) S.pane = 'board';
@@ -100,9 +101,10 @@ import { RECORD_BOOK } from './record.js';
     });
   }
   function doMove(mv) {
-    if (S.mode === 'solve' && S.solve && !S.solve.done) return solveMove(mv);
-    // online lesson: a student's move is a request; the coach's board decides
+    // online lesson: a student's move is a request; the coach's board decides. Also while solving:
+    // the student's solving mode is the coach's (live.js), the coach's app checks the attempt.
     if (Live.interceptMove(mv)) { S.sel = null; S.dots = []; renderBoard(); return; }
+    if (S.mode === 'solve' && S.solve && !S.solve.done) return solveMove(mv);
     var res = Core.tryMove(S.cur, mv);
     if (!res) return;
     S.cur = res.node; S.sel = null; S.dots = []; S.hint = null;
@@ -125,26 +127,54 @@ import { RECORD_BOOK } from './record.js';
       S.hint = null; S.sel = null; S.dots = [];
       var node = ok ? sol : Core.addChild(S.cur, m.san, g.fen());
       S.cur = node; S.solve.node = node; S.solve.msg = altMate && !ok ? 'Тоже мат — задача решена другим путём.' : 'Верно.';
+      if (!ok) Live.treeChanged(); // the other mate is a new move: the students' boards get it too
       var reply = node.kids[0];
       if (!reply) return finishSolve();
-      S.solve.busy = true; renderAll();
+      S.solve.busy = true; renderAll(); Live.solveChanged();
       var sv = S.solve; // fix: ignore the delayed reply if another item / a new attempt was opened meanwhile
       setTimeout(function () {
         if (S.solve !== sv) return;
         S.cur = reply; S.solve.node = reply; S.solve.busy = false;
-        if (!reply.kids[0]) finishSolve(); else renderAll();
+        if (!reply.kids[0]) finishSolve(); else { renderAll(); Live.solveChanged(); }
       }, 650);
       return;
     }
     S.solve.wrong++; S.solve.msg = 'Не тот ход. Попробуйте ещё раз.';
     S.sel = null; S.dots = [];
-    var svg = $('#board svg'); if (svg) { svg.classList.remove('shake'); void svg.getBoundingClientRect(); svg.classList.add('shake'); }
-    renderAll();
+    shakeBoard();
+    renderAll(); Live.solveChanged();
+  }
+  function shakeBoard() { var svg = $('#board svg'); if (svg) { svg.classList.remove('shake'); void svg.getBoundingClientRect(); svg.classList.add('shake'); } }
+  // ---- online lesson: the coach's solving state goes to the students (live/session.js) ----
+  function solvePayload() {
+    if (S.mode !== 'solve' || !S.solve) return undefined;
+    var h = S.hint ? (S.hint.to ? { from: S.hint.from, to: S.hint.to } : { from: S.hint.from }) : null;
+    return { done: !!S.solve.done, wrong: S.solve.wrong || 0, hints: S.solve.hints || 0, msg: S.solve.msg || '', hint: h };
+  }
+  function solvingNow() { return S.mode === 'solve' && !!S.solve && !S.solve.done; }
+  // a student's move while the coach is solving: an attempt on the coach's board
+  function lessonSolveMove(san) {
+    if (!solvingNow() || S.solve.busy) return false;
+    solveMove(san);
+    return true;
+  }
+  // the student's board takes the coach's solving state (no local solving during the lesson)
+  function applyLiveSolve(sv) {
+    var prev = S.solve && S.solve.live ? S.solve : null;
+    if (!sv) { if (S.mode === 'solve') { S.mode = 'analyse'; S.solve = null; } return; }
+    S.mode = 'solve';
+    // rec: a lesson's puzzle is never recorded in the student's progress (recordResult)
+    S.solve = { live: true, node: S.cur, done: sv.done, wrong: sv.wrong, hints: sv.hints, busy: false, msg: sv.msg, rec: true, t0: 0 };
+    S.hint = sv.hint;
+    if (prev && !sv.done && sv.wrong > prev.wrong) setTimeout(shakeBoard, 0); // after the board is drawn again
   }
   // ---- прогресс и повторение: логика в srs/srs.js ----
   function recordResult(kind) {
     var it = S.item;
     if (!it || it.id === 'live' || it.type !== 'puzzle' || !S.solve || S.solve.rec || !S.book) return;
+    // the online lesson: solving together (the coach's board, students' moves, hints) is not anyone's
+    // own attempt — the spaced repetition of the coach's books and of the students stays as it was
+    if (Live.isOn()) return;
     S.solve.rec = true;
     var st = it.stat = it.stat || newStat(), now = Date.now();
     applyResult(st, kind, now);
@@ -159,35 +189,35 @@ import { RECORD_BOOK } from './record.js';
     S.solve.done = true; S.solve.busy = false;
     recordResult(S.solve.wrong === 0 && S.solve.hints === 0 ? 'clean' : 'help');
     S.solve.msg = 'Задача решена.';
-    renderAll(); scheduleEngine();
+    renderAll(); scheduleEngine(); Live.solveChanged();
   }
   function hintSolve() {
-    if (!S.solve || S.solve.done) return;
+    if (!S.solve || S.solve.done || Live.controlsBlocked()) return;
     var sol = S.solve.node.kids[0]; if (!sol) return;
     var g = new C(S.solve.node.fen), m = g.move(sol.san);
     S.solve.hints++;
     S.hint = S.solve.hints === 1 ? { from: m.from } : { from: m.from, to: m.to };
-    renderAll();
+    renderAll(); Live.solveChanged();
   }
   // the solution of a puzzle from the coach's set stays hidden until it is solved
   function lockedNow() { return solutionLocked(S.book, S.item) && S.mode === 'solve' && !!S.solve && !S.solve.done; }
   function showSolution() {
-    if (!S.solve || lockedNow()) return;
+    if (!S.solve || lockedNow() || Live.controlsBlocked()) return;
     if (!S.solve.done) recordResult('fail');
     S.solve.done = true; S.hint = null; S.solve.msg = 'Решение показано.';
     var path = []; var n = S.solve.node; while (n.kids[0]) { n = n.kids[0]; path.push(n); }
     var i = 0, sv = S.solve; // fix: stop the animation if another item / a new attempt was opened
     (function step() {
       if (S.solve !== sv) return;
-      if (i >= path.length) { renderAll(); scheduleEngine(); return; }
-      S.cur = path[i++]; S.solve.node = S.cur; renderAll(); setTimeout(step, 750);
+      if (i >= path.length) { renderAll(); scheduleEngine(); Live.solveChanged(); return; }
+      S.cur = path[i++]; S.solve.node = S.cur; renderAll(); Live.solveChanged(); setTimeout(step, 750);
     })();
   }
-  function resetSolve() { if (S.item) { stopEngineRun(); startSolve(); renderAll(); } }
-  function toAnalysis() { if (lockedNow()) return; S.mode = 'analyse'; S.hint = null; renderAll(); scheduleEngine(); }
+  function resetSolve() { if (S.item && !Live.controlsBlocked()) { stopEngineRun(); startSolve(); renderAll(); Live.solveChanged(); } }
+  function toAnalysis() { if (lockedNow() || Live.controlsBlocked()) return; S.mode = 'analyse'; S.hint = null; renderAll(); scheduleEngine(); Live.solveChanged(); }
   // "Пропустить": the puzzle counts as not solved (the coach sees it in the progress); next puzzle
   function skipPuzzle() {
-    if (!S.solve || S.solve.done) return;
+    if (!S.solve || S.solve.done || Live.controlsBlocked()) return;
     recordResult('fail');
     toast('Задача пропущена. Тренер увидит её как нерешённую.');
     var was = S.item;
@@ -276,7 +306,13 @@ import { RECORD_BOOK } from './record.js';
     $('#itemsub').textContent = sub;
 
     var b = $('#banner'), html = '';
-    if (it && S.mode === 'solve' && S.solve) {
+    if (it && it.type === 'puzzle' && Live.controlsBlocked()) {
+      // a student in the online lesson: the coach leads the puzzle, no buttons here (live/live.js)
+      var lv = S.mode === 'solve' && S.solve;
+      if (lv && S.solve.done) html = '<div class="ban good"><strong>' + esc(S.solve.msg || 'Задача решена.') + '</strong><span>Следующую задачу откроет тренер.</span></div>';
+      else if (lv) html = '<div class="ban"><strong>' + (S.root.fen.split(' ')[1] === 'w' ? 'Белые' : 'Чёрные') + ' начинают.</strong><span>' + esc(S.solve.msg || 'Найдите лучший ход.') + (S.solve.wrong ? ' Ошибок: ' + S.solve.wrong + '.' : '') + ' Задачу ведёт тренер.</span></div>';
+      else html = '<div class="ban"><strong>Задача на уроке.</strong><span>Решать её начнёт тренер.</span></div>';
+    } else if (it && S.mode === 'solve' && S.solve) {
       var sv = S.solve, side = S.root.fen.split(' ')[1] === 'w' ? 'Белые' : 'Чёрные';
       if (sv.done) {
         html = '<div class="ban good"><strong>' + esc(sv.msg || 'Готово') + '</strong><span>Можно разобрать позицию с движком или перейти дальше.</span><div class="ban-act"><button class="btn" data-act="resetsolve">Ещё раз</button><button class="btn" data-act="analyse">Анализ</button><button class="btn primary" data-act="nextpuzzle">Следующая задача</button></div></div>';
@@ -397,7 +433,7 @@ import { RECORD_BOOK } from './record.js';
     }, 220);
   }
   function toggleEngine() {
-    if (!S.engineOn && S.mode === 'solve' && S.solve && !S.solve.done) { toast(lockedNow() ? 'Движок откроется, когда задача будет решена.' : 'Движок недоступен, пока вы решаете задачу. Нажмите «Показать решение» или «Свободный анализ».'); return; }
+    if (!S.engineOn && S.mode === 'solve' && S.solve && !S.solve.done) { toast(Live.controlsBlocked() ? 'Движок недоступен, пока идёт решение задачи.' : lockedNow() ? 'Движок откроется, когда задача будет решена.' : 'Движок недоступен, пока вы решаете задачу. Нажмите «Показать решение» или «Свободный анализ».'); return; }
     if (!S.engineOn && Live.engineBlocked()) { toast('Тренер выключил движок на время урока.'); return; }
     S.engineOn = !S.engineOn;
     if (S.engineOn) {
@@ -621,9 +657,11 @@ import { RECORD_BOOK } from './record.js';
       if ((a = e.target.closest('[data-addpv]'))) { addPvLine(parseInt(a.getAttribute('data-addpv'), 10)); return; }
       if ((a = e.target.closest('[data-act]'))) {
         var act = a.getAttribute('data-act');
+        // a student in the lesson cannot change the puzzle or its solving (the coach does; no buttons are shown)
+        if (Live.controlsBlocked() && /^(hint|solution|analyse|resetsolve|nextpuzzle|skip)$/.test(act)) return;
         if (act === 'hint') hintSolve(); else if (act === 'solution') showSolution();
         else if (act === 'analyse') toAnalysis(); else if (act === 'resetsolve') resetSolve();
-        else if (act === 'nextpuzzle') nextPuzzle(); else if (act === 'skip') skipPuzzle(); else if (act === 'flip') { S.flipped = !S.flipped; renderBoard(); Live.flipChanged(); }
+        else if (act === 'nextpuzzle') nextPuzzle(true); else if (act === 'skip') skipPuzzle(); else if (act === 'flip') { S.flipped = !S.flipped; renderBoard(); Live.flipChanged(); }
         else if (act === 'delmove') deleteFromHere(); else if (act === 'promote') promoteVariation();
         else if (act === 'copyfen') copyText(S.cur.fen, 'FEN скопирован');
         else if (act === 'cleardraw') clearDraw();
@@ -679,15 +717,17 @@ import { RECORD_BOOK } from './record.js';
       if (wasOpen && S.book === book) loadItem(book, it, true); else renderAll();
     } });
   }
-  function nextPuzzle() {
+  // solving: from the «Задача решена» banner (in the lesson the next puzzle opens for solving too)
+  function nextPuzzle(solving) {
+    var o = solving ? { solve: true } : undefined;
     while (S.repQ && S.repQ.length) {
       var q = S.repQ.shift(), bk = S.books.filter(function (b) { return b.id === q.b; })[0], im = bk && bk.items.filter(function (x) { return x.id === q.i; })[0];
-      if (bk && im && im !== S.item) return loadItem(bk, im);
+      if (bk && im && im !== S.item) return loadItem(bk, im, false, o);
     }
     if (!S.book) return;
     var list = S.book.items, i = list.indexOf(S.item), j;
-    for (j = 1; j <= list.length; j++) { var it = list[(i + j) % list.length]; if (it.type === 'puzzle' && it !== S.item && !it.solved) return loadItem(S.book, it); }
-    for (j = 1; j <= list.length; j++) { var it2 = list[(i + j) % list.length]; if (it2.type === 'puzzle' && it2 !== S.item) return loadItem(S.book, it2); }
+    for (j = 1; j <= list.length; j++) { var it = list[(i + j) % list.length]; if (it.type === 'puzzle' && it !== S.item && !it.solved) return loadItem(S.book, it, false, o); }
+    for (j = 1; j <= list.length; j++) { var it2 = list[(i + j) % list.length]; if (it2.type === 'puzzle' && it2 !== S.item) return loadItem(S.book, it2, false, o); }
     toast('Других задач в этой книге нет');
   }
 
@@ -698,6 +738,7 @@ import { RECORD_BOOK } from './record.js';
     renderNavState: renderNavState, renderLibrary: renderLibrary,
     scheduleEngine: scheduleEngine, stopEngineRun: stopEngineRun,
     drawPayload: drawPayload, applyDraw: applyDraw,
+    solvePayload: solvePayload, solving: solvingNow, solveMove: lessonSolveMove, applySolve: applyLiveSolve,
     getActiveEditor: function () { return activeEditor; },
     setDl: function (d) { Dl = d; },
     showBoard: function () { showBoard(); }

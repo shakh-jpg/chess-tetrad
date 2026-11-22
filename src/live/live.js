@@ -76,6 +76,8 @@ export function createLive(ctx) {
     var snap = mergeSnap(stored && stored.id === l.id ? stored.snap : null, s.snapshot());
     lsSet(STORE_KEY, null);
     var r = saveSnap(snap, l.role === 'c');
+    // the coach's solving mode was only a mirror: it does not outlive the lesson
+    if (l.role === 's' && S.solve && S.solve.live) { S.mode = 'analyse'; S.solve = null; S.hint = null; }
     if (l.role === 'c') backend.endLesson(l.id).catch(function () { /* ends by itself after 12 hours */ });
     // the student keeps analysing the saved copy (the live board is not stored anywhere)
     if (l.role === 's' && opts.loadCopy !== false && r.last && S.item && S.item.id === 'live') ctx.loadItem(r.book, r.last, true);
@@ -112,6 +114,11 @@ export function createLive(ctx) {
       applyDraw: ctx.applyDraw,
       drawPayload: ctx.drawPayload,
       isOwnItem: isOwnItem,
+      // puzzle solving: the coach's state goes out, students' boards take it (see session.js)
+      solvePayload: asCoach ? ctx.solvePayload : undefined,
+      solving: asCoach ? ctx.solving : undefined,
+      solveMove: asCoach ? ctx.solveMove : undefined,
+      applySolve: asCoach ? undefined : ctx.applySolve,
       ended: function (reason) { finishLesson(reason); }
     };
   }
@@ -310,6 +317,10 @@ export function createLive(ctx) {
     visibleIds: function () { return coachIn() && !peek ? session.visibleIds() : null; },
     blocked: blocked,
     editBlocked: editBlocked,
+    // a student in the lesson: no «Решать», «Подсказка», «Ещё раз», «Следующая задача», … — the coach leads
+    controlsBlocked: function () { return studentIn(); },
+    // the coach's solving changed (started, a move, the reply, a hint, «Показать решение», …)
+    solveChanged: function () { if (coachIn()) { session.curChanged(); storeSoon(); } },
     isOn: function () { return coachIn() || (studentIn() && session.state.synced); },
     canSaveSetup: function () { return !studentIn(); },
     setup: function () { /* the position editor is not mirrored; a saved position opens as a new record and is sent */ },

@@ -422,3 +422,154 @@ describe('lesson session: "Решение: скрыто / показано"', ()
     expect(P.parseStudentMsg('view', { d: 'abcd1234', rev: 1, at: [], hide: false })).toBeNull(); // students cannot switch it
   });
 });
+
+// ---------------------------------------------------------------- the coach leads puzzle solving
+// Bug (coach, 2026-11-22): «Решать» on both sides made the boards differ, and a student who solved
+// the puzzle went on to the next one alone. Cause: the solving mode was local to each device and
+// was not part of the lesson. Now the coach's solving state ('sv') travels with every board update;
+// a student's move while solving is an attempt checked by the coach's app.
+describe('lesson session: puzzle solving is led by the coach', () => {
+  const FEN = 'r5k1/5ppp/8/8/8/8/3R1PPP/3R2K1 w - - 0 1';
+  let bus, cS, coach, sS, stu, stuH, wire, solveMove;
+  // a tiny stand-in for the app's solving (ui/app.js): the same state shape
+  function startSolve() { cS.mode = 'solve'; cS.solve = { node: cS.root, done: false, wrong: 0, hints: 0, msg: '' }; cS.cur = cS.root; cS.hint = null; coach.curChanged(); }
+  function coachHooks() {
+    solveMove = vi.fn((san) => {
+      const sol = cS.solve.node.kids[0];
+      if (sol && sol.san === san) {
+        cS.cur = sol; cS.solve.msg = 'Верно.';
+        const reply = sol.kids[0];
+        if (reply) cS.cur = reply;
+        cS.solve.node = cS.cur;
+        if (!cS.cur.kids[0]) { cS.solve.done = true; cS.solve.msg = 'Задача решена.'; }
+      } else { cS.solve.wrong++; cS.solve.msg = 'Не тот ход.'; }
+      coach.curChanged();
+      return true;
+    });
+    return hooks({
+      isOwnItem: () => true,
+      solvePayload: () => (cS.mode === 'solve' && cS.solve ? { done: cS.solve.done, wrong: cS.solve.wrong, hints: cS.solve.hints, msg: cS.solve.msg, hint: cS.hint } : undefined),
+      solving: () => cS.mode === 'solve' && !cS.solve.done,
+      solveMove
+    });
+  }
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    bus = createMemoryBus();
+    wire = [];
+    const post = bus.post;
+    bus.post = (m) => { if (m.ch === 'c' && m.payload) wire.push(m.evt + ' ' + JSON.stringify(m.payload)); post(m); };
+    cS = makeS('1. Rd8+ Rxd8 2. Rxd8# 1-0', FEN);
+    cS.item.type = 'puzzle';
+    coach = createLessonSession({ role: 'c', transport: createBusTransport(bus), S: cS, me: { k: 'c', n: 'Т' }, hooks: coachHooks() });
+    await coach.start();
+    sS = makeS('');
+    sS.mode = 'solve'; sS.solve = { node: sS.root, done: false }; // the student was solving an own puzzle before joining
+    stuH = hooks({ applySolve: vi.fn((sv) => { if (sv) { sS.mode = 'solve'; sS.solve = Object.assign({ live: true }, sv); sS.hint = sv.hint; } else if (sS.mode === 'solve') { sS.mode = 'analyse'; sS.solve = null; } }) });
+    stu = createLessonSession({ role: 's', transport: createBusTransport(bus), S: sS, me: { k: 's', n: 'С' }, hooks: stuH });
+    await stu.start();
+    vi.advanceTimersByTime(1100);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+  const tick = () => vi.advanceTimersByTime(100);
+
+  it('joining: the student is in the coach\'s mode (free analysis), not in an own solving', () => {
+    expect(sS.item.id).toBe('live');
+    expect(sS.mode).toBe('analyse');
+    expect(stu.state.solve).toBeNull();
+    expect(stuH.applySolve).toHaveBeenLastCalledWith(null);
+  });
+
+  it('«Решать» on the coach\'s side puts every board into solving at the same position', () => {
+    cS.cur = cS.root.kids[0]; coach.curChanged(); tick();               // the coach looked at the first move
+    startSolve(); tick();                                                 // then pressed «Решать»
+    expect(sS.mode).toBe('solve');
+    expect(stu.state.solve).toMatchObject({ done: false, wrong: 0, hints: 0 });
+    expect(P.nodePath(sS.cur)).toEqual(P.nodePath(cS.cur));
+    expect(sS.cur).toBe(sS.root);
+    expect(text(sS)).toBe('');                                            // hidden solution: nothing ahead
+  });
+
+  it('a student\'s move while solving is an attempt checked by the coach; the reply and the result reach everyone', () => {
+    coach.setMode({ lock: false });
+    startSolve(); tick();
+    stu.proposeMove('Rd7');                                               // wrong
+    expect(solveMove).toHaveBeenLastCalledWith('Rd7');
+    tick();
+    expect(stu.state.solve.wrong).toBe(1);
+    expect(text(cS)).toBe('1. Rd8+ Rxd8 2. Rxd8#');                       // the coach's tree is untouched (no new variation)
+    stu.proposeMove('Rd8+');                                              // right: the coach's app plays the reply
+    tick();
+    expect(P.nodePath(sS.cur)).toEqual([0, 0]);
+    expect(text(sS)).toBe('1. Rd8+ Rxd8');
+    expect(stu.state.solve.done).toBe(false);
+    stu.proposeMove('Rxd8#');
+    tick();
+    expect(stu.state.solve).toMatchObject({ done: true, msg: 'Задача решена.' });
+    expect(sS.mode).toBe('solve');
+    expect(sS.item.id).toBe('live');                                      // nothing opened another record
+    expect(P.nodePath(sS.cur)).toEqual(P.nodePath(cS.cur));
+  });
+
+  it('while solving: no free navigation requests, no attempts at another position, nothing while only the coach moves', () => {
+    startSolve(); tick();
+    stu.proposeMove('Rd8+');                                              // locked: refused on the student's side
+    expect(solveMove).not.toHaveBeenCalled();
+    coach.setMode({ lock: false });
+    bus.post({ ch: 's', role: 's', from: 'x', evt: 'go', payload: { d: coach.state.doc.id, rev: coach.state.rev, at: [0] } });
+    expect(cS.cur).toBe(cS.root);
+    bus.post({ ch: 's', role: 's', from: 'x', evt: 'mv', payload: { d: coach.state.doc.id, rev: coach.state.rev, at: [0], san: 'Rxd8' } });
+    expect(solveMove).not.toHaveBeenCalled();                             // [0] is not the position being solved
+  });
+
+  it('hints, «Ещё раз», «Показать решение» and «Анализ» are the coach\'s and are mirrored', () => {
+    startSolve(); tick();
+    cS.solve.hints = 1; cS.hint = { from: 'd2' }; coach.curChanged(); tick();
+    expect(sS.hint).toEqual({ from: 'd2' });
+    cS.solve.hints = 2; cS.hint = { from: 'd2', to: 'd8' }; coach.curChanged(); tick();
+    expect(sS.hint).toEqual({ from: 'd2', to: 'd8' });
+    // «Показать решение»: the coach steps through it
+    cS.hint = null; cS.solve.done = true; cS.solve.msg = 'Решение показано.';
+    cS.cur = cS.root.kids[0].kids[0].kids[0]; coach.curChanged(); tick();
+    expect(text(sS)).toBe('1. Rd8+ Rxd8 2. Rxd8#');
+    expect(stu.state.solve).toMatchObject({ done: true, msg: 'Решение показано.' });
+    // «Ещё раз»: back to the start, solving again, the solution hidden again
+    startSolve(); tick();
+    expect(sS.cur).toBe(sS.root);
+    expect(stu.state.solve.done).toBe(false);
+    expect(text(sS)).toBe('');
+    // «Анализ»: free analysis on both sides
+    cS.mode = 'analyse'; cS.solve = null; coach.curChanged(); tick();
+    expect(sS.mode).toBe('analyse');
+    expect(stu.state.solve).toBeNull();
+  });
+
+  it('a student who (re)connects during solving gets the solving state with the board', async () => {
+    startSolve(); tick();
+    const s2 = makeS('');
+    const h2 = hooks({ applySolve: vi.fn() });
+    const late = createLessonSession({ role: 's', transport: createBusTransport(bus), S: s2, me: { k: 's2', n: 'Л' }, hooks: h2 });
+    await late.start();
+    vi.advanceTimersByTime(1100);
+    expect(late.state.solve).toMatchObject({ done: false });
+    expect(h2.applySolve).toHaveBeenLastCalledWith(expect.objectContaining({ done: false }));
+  });
+
+  it('the solution does not travel while it is hidden, also during solving', () => {
+    startSolve(); tick();
+    cS.solve.hints = 1; cS.hint = { from: 'd2' }; coach.curChanged(); tick();
+    expect(wire.join('\n')).not.toMatch(/Rd8|Rxd8/);
+  });
+
+  it('protocol: the solving state is validated', () => {
+    expect(P.cleanSolve(null)).toBeNull();
+    expect(P.cleanSolve('x')).toBeNull();
+    expect(P.cleanSolve({ done: 'yes', wrong: -1, hints: 1.5, msg: 'a' + String.fromCharCode(0) + 'b' + 'x'.repeat(200), hint: { from: 'z9', to: 'd8' } }))
+      .toEqual({ done: false, wrong: 0, hints: 0, msg: ('a b' + 'x'.repeat(200)).slice(0, 80), hint: null });
+    expect(P.cleanSolve({ done: true, wrong: 2, hints: 1, msg: 'Верно.', hint: { from: 'd2', to: '<b>' } }))
+      .toEqual({ done: true, wrong: 2, hints: 1, msg: 'Верно.', hint: { from: 'd2' } });
+    expect(P.parseCoachMsg('cur', { d: 'abcd1234', rev: 2, path: [], sv: { done: false } }).sv).toMatchObject({ done: false });
+    expect(P.parseCoachMsg('cur', { d: 'abcd1234', rev: 2, path: [] }).sv).toBeNull();
+    expect(P.parseCoachMsg('state', { doc: { id: 'abcd1234', fen: FEN }, rev: 1, mt: '', cur: [], sv: { done: true } }).sv).toMatchObject({ done: true });
+  });
+});
