@@ -112,7 +112,9 @@ export function createApi(client, opts) {
         page('assignments', 'set_id, student_id, assigned_at', ['set_id', 'student_id']),
         page('set_items', 'id, set_id, position, kind, title', ['id']),
         page('progress', 'student_id, item_id, n, ok, clean, fail, box, res, due_at, last_at', ['student_id', 'item_id']),
-        fetchAll(function (a, b) { return client.from('attempts').select('id, student_id, item_id, result, mistakes, hints, seconds, at').gte('at', sinceIso).order('at').order('id').range(a, b); })
+        fetchAll(function (a, b) { return client.from('attempts').select('id, student_id, item_id, result, mistakes, hints, seconds, at').gte('at', sinceIso).order('at').order('id').range(a, b); }),
+        // the students' games without the moves (they are read when the coach opens a game)
+        page('student_games', 'id, student_id, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at', ['created_at', 'id'])
       ]);
       var missing = [];
       // older clouds: consent_at (20261122000002), has_password (20261116000001), allow_solution (20261118000001)
@@ -125,8 +127,17 @@ export function createApi(client, opts) {
       var attempts = [];
       if (r[5].error) { if (isMissing(r[5].error, 'attempts')) missing.push('attempts'); else unwrap(r[5]); }
       else attempts = r[5].data || [];
-      return { students: unwrap(r[0]), sets: unwrap(r[1]), assignments: unwrap(r[2]), items: unwrap(r[3]), progress: unwrap(r[4]), attempts: attempts, missing: missing };
+      var games = [];
+      if (r[6].error) { if (isMissing(r[6].error, 'student_games')) missing.push('games'); else unwrap(r[6]); }
+      else games = r[6].data || [];
+      return { students: unwrap(r[0]), sets: unwrap(r[1]), assignments: unwrap(r[2]), items: unwrap(r[3]), progress: unwrap(r[4]), attempts: attempts, games: games, missing: missing };
     },
+    // One student's game with the moves (RLS: the coach of this student, or the student).
+    studentGame: async function (id) {
+      return unwrap(await client.from('student_games').select('id, student_id, start_fen, movetext, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at').eq('id', id).single());
+    },
+    // The coach marks a game as gone through (or not). Returns { ok, reviewed_at } / { ok: false, error }.
+    markGameReviewed: function (id, reviewed) { return rpc('mark_game_reviewed', { p_id: id, p_reviewed: reviewed !== false }); },
 
     // Everything of this coach for «Скачать копию облака». Only whitelisted columns are read:
     // no user ids of devices, no codes, no password hashes (those tables are closed to the API anyway).
@@ -146,10 +157,11 @@ export function createApi(client, opts) {
         page('assignments', 'set_id, student_id, assigned_at', ['set_id', 'student_id']),
         page('progress', 'student_id, item_id, n, ok, clean, fail, box, last_at, due_at, res, updated_at', ['student_id', 'item_id']),
         optional('attempts', 'id, student_id, item_id, result, mistakes, hints, seconds, at', null, ['at', 'id']),
-        optional('lessons', 'id, students, status, started_at, ended_at', null, ['started_at', 'id'])
+        optional('lessons', 'id, students, status, started_at, ended_at', null, ['started_at', 'id']),
+        optional('student_games', 'id, student_id, start_fen, movetext, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at', null, ['created_at', 'id'])
       ]);
       var coach = unwrap(r[0]);
-      return { coach: (coach && coach[0]) || {}, students: r[1], sets: r[2], items: unwrap(r[3]), assignments: unwrap(r[4]), progress: unwrap(r[5]), attempts: r[6], lessons: r[7] };
+      return { coach: (coach && coach[0]) || {}, students: r[1], sets: r[2], items: unwrap(r[3]), assignments: unwrap(r[4]), progress: unwrap(r[5]), attempts: r[6], lessons: r[7], games: r[8] };
     },
 
     // ---- student ----
@@ -187,6 +199,8 @@ export function createApi(client, opts) {
     },
     pushProgress: function (rows) { return rpc('push_progress', { p_rows: rows }); },
     pushAttempts: function (rows) { return rpc('push_attempts', { p_rows: rows }); },
+    // the student's own recorded games: [{id, start_fen, movetext, opponent, event, result, color, played_on, updated_at}] or {id, deleted}
+    pushGames: function (rows) { return rpc('push_student_games', { p_rows: rows }); },
 
     // ---- online lesson (migration 20261118000001) ----
     startLesson: function (studentIds) { return rpc('start_lesson', { p_students: studentIds }); },

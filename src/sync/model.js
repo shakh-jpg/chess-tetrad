@@ -77,6 +77,7 @@ export function attemptToRow(itemId, a, newId) {
     seconds: a.seconds == null ? null : n(a.seconds, 86400), at: a.at || Date.now()
   };
 }
+export function newUuid() { return defaultId(); }
 function defaultId() {
   var c = typeof crypto !== 'undefined' ? crypto : null;
   if (c && c.randomUUID) return c.randomUUID();
@@ -178,4 +179,60 @@ export function summarize(data, now) {
     });
     return r;
   });
+}
+
+// ---------- student's recorded games -> coach (table public.student_games) ----------
+// Only what the coach needs to go through the game: moves, start position, opponent and event as
+// typed, result, the student's colour, the date. Not the student's name (the coach knows the nick).
+export var GAME_LIMITS = { movetext: 20000, opponent: 60, event: 80, perStudent: 300, batch: 50 };
+var UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+var RESULTS = ['*', '1-0', '0-1', '1/2-1/2'];
+
+/**
+ * Row for push_student_games() from a shared recorded item; null if it cannot be sent.
+ * @param {any} item @param {number} [now]
+ */
+export function gameToRow(item, now) {
+  if (!item || !item.shared || !UUID_RE.test(String(item.cloudId || ''))) return null;
+  var h = item.headers || {};
+  var color = item.color === 'b' ? 'b' : 'w';
+  var opp = item.opponent != null ? item.opponent : (color === 'w' ? h.Black : h.White);
+  var m = /^(\d{4})\.(\d{2})\.(\d{2})$/.exec(String(h.Date || ''));
+  var text = String(item.text || '');
+  if (text.length > GAME_LIMITS.movetext) return null; // the server refuses it too; never cut moves silently
+  return {
+    id: String(item.cloudId).toLowerCase(), start_fen: String(item.startFen || Core.START).slice(0, 100), movetext: text,
+    opponent: clip(opp === '?' ? '' : opp, GAME_LIMITS.opponent), event: clip(h.Event, GAME_LIMITS.event),
+    result: RESULTS.indexOf(h.Result) >= 0 ? h.Result : '*', color: color,
+    played_on: m ? m[1] + '-' + m[2] + '-' + m[3] : null, updated_at: now || Date.now()
+  };
+}
+
+/** The game was deleted on the student's device. @param {any} item */
+export function gameDeleteRow(item) {
+  return item && UUID_RE.test(String(item.cloudId || '')) ? { id: String(item.cloudId).toLowerCase(), deleted: true, updated_at: Date.now() } : null;
+}
+
+/**
+ * A student's game from the cloud as an item of the coach's library (book «Партии учеников»).
+ * Returns null for a row that cannot be shown safely.
+ * @param {any} row @param {string} nick
+ */
+export function gameRowToItem(row, nick) {
+  if (!row || typeof row.id !== 'string' || !UUID_RE.test(row.id)) return null;
+  var fen = typeof row.start_fen === 'string' && new Chess().load(row.start_fen) ? row.start_fen : Core.START;
+  var r = Core.parseMovetext(fen, String(row.movetext || '').slice(0, GAME_LIMITS.movetext));
+  var me = clip(nick, 40) || 'Ученик', opp = clip(row.opponent, GAME_LIMITS.opponent) || '?';
+  var white = row.color === 'b' ? opp : me, black = row.color === 'b' ? me : opp;
+  var res = RESULTS.indexOf(row.result) >= 0 ? row.result : '*';
+  var d = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(row.played_on || ''));
+  var date = d ? d[1] + '.' + d[2] + '.' + d[3] : '????.??.??';
+  var event = clip(row.event, GAME_LIMITS.event);
+  var text = Core.toMovetext(r.root);
+  return {
+    id: 'sg-' + row.id, type: 'game', title: white + ' — ' + black + (event ? ' · ' + event : '') + (d ? ' · ' + d[3] + '.' + d[2] + '.' + d[1] : ''),
+    startFen: fen, text: text, plies: Core.mainLine(r.root).length, result: res, err: null, warn: 0,
+    headers: { White: white, Black: black, Event: event, Date: date, Result: res },
+    fromStudent: { gameId: row.id, cloudText: text }
+  };
 }

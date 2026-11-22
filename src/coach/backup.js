@@ -15,7 +15,8 @@ var F = {
   assignment: ['set_id', 'student_id', 'assigned_at'],
   progress: ['student_id', 'item_id', 'n', 'ok', 'clean', 'fail', 'box', 'last_at', 'due_at', 'res', 'updated_at'],
   attempt: ['id', 'student_id', 'item_id', 'result', 'mistakes', 'hints', 'seconds', 'at'],
-  lesson: ['id', 'students', 'status', 'started_at', 'ended_at']
+  lesson: ['id', 'students', 'status', 'started_at', 'ended_at'],
+  game: ['id', 'student_id', 'start_fen', 'movetext', 'opponent', 'event', 'result', 'color', 'played_on', 'created_at', 'updated_at', 'reviewed_at']
 };
 
 /** @param {any} o @param {string[]} keys */
@@ -30,7 +31,7 @@ function pick(o, keys) {
 function list(a, keys) { return Array.isArray(a) ? a.filter(function (x) { return x && typeof x === 'object'; }).map(function (x) { return pick(x, keys); }) : []; }
 
 /**
- * raw: { coach: {display_name}, students, sets, items, assignments, progress, attempts, lessons }
+ * raw: { coach: {display_name}, students, sets, items, assignments, progress, attempts, lessons, games }
  * @returns {Record<string, any>}
  */
 export function makeCloudBackup(raw, now) {
@@ -51,7 +52,8 @@ export function makeCloudBackup(raw, now) {
     assignments: list(raw.assignments, F.assignment),
     progress: list(raw.progress, F.progress),
     attempts: list(raw.attempts, F.attempt),
-    lessons: list(raw.lessons, F.lesson)
+    lessons: list(raw.lessons, F.lesson),
+    games: list(raw.games, F.game)
   };
 }
 
@@ -101,17 +103,23 @@ export function parseCloudBackup(text) {
     lessons: (Array.isArray(o.lessons) ? o.lessons : []).map(function (l) {
       return { id: id(l && l.id), students: Array.isArray(l && l.students) ? l.students.filter(id).slice(0, 30) : [], status: l && l.status === 'live' ? 'live' : 'ended',
         started_at: date(l && l.started_at), ended_at: date(l && l.ended_at) };
-    }).filter(function (l) { return l.id; })
+    }).filter(function (l) { return l.id; }),
+    games: (Array.isArray(o.games) ? o.games : []).map(function (g) {
+      return { id: id(g && g.id), student_id: id(g && g.student_id), start_fen: str(g && g.start_fen, 100), movetext: str(g && g.movetext, 20000),
+        opponent: str(g && g.opponent, 60), event: str(g && g.event, 80), result: g && ['*', '1-0', '0-1', '1/2-1/2'].indexOf(g.result) >= 0 ? g.result : '*',
+        color: g && g.color === 'b' ? 'b' : 'w', played_on: g && typeof g.played_on === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(g.played_on) ? g.played_on : null,
+        created_at: date(g && g.created_at), updated_at: date(g && g.updated_at), reviewed_at: date(g && g.reviewed_at) };
+    }).filter(function (g) { return g.id && g.student_id; })
   }, Date.parse(o.created) || Date.now());
   b.created = date(o.created) || b.created;
   var items = b.sets.reduce(function (n, s) { return n + s.items.length; }, 0);
-  return { ok: true, backup: b, summary: { students: b.students.length, sets: b.sets.length, items: items, assignments: b.assignments.length, progress: b.progress.length, attempts: b.attempts.length } };
+  return { ok: true, backup: b, summary: { students: b.students.length, sets: b.sets.length, items: items, assignments: b.assignments.length, progress: b.progress.length, attempts: b.attempts.length, games: b.games.length } };
 }
 
 /** The backup in the shape coach/stats.js expects (view mode). */
 export function backupToData(b) {
   return {
-    students: b.students, sets: b.sets, assignments: b.assignments, progress: b.progress, attempts: b.attempts, missing: [],
+    students: b.students, sets: b.sets, assignments: b.assignments, progress: b.progress, attempts: b.attempts, games: b.games || [], missing: [],
     items: [].concat.apply([], b.sets.map(function (s) { return s.items.map(function (i) { return Object.assign({ set_id: s.id }, i); }); }))
   };
 }

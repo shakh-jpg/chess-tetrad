@@ -1,13 +1,14 @@
 // Sync orchestrator. IndexedDB stays the main storage; the cloud receives a queue of progress
 // rows and sends down the sets assigned to the student. Works only when the cloud is configured.
-import { mergeRemoteSet, statToRow, attemptToRow, isRemoteBook, REMOTE_PREFIX } from './model.js';
+import { mergeRemoteSet, statToRow, attemptToRow, isRemoteBook, REMOTE_PREFIX, gameToRow, gameDeleteRow } from './model.js';
 
-// deps: { api, queue, attempts?, getBooks(), putBook(book), removeBook?(id), onChange(), now(), newId?() }
+// deps: { api, queue, attempts?, games?, getBooks(), putBook(book), removeBook?(id), onChange(), now(), newId?() }
 // attempts: a second queue for the attempts log (stage 6, coach's statistics); optional.
+// games: a queue of the student's own recorded games for the coach (table student_games); optional.
 export function createSync(deps) {
-  var api = deps.api, queue = deps.queue, attemptsQ = deps.attempts || null;
+  var api = deps.api, queue = deps.queue, attemptsQ = deps.attempts || null, gamesQ = deps.games || null;
   var now = deps.now || Date.now;
-  var state = { role: 'none', profile: null, lastSync: 0, error: null };
+  var state = { role: 'none', profile: null, lastSync: 0, error: null, gamesLimit: false };
   var flushTimer = null;
 
   async function refreshRole() {
@@ -49,6 +50,14 @@ export function createSync(deps) {
       r.attempts = a.sent || 0;
       if (a.error) r.attemptsError = a.error;
     }
+    // the student's games last; a cloud without the migration keeps them queued on the device
+    if (gamesQ && gamesQ.size() && api.pushGames) {
+      var g = await gamesQ.flush(function (rows) {
+        return api.pushGames(rows).then(function (res) { if (res && res.limit) state.gamesLimit = true; return res; });
+      });
+      r.games = g.sent || 0;
+      if (g.error) r.gamesError = g.error;
+    }
     return r;
   }
 
@@ -75,6 +84,15 @@ export function createSync(deps) {
       queue.enqueue(statToRow(item.id, item.stat));
       if (attempt && attemptsQ) { var row = attemptToRow(item.id, attempt, deps.newId); if (row) attemptsQ.enqueue(row); }
       if (state.role === 'student') scheduleFlush();
+      return true;
+    },
+    // A shared recorded game was changed (every move is saved) or deleted on this device.
+    onGame: function (item, deleted) {
+      if (!gamesQ) return false;
+      var row = deleted ? gameDeleteRow(item) : gameToRow(item, now());
+      if (!row) return false;
+      gamesQ.enqueue(row);
+      if (state.role === 'student') scheduleFlush(4000);
       return true;
     }
   };
