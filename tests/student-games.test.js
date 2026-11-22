@@ -214,5 +214,8 @@ describe('«Задания» and the library', () => {
     expect(itemsHTML(list, null, '', { noDelete: true })).not.toContain('data-delitem');
     expect(booksHTML([{ id: 'm', name: 'Мои партии', items: [] }], null, null, { sharedName: 'Мои партии' })).toContain('видит тренер');
     expect(booksHTML([{ id: 'm', name: 'Мои партии', items: [] }], null, null)).not.toContain('видит тренер');
+    // a coach's set: the student cannot delete the book either (the next sync would bring it back)
+    expect(booksHTML([{ id: 'set-A', name: 'Мат', remote: { setId: 'A' }, items: [] }], null, null)).not.toContain('data-delbook');
+    expect(booksHTML([{ id: 'b1', name: 'Моя книга', items: [] }], null, null)).toContain('data-delbook');
   });
 });

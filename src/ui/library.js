@@ -16,7 +16,8 @@ export function booksHTML(books, currentId, delArm, opts) {
     var on = currentId === b.id, armed = delArm === b.id, id = esc(b.id);
     var tag = shared && b.name === shared && !b.remote ? ' <span class="bk-tag">видит тренер</span>' : '';
     return '<div class="book' + (on ? ' on' : '') + '"><button class="book-main" data-book="' + id + '"><span class="bk-name">' + esc(b.name) + tag + '</span><span class="bk-n">' + num((b.items || []).length) + '</span></button>' +
-      '<button class="icon-btn' + (armed ? ' danger' : '') + '" data-delbook="' + id + '" title="Удалить книгу" aria-label="Удалить книгу">' + (armed ? 'Удалить?' : '×') + '</button></div>';
+      // a coach's set is not deleted by the student (the next sync would bring it back anyway)
+      (b.remote ? '' : '<button class="icon-btn' + (armed ? ' danger' : '') + '" data-delbook="' + id + '" title="Удалить книгу" aria-label="Удалить книгу «' + esc(b.name) + '»">' + (armed ? 'Удалить?' : '×') + '</button>') + '</div>';
   }).join('');
 }
 

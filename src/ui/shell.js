@@ -49,9 +49,8 @@ function apply() {
   render();
   var fn = hooks[r.section];
   if (fn) { try { fn(r, state.prev, changed); } catch (e) { setTimeout(function () { throw e; }); } }
-  if (changed && r.section !== (state.prev && state.prev.section)) {
-    var sc = document.querySelector('#sec-' + r.section + '.sec-page'); if (sc) sc.scrollTop = 0;
-  }
+  // a new screen starts at its top (also a student's card that replaces the list on a phone)
+  if (changed) { var sc = document.querySelector('#sec-' + r.section + '.sec-page'); if (sc) sc.scrollTop = 0; }
 }
 
 export var nav = {
