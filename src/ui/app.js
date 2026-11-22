@@ -488,16 +488,17 @@ import { RECORD_BOOK } from './record.js';
     var show = !!(S.cur && S.cur.parent) && !(S.mode === 'solve' && S.solve && !S.solve.done);
     // a student in the lesson reads the coach's mark and comment of the move; nothing to edit
     var ro = Live.editBlocked();
-    if (ro && show) show = !!(S.cur.comment || S.cur.nag);
-    pn.hidden = !show; if (!show) return;
+    // the editing controls follow the lesson state even while the panel is hidden
     var nr = $('#nagrow'), ta = $('#cmtext'), rd = $('#cmread');
     if (nr) nr.hidden = ro;
-    $$('[data-nag]', pn).forEach(function (b) { b.disabled = ro; b.classList.toggle('on', b.getAttribute('data-nag') === (S.cur.nag || '')); });
-    if (ta) { ta.hidden = ro; ta.disabled = ro; if (document.activeElement !== ta || ro) ta.value = S.cur.comment || ''; }
-    if (rd) {
-      rd.hidden = !ro;
-      rd.innerHTML = ro ? (S.cur.nag ? '<b class="nag" title="Оценка хода">' + esc(S.cur.nag) + '</b>' : '') + esc(S.cur.comment || '') : '';
-    }
+    $$('[data-nag]', pn).forEach(function (b) { b.disabled = ro; });
+    if (ta) { ta.hidden = ro; ta.disabled = ro; }
+    if (rd) rd.hidden = !ro;
+    if (ro && show) show = !!(S.cur.comment || S.cur.nag);
+    pn.hidden = !show; if (!show) { if (rd) rd.textContent = ''; return; }
+    $$('[data-nag]', pn).forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-nag') === (S.cur.nag || '')); });
+    if (ta && (document.activeElement !== ta || ro)) ta.value = S.cur.comment || '';
+    if (rd) rd.innerHTML = ro ? (S.cur.nag ? '<b class="nag" title="Оценка хода">' + esc(S.cur.nag) + '</b>' : '') + esc(S.cur.comment || '') : '';
   }
   var cmTimer = null;
   function onCmInput(e) {
