@@ -257,17 +257,22 @@ export function applyChessRules(out) {
  * @param {{row:number,col:number,gray:Uint8Array}[]} squares from boardSquares/canvasSquares
  * @param {{p: string|null, e: number[]}[]|null} [nn] @param {boolean} [flipped] Black at the bottom
  */
-export async function recognizeSquaresCnn(squares, nn, flipped) {
+export async function recognizeSquaresCnn(squares, nn, flipped, flat) {
   var res = await cnnClassify(squares.map(function (s) { return s.gray; }));
   if (!res) return null;
-  return { squares: squaresFromCnn(squares, res, nn, flipped), cnn: true, res: res };
+  return { squares: squaresFromCnn(squares, res, nn, flipped, flat), cnn: true, res: res };
 }
 
-/** Squares from the network output (sync: the orientation can be changed without running it again). */
-export function squaresFromCnn(squares, res, nn, flipped) {
+/**
+ * Squares from the network output (sync: the orientation can be changed without running it again).
+ * flat: per square, true when it has no contrast for a piece (flatSquares): a piece read there is
+ * dropped before the chess rules (texture, glare or moire of a photo taken for a piece).
+ */
+export function squaresFromCnn(squares, res, nn, flipped, flat) {
   var out = squares.map(function (s, i) {
     var sq = squareName(s.row, s.col, flipped);
     var x = /** @type {any} */ (squareFromProbs(sq, blendWithSamples(res[i].probs, res[i].emb, nn || null)));
+    if (flat && flat[i] && x.p) { x.flat = x.p; x.p = null; }
     x.conf = x.p ? confFromMargin(x.margin) : 1;
     x.row = s.row; x.col = s.col;
     x.emb = Array.from(unit(res[i].emb), function (v) { return Math.round(v * 1000) / 1000; });
@@ -321,7 +326,8 @@ export async function recognizePicture(src, rect, orient, samples, quad) {
 /** The squares of a cut board -> pieces (network first, the old classifier on src/rect as fallback). */
 async function recognizeCut(squares, src, rect, orient, samples) {
   var t0 = now(), s = samples || {}, flip = orient === 'b', auto = orient === 'auto' || !orient;
-  var rs = await recognizeSquaresCnn(squares, s.nn || null, flip);
+  var flat = flatSquares(squares);
+  var rs = await recognizeSquaresCnn(squares, s.nn || null, flip, flat);
   var out, cnn = !!rs;
   if (rs) out = rs.squares;
   else out = Recog.recognize(src, rect, flip, s.old && s.old.length ? s.old : null);
@@ -330,13 +336,43 @@ async function recognizeCut(squares, src, rect, orient, samples) {
     var rows = out.map(function (x) { return { row: 8 - Number(x.sq[1]), p: x.p }; }); // not flipped: rank 8 is row 0
     if (detectFlip(rows) === true) {
       autoFlipped = true; flip = true;
-      out = rs ? squaresFromCnn(squares, rs.res, s.nn || null, true) : Recog.recognize(src, rect, true, s.old && s.old.length ? s.old : null);
+      out = rs ? squaresFromCnn(squares, rs.res, s.nn || null, true, flat) : Recog.recognize(src, rect, true, s.old && s.old.length ? s.old : null);
     }
   }
   timing(t0, cnn);
   var grays = {};
   squares.forEach(function (q) { grays[squareName(q.row, q.col, flip)] = q.gray; });
   return { squares: out, flipped: flip, autoFlipped: autoFlipped, cnn: cnn, grays: grays };
+}
+
+/**
+ * Squares without the contrast of a piece: inner spread (innerRange) below 45% of the board's
+ * pieces (the 8th largest spread), at most 60 of 255. On the 5 phone photos of 23.11 empty squares
+ * were at most 49 and pieces at least 92.
+ * @param {{gray: Uint8Array}[]} squares @returns {boolean[]}
+ */
+export function flatSquares(squares) {
+  var r = squares.map(function (s) { return innerRange(s.gray); });
+  var top = r.slice().sort(function (a, b) { return b - a; })[Math.min(7, r.length - 1)];
+  var thr = Math.min(60, 0.45 * top);
+  return r.map(function (v) { return v < thr; });
+}
+
+/**
+ * Brightness spread inside a square (2nd to 98th percentile of the middle 34x34 px, after a 3x3
+ * blur against moire and noise). A piece always has dark outlines or a dark body against its
+ * square; an empty square of a photo has only texture, glare and moire.
+ * @param {Uint8Array} gray 48x48
+ */
+export function innerRange(gray) {
+  var vals = [], x0 = 7, x1 = 41;
+  for (var y = x0; y < x1; y++) for (var x = x0; x < x1; x++) {
+    var s = 0;
+    for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) s += gray[(y + dy) * S + x + dx];
+    vals.push(s / 9);
+  }
+  vals.sort(function (a, b) { return a - b; });
+  return vals[Math.floor(vals.length * 0.98)] - vals[Math.floor(vals.length * 0.02)];
 }
 
 // Recognition time of a board, visible in the browser's performance timeline ("tetrad:recognize").

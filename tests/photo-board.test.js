@@ -6,7 +6,8 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { FEN, SQ, photo, expectedQuad } from '../e2e/photo-fixture.js';
 import { homography, mapPt, fitHomography, warpGray, grayOf, findPhotoBoard, snapQuad, squaresOfWarp } from '../src/scan/photo-board.js';
-import { recognizeSquaresCnn } from '../src/scan/recognize.js';
+import { recognizeSquaresCnn, flatSquares, innerRange, squaresFromCnn } from '../src/scan/recognize.js';
+import { CNN_CLASSES } from '../src/recognition/cnn.js';
 import { setCnnModel, setCnnDisabled } from '../src/recognition/cnn.js';
 import { mapToFen } from '../src/board/position.js';
 
@@ -65,3 +66,34 @@ describe('search on a drawn photo', () => {
   });
 });
 
+
+describe('empty squares of a photo', () => {
+  // a textured empty square (wood streaks, noise) and a square with a dark round piece
+  const textured = (seed) => { const g = new Uint8Array(48 * 48); for (let i = 0; i < g.length; i++) g[i] = 130 + 12 * Math.sin((i % 48) / 2 + seed) + ((i * 7919 + seed) % 9); return g; };
+  const piece = () => { const g = new Uint8Array(48 * 48).fill(225); for (let y = 0; y < 48; y++) for (let x = 0; x < 48; x++) if ((x - 24) ** 2 + (y - 26) ** 2 < 14 ** 2) g[y * 48 + x] = 25; return g; };
+
+  it('a square without the contrast of a piece is flat, a piece is not', () => {
+    expect(innerRange(textured(1))).toBeLessThan(45);
+    expect(innerRange(piece())).toBeGreaterThan(150);
+    const squares = [];
+    for (let i = 0; i < 64; i++) squares.push({ row: i >> 3, col: i & 7, gray: i < 10 ? piece() : textured(i) });
+    const flat = flatSquares(squares);
+    expect(flat.slice(0, 10).every((f) => !f)).toBe(true);
+    expect(flat.slice(10).every((f) => f)).toBe(true);
+  });
+
+  it('a piece read by the network on a flat square is dropped before the chess rules', () => {
+    const probs = (label) => { const a = new Float32Array(13).fill(0.01); a[CNN_CLASSES.indexOf(label)] = 0.88; return a; };
+    const squares = [], res = [], flat = [];
+    for (let i = 0; i < 64; i++) {
+      squares.push({ row: i >> 3, col: i & 7, gray: new Uint8Array(48 * 48) });
+      const lab = i === 4 ? 'bK' : i === 60 ? 'wK' : i === 20 ? 'wQ' : 'empty';
+      res.push({ probs: probs(lab), emb: new Float32Array(96).fill(0.1) });
+      flat.push(i === 20);
+    }
+    const out = squaresFromCnn(squares, res, null, false, flat);
+    expect(out[20].p).toBe(null); expect(out[20].flat).toBe('wQ');
+    expect(out[4].p).toBe('bK'); expect(out[60].p).toBe('wK');
+    expect(squaresFromCnn(squares, res, null, false)[20].p).toBe('wQ');
+  });
+});

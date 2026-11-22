@@ -304,7 +304,8 @@ export function localContrast(g, r) {
 
 /**
  * Snaps a hand-drawn quad (a rectangle around the board, perhaps with its frame) to the cell
- * borders. Returns the hand quad unchanged when no checkerboard is found near it.
+ * borders (corners may move by up to 1.5 squares). Returns the hand quad unchanged when no
+ * checkerboard is found near it.
  * @param {Rgba} img @param {Quad} q corners in pixels of img
  * @returns {{quad: Quad, snapped: boolean, ncc: number}}
  */
@@ -314,11 +315,21 @@ export function snapQuad(img, q) {
   var side = Math.max(dist(qs[0], qs[1]), dist(qs[1], qs[2]));
   var norm = localContrast(mid, Math.max(2, Math.round(side / 8)));
   var before = quadScore(norm, qs);
-  var r = refineQuad(norm, qs, Math.max(2, side / 32));
-  var fq = fitGrid(mid, r.quad), after = quadScore(norm, fq);
-  var moved = Math.max.apply(null, fq.map(function (p, i) { return dist(p, qs[i]); }));
-  if (after.ncc < 0.6 || after.score < before.score || moved > side / 8 * 1.2) return { quad: q, snapped: false, ncc: before.ncc };
-  return { quad: /** @type {Quad} */ (fq.map(function (p) { return [p[0] * f2, p[1] * f2]; })), snapped: true, ncc: after.ncc };
+  /** @type {{quad: Quad, score: number, ncc: number}|null} */ var best = null;
+  // hand frames are usually drawn a little outside the field (around the frame and coordinates):
+  // the drawn frame and the same frame shrunk by 5% and 10% are tried, the best fit wins
+  var ks = [1, 0.95, 0.9];
+  for (var j = 0; j < ks.length; j++) {
+    var k = ks[j], cx = (qs[0][0] + qs[1][0] + qs[2][0] + qs[3][0]) / 4, cy = (qs[0][1] + qs[1][1] + qs[2][1] + qs[3][1]) / 4;
+    var seed = /** @type {Quad} */ (qs.map(function (p) { return [cx + (p[0] - cx) * k, cy + (p[1] - cy) * k]; }));
+    var r = refineQuad(norm, seed, Math.max(2, side / 32));
+    var fq = fitGrid(mid, r.quad), after = quadScore(norm, fq);
+    var moved = Math.max.apply(null, fq.map(function (p, i) { return dist(p, qs[i]); }));
+    if (after.ncc < 0.6 || after.score < before.score || moved > side / 8 * 1.5) continue;
+    if (!best || after.score > best.score) best = { quad: fq, score: after.score, ncc: after.ncc };
+  }
+  if (!best) return { quad: q, snapped: false, ncc: before.ncc };
+  return { quad: /** @type {Quad} */ (best.quad.map(function (p) { return [p[0] * f2, p[1] * f2]; })), snapped: true, ncc: best.ncc };
 }
 
 /**
