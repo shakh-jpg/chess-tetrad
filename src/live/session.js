@@ -31,6 +31,9 @@ export function createLessonSession(o) {
 
   function draw() { return H.drawPayload ? H.drawPayload() : undefined; }
   function snapshotDoc() {
+    // a student who opened an own record has that record in S.root, not the lesson's board:
+    // it must not overwrite the lesson's copy (itemLeaving() took the board just before)
+    if (!isCoach && !(S.item && S.item.id === 'live')) return;
     if (st.doc && docs[st.doc.id] && S.root) {
       docs[st.doc.id].mt = Core.toMovetext(S.root);
       docs[st.doc.id].fen = S.root.fen;
@@ -205,7 +208,7 @@ export function createLessonSession(o) {
     st.rev = m.rev;
     setCur(m.cur, m.dw);
     syncItem();
-    H.applied('tree');
+    H.applied(m.t === 'view' ? 'view' : 'tree'); // 'view': "Решение скрыто" changed, the panel must follow
   }
   // the student's move: a request to the coach; the board changes when the coach confirms it
   function proposeMove(mv) {

@@ -99,7 +99,7 @@ export function createLive(ctx) {
         if (asCoach && kind === 'move') ctx.saveItem();
         if (!asCoach && kind === 'state') { engineToastShown = false; if (window.innerWidth < 900) S.pane = 'board'; }
         ctx.renderAll(); ctx.scheduleEngine();
-        if (kind === 'state' || kind === 'mode') bar();
+        if (kind === 'state' || kind === 'mode' || kind === 'view') bar();
         storeSoon();
       },
       info: bar,
@@ -316,7 +316,8 @@ export function createLive(ctx) {
     drawChanged: function () { if (coachIn()) session.curChanged(); },
     flipChanged: function () { if (coachIn()) session.flipChanged(); },
     // before the app replaces the board with another record: the lesson keeps the old one
-    itemLeaving: function () { if (coachIn()) session.itemLeaving(); },
+    // (the student: the live board is kept, then itemLoaded() takes the student out of the lesson)
+    itemLeaving: function () { if (coachIn() || studentIn()) session.itemLeaving(); },
     itemLoaded: function () {
       if (!inited) return;
       if (coachIn()) { session.docChanged(); peek = false; storeSoon(); ctx.renderAll(); bar(); return; }

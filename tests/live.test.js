@@ -235,6 +235,21 @@ describe('lesson session (coach -> students)', () => {
     expect(snap.participants).toEqual(expect.arrayContaining(['Петя', 'Маша', 'Тренер']));
     expect(coach.snapshot().docs.map((d) => d.mt)).toEqual(['1. e4 e5 2. Nf3', '1. Rd8#']);
   });
+
+  it('a student who opens an own record leaves; the lesson copy keeps the lesson board, not that record', () => {
+    cS.cur = Core.tryMove(cS.root.kids[0].kids[0], 'Nf3').node; coach.treeChanged();
+    const p = students[0];
+    expect(text(p.S)).toBe('1. e4 e5 2. Nf3');
+    // what the app does in loadItem(): itemLeaving(), replace the tree, then the student leaves
+    p.s.itemLeaving();
+    const r = Core.parseMovetext('6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1', '1. Rd8#');
+    p.S.item = { id: 'own1', type: 'puzzle', title: 'Задача 1', startFen: '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1' };
+    p.S.root = r.root; p.S.cur = r.root;
+    p.s.end();
+    expect(p.h.ended).toHaveBeenCalledWith('left');
+    const snap = p.s.snapshot();
+    expect(snap.docs.map((d) => [d.fen, d.mt])).toEqual([[START, '1. e4 e5 2. Nf3']]);
+  });
 });
 
 // ---------------------------------------------------------------- Supabase transport (fake client)
@@ -316,7 +331,7 @@ describe('Supabase transport', () => {
 
 describe('lesson session: "Решение: скрыто / показано"', () => {
   const FEN = '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1';
-  let bus, cS, coach, sS, stu, wire;
+  let bus, cS, coach, sS, stu, stuH, wire;
   beforeEach(async () => {
     vi.useFakeTimers();
     bus = createMemoryBus();
@@ -328,11 +343,20 @@ describe('lesson session: "Решение: скрыто / показано"', ()
     coach = createLessonSession({ role: 'c', transport: createBusTransport(bus), S: cS, me: { k: 'c', n: 'Т' }, hooks: hooks({ isOwnItem: () => false }) });
     await coach.start();
     sS = makeS('');
-    stu = createLessonSession({ role: 's', transport: createBusTransport(bus), S: sS, me: { k: 's', n: 'С' }, hooks: hooks() });
+    stuH = hooks();
+    stu = createLessonSession({ role: 's', transport: createBusTransport(bus), S: sS, me: { k: 's', n: 'С' }, hooks: stuH });
     await stu.start();
     vi.advanceTimersByTime(1100);
   });
   afterEach(() => { vi.useRealTimers(); });
+
+  it('the student\'s panel is told when the coach shows or hides the solution (kind "view")', () => {
+    stuH.applied.mockClear();
+    coach.setHidden(false);
+    expect(stuH.applied).toHaveBeenLastCalledWith('view');
+    coach.setHidden(true);
+    expect(stuH.applied).toHaveBeenLastCalledWith('view');
+  });
 
   it('hidden by default for a record with moves ahead: the student gets no future moves at all', () => {
     expect(coach.state.hide).toBe(true);
