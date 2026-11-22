@@ -18,6 +18,7 @@
     "src/srs/srs.js",
     "src/engine/uci.js",
     "src/core/tree.js",
+    "src/board/draw.js",
     "src/sync/model.js",
     "src/sync/queue.js",
     "src/sync/code.js",

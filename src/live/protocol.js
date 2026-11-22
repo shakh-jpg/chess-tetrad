@@ -10,8 +10,9 @@
 // characters. The UI escapes it again when it shows it.
 import { Chess } from '../core/chess.js';
 import { Core } from '../core/index.js';
+import { cleanDraw as cleanDrawShared, DRAW_LIMITS } from '../board/draw.js';
 
-export var LIMITS = { bigMsg: 60000, smallMsg: 4000, path: 600, kid: 100, title: 120, nick: 40, arrows: 30 };
+export var LIMITS = { bigMsg: 60000, smallMsg: 4000, path: 600, kid: 100, title: 120, nick: 40, arrows: DRAW_LIMITS.arrows, marks: DRAW_LIMITS.marks };
 
 var DOC_ID = /^[a-z0-9]{4,24}$/;
 var SAN = /^(?:O-O(?:-O)?|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?$/;
@@ -46,16 +47,12 @@ export function nodeAt(root, path) {
   return n;
 }
 
-/** Arrows and marked squares: {a: ['e2e4'], m: ['d5']} or undefined. @param {unknown} dw */
-export function cleanDraw(dw) {
-  if (!isObj(dw)) return undefined;
-  var d = /** @type {any} */ (dw);
-  var a = (Array.isArray(d.a) ? d.a : []).slice(0, LIMITS.arrows).filter(function (/** @type {unknown} */ x) {
-    return typeof x === 'string' && x.length === 4 && SQ.test(x.slice(0, 2)) && SQ.test(x.slice(2));
-  });
-  var m = (Array.isArray(d.m) ? d.m : []).slice(0, LIMITS.arrows).filter(function (/** @type {unknown} */ x) { return typeof x === 'string' && SQ.test(x); });
-  return a.length || m.length ? { a: a, m: m } : undefined;
-}
+/**
+ * The coach's arrows and marked squares: {a: ['e2e4'], m: ['d5']} or undefined (nothing drawn).
+ * Checked in board/draw.js: real squares only, no zero-length arrows, no repeats, at most 30 arrows
+ * and 64 marks. There are no colours: every drawing has the board's one drawing colour.
+ */
+export var cleanDraw = cleanDrawShared;
 
 /**
  * The coach's puzzle-solving state (null: free analysis). Only numbers, flags, squares and a short
