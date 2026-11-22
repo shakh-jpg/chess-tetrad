@@ -166,12 +166,16 @@ test('online lesson: a student that reconnects gets the full board; leaving and 
   await C.locator('#lv-go').click();
   await St.evaluate((id) => { window.__tetradLiveTest.offer = { lesson_id: id, coach_name: 'Тренер' }; return window.__tetradLiveTest.poll(); }, LESSON);
   await St.locator('[data-live="join"]').click();
+  // the student's own first record is this game too, so the title alone does not prove the coach's board arrived
+  await expect.poll(() => St.evaluate(() => window.__app.S.item && window.__app.S.item.id)).toBe('live');
   await expect(St.locator('#itemtitle')).toContainText('Андерсен');
   await C.locator('[data-live="hide"]').click(); // a game with moves ahead opens hidden; show it
+  await expect(St.locator('#moves .mv').first()).toBeVisible();
 
-  // the student leaves (saved), the coach goes on, the student joins again: full state arrives
+  // the student leaves (saved to «Уроки», the copy opens), the coach goes on, the student joins again: full state arrives
   await St.locator('[data-live="leave"]').click();
-  await expect(St.locator('#toast')).toContainText('Вы вышли из урока');
+  await expect(St.locator('#toast')).toContainText('Вы вышли из урока. Ходы сохранены в книгу «Уроки»');
+  await expect(St.locator('#itemtitle')).toContainText('· урок');
   await expect(St.locator('#livebar')).toContainText('Присоединиться');
   await C.locator('[data-nav="first"]').click();
   await move(C, 'd2', 'd4');
@@ -179,10 +183,19 @@ test('online lesson: a student that reconnects gets the full board; leaving and 
   await expect(St.locator('#moves .var .mv', { hasText: 'd4' })).toBeVisible();
   await expect(St.locator('#moves .mv.cur')).toHaveText(/d4/);
 
-  // opening one's own record during the lesson leaves the lesson
+  // opening one's own record during the lesson leaves the lesson (the library still shows «Уроки»:
+  // switching the book only changes the list, the student stays in the lesson)
+  await St.locator('#books .book-main', { hasText: 'Пример' }).click();
+  await expect(St.locator('#livebar')).toContainText('Идёт урок');
   await openItem(St, 'Задача 1');
   await expect(St.locator('#toast')).toContainText('вышли из урока');
   await expect(St.locator('#livebar')).toContainText('Присоединиться');
+  await expect(St.locator('#itemtitle')).toContainText('Задача 1');
+  // the second copy is the lesson's board (with the coach's 1. d4), not the record just opened
+  const saved = await St.evaluate(() => window.__app.S.books.find((b) => b.name === 'Уроки').items.map((i) => ({ fen: i.startFen, text: i.text })));
+  expect(saved.length).toBe(2);
+  expect(saved[1].fen).toBe('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
+  expect(saved[1].text).toContain('(1. d4)');
   await coach.context.close(); await student.context.close();
 });
 
