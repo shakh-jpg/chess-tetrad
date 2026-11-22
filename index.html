@@ -47,6 +47,7 @@
       <aside class="pane lib" id="pane-lib">
         <div class="lib-head"><h2>Библиотека</h2><a class="btn primary" data-act="newgame" href="#/new">+ Новая партия</a></div>
         <p class="hint-note lib-shared" id="lib-shared" hidden>Свои партии и уроки. Записанные партии сами уходят тренеру.</p>
+        <p class="hint-note lib-lesson" id="lib-lesson" hidden>Идёт урок. Если открыть здесь запись, вы выйдете из урока (вернуться — «Присоединиться»).</p>
         <div id="due-strip"></div>
         <div class="books" id="books"></div>
         <div class="filters">
@@ -99,6 +100,7 @@
           <div class="nagrow" id="nagrow" role="group" aria-label="Оценка хода">
             <button class="btn nagb" data-nag="!" title="Хороший ход" aria-label="Хороший ход">!</button><button class="btn nagb" data-nag="!!" title="Отличный ход" aria-label="Отличный ход">!!</button><button class="btn nagb" data-nag="!?" title="Интересный ход" aria-label="Интересный ход">!?</button><button class="btn nagb" data-nag="?!" title="Сомнительный ход" aria-label="Сомнительный ход">?!</button><button class="btn nagb" data-nag="?" title="Ошибка" aria-label="Ошибка">?</button><button class="btn nagb" data-nag="??" title="Грубая ошибка" aria-label="Грубая ошибка">??</button>
           </div>
+          <p class="cm-read" id="cmread" hidden></p>
           <textarea id="cmtext" rows="3" placeholder="Комментарий к ходу (виден ученику на уроке)" aria-label="Комментарий к ходу"></textarea>
         </div>
         <div class="tools"><button class="btn" data-act="copyfen">Скопировать FEN</button></div>

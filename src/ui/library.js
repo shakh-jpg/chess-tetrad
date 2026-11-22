@@ -9,15 +9,16 @@ export function itemType(it) { return it && it.type === 'puzzle' ? 'puzzle' : 'g
 function num(v) { var n = Number(v); return isFinite(n) && n > 0 ? Math.floor(n) : 0; }
 
 // opts.sharedName: name of the local book whose games the coach sees (a student's «Мои партии»)
+// opts.noDelete: no «×» at any book (a student in the online lesson)
 export function booksHTML(books, currentId, delArm, opts) {
-  var shared = opts && opts.sharedName;
+  var shared = opts && opts.sharedName, noDelete = !!(opts && opts.noDelete);
   if (!books.length) return '<p class="empty-note">Пока нет книг. Нажмите «Добавить».</p>';
   return books.map(function (b) {
     var on = currentId === b.id, armed = delArm === b.id, id = esc(b.id);
     var tag = shared && b.name === shared && !b.remote ? ' <span class="bk-tag">видит тренер</span>' : '';
     return '<div class="book' + (on ? ' on' : '') + '"><button class="book-main" data-book="' + id + '"><span class="bk-name">' + esc(b.name) + tag + '</span><span class="bk-n">' + num((b.items || []).length) + '</span></button>' +
       // a coach's set is not deleted by the student (the next sync would bring it back anyway)
-      (b.remote ? '' : '<button class="icon-btn' + (armed ? ' danger' : '') + '" data-delbook="' + id + '" title="Удалить книгу" aria-label="Удалить книгу «' + esc(b.name) + '»">' + (armed ? 'Удалить?' : '×') + '</button>') + '</div>';
+      (b.remote || noDelete ? '' : '<button class="icon-btn' + (armed ? ' danger' : '') + '" data-delbook="' + id + '" title="Удалить книгу" aria-label="Удалить книгу «' + esc(b.name) + '»">' + (armed ? 'Удалить?' : '×') + '</button>') + '</div>';
   }).join('');
 }
 

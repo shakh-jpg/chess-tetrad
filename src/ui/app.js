@@ -332,24 +332,39 @@ import { RECORD_BOOK } from './record.js';
     var lock = S.mode === 'solve' && S.solve && !S.solve.done;
     var lb = Live.blocked();
     ['first', 'prev', 'next', 'last'].forEach(function (a) { var el = $('[data-nav="' + a + '"]'); if (el) el.disabled = lock || lb; });
-    var eb = $('#engine-toggle'); if (eb) { eb.disabled = false; eb.classList.toggle('dim', lock || Live.engineBlocked()); eb.title = Live.engineBlocked() ? 'Тренер выключил движок на время урока' : (lock ? 'Движок недоступен, пока вы решаете задачу' : ''); eb.setAttribute('aria-pressed', S.engineOn ? 'true' : 'false'); eb.classList.toggle('on', S.engineOn); eb.textContent = S.engineOn ? 'Выключить' : 'Включить'; }
-    var tools = $('#movetools'); if (tools) tools.hidden = lock;
-    var rec = $('#recbar'); if (rec) rec.hidden = !(S.item && S.item.recorded);
+    var sl = Live.editBlocked(), engNo = Live.engineBlocked();
+    var eb = $('#engine-toggle'); if (eb) { eb.hidden = eb.disabled = engNo; eb.classList.toggle('dim', lock || engNo); eb.title = engNo ? 'Тренер выключил движок на время урока' : (lock ? 'Движок недоступен, пока вы решаете задачу' : ''); eb.setAttribute('aria-pressed', S.engineOn ? 'true' : 'false'); eb.classList.toggle('on', S.engineOn); eb.textContent = S.engineOn ? 'Выключить' : 'Включить'; }
+    var tools = $('#movetools'); if (tools) { tools.hidden = lock || sl; $$('button', tools).forEach(function (x) { x.disabled = sl; }); }
+    var rec = $('#recbar'); if (rec) { rec.hidden = !(S.item && S.item.recorded) || sl; $$('button', rec).forEach(function (x) { x.disabled = sl; }); }
+    studentLessonUI(sl);
+  }
+  // A student in the online lesson: no controls that change the coach's board, the move tree or the
+  // library (hidden and disabled; their handlers check Live.editBlocked() too). Flipping the board,
+  // the notation and «Скопировать FEN» stay: they change only the student's own view.
+  var lessonShown = false;
+  function studentLessonUI(sl) {
+    ['#btn-draw', '[data-act="cleardraw"]'].forEach(function (q) { var el = $(q); if (el) { el.hidden = sl; el.disabled = sl; } });
+    if (sl && S.drawMode) { S.drawMode = false; var bd = $('#btn-draw'); if (bd) bd.setAttribute('aria-pressed', 'false'); renderBoard(); }
+    // «+ Новая партия» would open a new record and take the student out of the lesson
+    $$('#btn-newgame, .lib-head [data-act="newgame"]').forEach(function (el) { el.hidden = sl; if (sl) el.setAttribute('tabindex', '-1'); else el.removeAttribute('tabindex'); });
+    if (sl !== lessonShown) { lessonShown = sl; renderLibrary(); renderCm(); renderEngine(); }
   }
 
   // ================= отрисовка: библиотека =================
   // markup: ui/library.js (escaped, testable)
   function renderLibrary() {
     var student = nav.role() === 'student';
-    $('#books').innerHTML = booksHTML(S.books, S.book && S.book.id, S.delArm, { sharedName: student ? RECORD_BOOK : '' });
+    $('#books').innerHTML = booksHTML(S.books, S.book && S.book.id, S.delArm, { sharedName: student ? RECORD_BOOK : '', noDelete: Live.editBlocked() });
     var ls = $('#lib-shared'); if (ls) ls.hidden = !student;
-    var ds = $('#due-strip'); if (ds) ds.innerHTML = dueStripHTML(dueQueue(S.books, Date.now()).length);
+    var inLesson = Live.editBlocked(); // a student in the lesson: no deleting or editing here, no «Повторить»
+    var ll = $('#lib-lesson'); if (ll) ll.hidden = !inLesson;
+    var ds = $('#due-strip'); if (ds) ds.innerHTML = inLesson ? '' : dueStripHTML(dueQueue(S.books, Date.now()).length);
     var ih = $('#items'), book = S.book;
     $$('.chip').forEach(function (c) { c.classList.toggle('on', c.getAttribute('data-f') === S.filter); });
     if (!book) { ih.innerHTML = ''; return; }
     // the coach's set without "allow the solution": no "edit moves" button (it would show the solution)
     // the coach's puzzles cannot be deleted from the student's set (design review, P1)
-    ih.innerHTML = itemsHTML(filterItems(book.items, S.filter, S.q), S.item && S.item.id, S.q, { noEdit: solutionLocked(book, { type: 'puzzle' }), noDelete: isRemoteBook(book), now: Date.now() });
+    ih.innerHTML = itemsHTML(filterItems(book.items, S.filter, S.q), S.item && S.item.id, S.q, { noEdit: solutionLocked(book, { type: 'puzzle' }) || inLesson, noDelete: isRemoteBook(book) || inLesson, now: Date.now() });
   }
 
   // ================= «Задания» (student) =================
@@ -407,11 +422,12 @@ import { RECORD_BOOK } from './record.js';
     var host = $('#engine'), bar = $('#evalfill');
     if (!host) return;
     var lines = Object.keys(S.engineLines).sort().map(function (k) { return S.engineLines[k]; });
-    if (!S.engineOn) { host.innerHTML = '<p class="empty-note">Движок выключен. Он показывает оценку позиции и лучшие продолжения.</p>'; if (bar) bar.style.height = '50%'; return; }
+    if (!S.engineOn) { host.innerHTML = '<p class="empty-note">' + (Live.engineBlocked() ? 'Тренер выключил движок на время урока.' : 'Движок выключен. Он показывает оценку позиции и лучшие продолжения.') + '</p>'; if (bar) bar.style.height = '50%'; return; }
     var status = S.engineKind === 'stockfish' ? STOCKFISH_NAME : S.engineKind === 'fallback' ? 'Встроенный простой движок (слабее Stockfish)' : S.engineKind === 'none' ? 'Движок не удалось запустить' : 'Запуск движка…';
     var html = '<div class="eng-status">' + esc(status) + (lines[0] ? ' · глубина ' + lines[0].depth : '') + '</div>';
+    var addPv = !Live.editBlocked(); // a student in the lesson does not add lines to the coach's game
     lines.forEach(function (l, i) {
-      html += '<div class="eng-line"><span class="eng-score">' + scoreText(l) + '</span><span class="eng-pv">' + esc(pvToSan(S.cur.fen, l.pv, 9)) + '</span><button class="icon-btn" data-addpv="' + (i + 1) + '" title="Добавить линию в партию как вариант" aria-label="Добавить линию">+</button></div>';
+      html += '<div class="eng-line"><span class="eng-score">' + scoreText(l) + '</span><span class="eng-pv">' + esc(pvToSan(S.cur.fen, l.pv, 9)) + '</span>' + (addPv ? '<button class="icon-btn" data-addpv="' + (i + 1) + '" title="Добавить линию в партию как вариант" aria-label="Добавить линию">+</button>' : '') + '</div>';
     });
     if (!lines.length && S.engineKind && S.engineKind !== 'none') html += '<p class="empty-note">Считаю…</p>';
     host.innerHTML = html;
@@ -470,9 +486,18 @@ import { RECORD_BOOK } from './record.js';
   function renderCm() {
     var pn = $('#cmpanel'); if (!pn) return;
     var show = !!(S.cur && S.cur.parent) && !(S.mode === 'solve' && S.solve && !S.solve.done);
+    // a student in the lesson reads the coach's mark and comment of the move; nothing to edit
+    var ro = Live.editBlocked();
+    if (ro && show) show = !!(S.cur.comment || S.cur.nag);
     pn.hidden = !show; if (!show) return;
-    $$('[data-nag]', pn).forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-nag') === (S.cur.nag || '')); });
-    var ta = $('#cmtext'); if (ta) { if (document.activeElement !== ta) ta.value = S.cur.comment || ''; ta.disabled = Live.editBlocked(); }
+    var nr = $('#nagrow'), ta = $('#cmtext'), rd = $('#cmread');
+    if (nr) nr.hidden = ro;
+    $$('[data-nag]', pn).forEach(function (b) { b.disabled = ro; b.classList.toggle('on', b.getAttribute('data-nag') === (S.cur.nag || '')); });
+    if (ta) { ta.hidden = ro; ta.disabled = ro; if (document.activeElement !== ta || ro) ta.value = S.cur.comment || ''; }
+    if (rd) {
+      rd.hidden = !ro;
+      rd.innerHTML = ro ? (S.cur.nag ? '<b class="nag" title="Оценка хода">' + esc(S.cur.nag) + '</b>' : '') + esc(S.cur.comment || '') : '';
+    }
   }
   var cmTimer = null;
   function onCmInput(e) {
@@ -555,7 +580,8 @@ import { RECORD_BOOK } from './record.js';
     host.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     host.addEventListener('pointerdown', function (e) {
       var svg = $('svg', host); if (!svg) return;
-      if (e.button === 2 || (S.drawMode && e.button === 0)) {
+      // a student in the lesson has no «Рисовать»: a left click is always a move there
+      if (e.button === 2 || (S.drawMode && e.button === 0 && !Live.editBlocked())) {
         if (Live.editBlocked()) { toast('На уроке рисует только тренер.'); return; }
         var q0 = sqFromEvent(svg, e, S.flipped); if (!q0) return;
         S.dw = { from: q0, to: null }; try { host.setPointerCapture(e.pointerId); } catch (x) {}
@@ -628,6 +654,7 @@ import { RECORD_BOOK } from './record.js';
       if ((a = e.target.closest('.mv'))) { e.preventDefault(); if (S.mode === 'solve' && !S.solve.done) return; go(S.nodes[a.getAttribute('data-id')]); return; }
       if ((a = e.target.closest('[data-book]'))) { S.book = S.books.filter(function (b) { return b.id === a.getAttribute('data-book'); })[0]; S.delArm = null; renderLibrary(); return; }
       if ((a = e.target.closest('[data-delbook]'))) {
+        if (Live.editBlocked()) return;
         var id = a.getAttribute('data-delbook');
         if (S.delArm === id) {
           Store.del(id); S.books = S.books.filter(function (b) { return b.id !== id; });
@@ -637,12 +664,12 @@ import { RECORD_BOOK } from './record.js';
         return;
       }
       if ((a = e.target.closest('[data-open]'))) { var it = S.book.items.filter(function (x) { return x.id === a.getAttribute('data-open'); })[0]; if (it) loadItem(S.book, it); return; }
-      if ((a = e.target.closest('[data-edit]'))) { var it2 = S.book.items.filter(function (x) { return x.id === a.getAttribute('data-edit'); })[0]; if (it2) editItem(S.book, it2); return; }
-      if ((a = e.target.closest('[data-delitem]'))) { deleteItem(a.getAttribute('data-delitem')); return; }
-      if ((a = e.target.closest('[data-act="repeat"]'))) { startRepeat(); return; }
+      if ((a = e.target.closest('[data-edit]'))) { if (Live.editBlocked()) return; var it2 = S.book.items.filter(function (x) { return x.id === a.getAttribute('data-edit'); })[0]; if (it2) editItem(S.book, it2); return; }
+      if ((a = e.target.closest('[data-delitem]'))) { if (Live.editBlocked()) return; deleteItem(a.getAttribute('data-delitem')); return; }
+      if ((a = e.target.closest('[data-act="repeat"]'))) { if (!Live.editBlocked()) startRepeat(); return; }
       if ((a = e.target.closest('[data-f]'))) { S.filter = a.getAttribute('data-f'); renderLibrary(); return; }
       if ((a = e.target.closest('[data-nag]'))) { setNag(a.getAttribute('data-nag')); return; }
-      if (e.target.closest('#btn-draw')) { S.drawMode = !S.drawMode; var bd = $('#btn-draw'); bd.setAttribute('aria-pressed', String(S.drawMode)); renderBoard(); return; }
+      if (e.target.closest('#btn-draw')) { if (Live.editBlocked()) return; S.drawMode = !S.drawMode; var bd = $('#btn-draw'); bd.setAttribute('aria-pressed', String(S.drawMode)); renderBoard(); return; }
       if ((a = e.target.closest('[data-nav]'))) { var n = a.getAttribute('data-nav'); ({ first: goStart, prev: goPrev, next: goNext, last: goEnd })[n](); return; }
       if ((a = e.target.closest('[data-addpv]'))) { addPvLine(parseInt(a.getAttribute('data-addpv'), 10)); return; }
       if ((a = e.target.closest('[data-act]'))) {
@@ -655,7 +682,7 @@ import { RECORD_BOOK } from './record.js';
         else if (act === 'delmove') deleteFromHere(); else if (act === 'promote') promoteVariation();
         else if (act === 'copyfen') copyText(S.cur.fen, 'FEN скопирован');
         else if (act === 'cleardraw') clearDraw();
-        else if (act === 'headers') recordDialog.openHeaders();
+        else if (act === 'headers') { if (!Live.editBlocked()) recordDialog.openHeaders(); }
         return;
       }
       if (e.target.closest('#engine-toggle')) { toggleEngine(); return; }
@@ -769,7 +796,17 @@ import { RECORD_BOOK } from './record.js';
     nav.onShow('tasks', function () { renderTasks(); });
     nav.onShow('profile', function () { renderProfile(); });
     nav.onShow('tetrad', function () { renderLibrary(); });
-    nav.onShow('new', function () { recordDialog.render($('#newgame-body')); });
+    nav.onShow('new', function () {
+      var host = $('#newgame-body');
+      // a new record would take the student out of the lesson: explain instead of starting one
+      if (Live.editBlocked()) {
+        host.innerHTML = '<h2 class="page-h">Идёт урок</h2><p class="hint-note page-lead">Новую партию можно записать после урока: сначала нажмите «Выйти из урока» вверху.</p>' +
+          '<button class="btn primary" data-act="tolesson">Вернуться к уроку</button>';
+        return;
+      }
+      recordDialog.render(host);
+    });
+    $('#newgame-body').addEventListener('click', function (e) { if (e.target.closest('[data-act="tolesson"]')) nav.go('tetrad'); });
     nav.onRole(function () { renderLibrary(); });
   }
 

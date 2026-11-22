@@ -76,6 +76,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - The coach's overview is read page by page (PostgREST returns at most 1000 rows per request).
 
 ### Changed
+- Online lesson, the student's screen: no controls that change the coach's board, the move tree or
+  the library — «Сделать основным», «Удалить ход», move marks, the comment field, «Рисовать»,
+  «Стереть», «+» at engine lines, «×» and ✎ in the library, «Повторить», «+ Новая партия» (its
+  address explains to leave the lesson first). The coach's mark and comment of the current move
+  are shown as read-only text. «Включить» (engine) appears only when the coach allows the engine.
+  «Перевернуть», notation and «Скопировать FEN» stay. Everything comes back after leaving the lesson.
 - Design review fixes: every dialog has «×» and keeps the keyboard focus inside (and returns it);
   «Загрузить книгу» can be closed on a phone; deleting a record shows «Вернуть»; the coach's puzzles
   cannot be deleted from a student's set; fields are 16 px and tap targets 44 px on touch screens;
