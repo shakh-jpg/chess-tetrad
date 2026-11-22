@@ -11,6 +11,11 @@ const TAG = process.env.SHOT_TAG || 'after';
 const SHOTS = '../reports/lesson_shots/student-ui-' + TAG + '-';
 const sfx = (t) => (t.info().project.name === 'webkit' ? '-webkit' : '');
 
+// every browser context of a test is closed after it (open pages keep polling and slow down
+// the next tests, WebKit most of all), also when the test fails
+const opened = [];
+test.afterEach(async () => { while (opened.length) await opened.pop().close().catch(() => {}); });
+
 function makeRelay() {
   const pages = [];
   const relay = async (from, msg) => {
@@ -21,6 +26,7 @@ function makeRelay() {
 }
 async function livePage(browser, R, cfg, ctxOpts) {
   const context = await browser.newContext(ctxOpts || {});
+  opened.push(context);
   const page = await context.newPage();
   await context.exposeBinding('__relayPost', (_s, msg) => R.relay(page, msg));
   await page.addInitScript((c) => {
