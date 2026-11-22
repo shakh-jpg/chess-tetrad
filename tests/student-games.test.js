@@ -218,4 +218,16 @@ describe('«Задания» and the library', () => {
     expect(booksHTML([{ id: 'set-A', name: 'Мат', remote: { setId: 'A' }, items: [] }], null, null)).not.toContain('data-delbook');
     expect(booksHTML([{ id: 'b1', name: 'Моя книга', items: [] }], null, null)).toContain('data-delbook');
   });
+  it('a student in the online lesson: no «×» at books, no ✎ or «×» at records', () => {
+    const books = [{ id: 'b1', name: 'Моя книга', items: [] }, { id: 'm', name: 'Мои партии', items: [] }];
+    const lesson = booksHTML(books, null, null, { sharedName: 'Мои партии', noDelete: true });
+    expect(lesson).not.toContain('data-delbook');
+    expect(lesson).toContain('data-book="b1"'); // the books can still be browsed
+    expect(lesson).toContain('видит тренер');
+    const list = [{ id: 'q', type: 'game', title: 'Партия', plies: 8 }];
+    const items = itemsHTML(list, null, '', { noEdit: true, noDelete: true });
+    expect(items).toContain('data-open="q"');
+    expect(items).not.toContain('data-edit');
+    expect(items).not.toContain('data-delitem');
+  });
 });

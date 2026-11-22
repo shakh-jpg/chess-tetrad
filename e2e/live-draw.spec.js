@@ -108,8 +108,10 @@ test('lesson: the coach\'s arrows and marks appear, disappear and follow the mov
   // the student cannot draw or erase the coach's drawing (it stays on both boards)
   await rightStroke(St, 'a2', 'a4');
   await expect(St.locator('#toast')).toContainText('рисует только тренер');
-  await St.locator('[data-act="cleardraw"]').click();
-  await expect(St.locator('#toast')).toContainText('рисует только тренер');
+  // no «Рисовать» / «Стереть» for the student in the lesson (and «Стереть» does nothing if clicked)
+  await expect(St.locator('#btn-draw')).toBeHidden();
+  await expect(St.locator('[data-act="cleardraw"]')).toBeHidden();
+  await St.evaluate(() => document.querySelector('[data-act="cleardraw"]').click());
   expect(await drawn(St)).toEqual({ arrows: 1, marks: 1, a: ['g1f3'], m: ['d5'] });
   await same(C, St);
   // nothing the student did went out as a drawing

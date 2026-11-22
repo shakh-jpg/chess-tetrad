@@ -97,9 +97,12 @@ test('online lesson: coach leads, student follows, moves when allowed, lesson sa
   await move(St, 'g8', 'f6');
   await expect(St.locator('#toast')).toContainText('ходит только тренер');
   await expect(C.locator('#moves .mv', { hasText: 'f6' })).toHaveCount(0);
-  await St.locator('#engine-toggle').click();
-  await expect(St.locator('#toast')).toContainText('выключил движок');
+  // no «Включить» while the coach forbids the engine; no comment editing (live-student.spec.js)
+  await expect(St.locator('#engine-toggle')).toBeHidden();
+  await expect(St.locator('#engine-toggle')).toBeDisabled();
+  await expect(St.locator('#engine')).toContainText('Тренер выключил движок');
   expect(await St.evaluate(() => window.__app.S.engineOn)).toBe(false);
+  await expect(St.locator('#cmtext')).toBeHidden();
   await expect(St.locator('#cmtext')).toBeDisabled();
 
   // the coach lets students move: the student's move goes through the coach to everyone
