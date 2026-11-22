@@ -16,8 +16,8 @@ export default defineConfig({
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: 'http://127.0.0.1:' + PORT + '/',
-    trace: 'retain-on-failure',
-    ...(process.env.CI ? {} : { channel: 'msedge' })
+    trace: 'retain-on-failure'
+    // channel 'msedge' is set per Chromium project below; WebKit has no such channel
   },
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'], ...(process.env.CI ? {} : { channel: 'msedge' }) }, testIgnore: /screenshots/ },
