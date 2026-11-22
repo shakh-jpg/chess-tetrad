@@ -86,6 +86,15 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the cyrillic-ext fonts (Kazakh letters) are in the offline cache.
 - The coach UI moved from the «Аккаунт» dialog to «Ученики»; the cloud copy to «Профиль → Данные».
 
+### Fixed
+- Online lesson with puzzles: the boards no longer drift apart after «Решать». The solving mode was
+  local to each device; now the coach's solving state goes with every board update and the students'
+  boards follow it. During the lesson a student has no «Решать», «Подсказка», «Ещё раз», «Следующая
+  задача», «Пропустить», «Показать решение», «Свободный анализ»; a student's move while solving
+  (with «Тренер и ученики») is an attempt checked on the coach's board. Lesson solving is not
+  recorded in anyone's spaced repetition. «Следующая задача» in the lesson opens the next puzzle for
+  solving.
+
 ## [0.2.0] - 2026-11-15
 
 ### Security
