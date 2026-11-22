@@ -486,10 +486,14 @@ test('online lesson: puzzle solving is led by the coach; the student follows and
   expect(await boardOf(St)).toEqual(solved);
   expect(solved).toMatchObject({ mode: 'solve', done: true, title: 'Урок 1. Мат в два' });
   expect(await St.evaluate(() => window.__app.S.item.id)).toBe('live');
-  // neither keys nor clicks on hidden actions change anything on the student's side
-  for (const k of ['ArrowLeft', 'Home', 'ArrowRight', 'End']) await St.keyboard.press(k);
+  // a click on a (hidden) puzzle action changes nothing on the student's side
   await St.evaluate(() => { const b = document.createElement('button'); b.setAttribute('data-act', 'nextpuzzle'); document.getElementById('banner').appendChild(b); b.click(); b.remove(); });
   expect(await boardOf(St)).toEqual(solved);
+  // keys move inside the record only («Тренер и ученики»: through the coach, both boards together), never to another record
+  for (const k of ['ArrowLeft', 'Home', 'ArrowRight', 'End']) await St.keyboard.press(k);
+  await expect.poll(async () => JSON.stringify(await boardOf(St)) === JSON.stringify(await boardOf(C))).toBe(true);
+  await expect.poll(() => boardOf(St)).toEqual(solved);
+  expect(await St.evaluate(() => window.__app.S.item.id)).toBe('live');
   await expect(St.locator('#livebar')).toContainText('Идёт урок');
   await C.screenshot({ path: 'test-results/lesson-coach-solved.png' });
   await St.screenshot({ path: 'test-results/lesson-student-solved.png' });
