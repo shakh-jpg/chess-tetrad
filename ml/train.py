@@ -35,7 +35,8 @@ REAL_DIR = os.path.join(HERE, '..', 'local-e2e', 'cells')
 
 def dataset(n_boards, seed, workers):
     os.makedirs(os.path.join(synth.DATA, 'cache'), exist_ok=True)
-    path = os.path.join(synth.DATA, 'cache', 'boards%d_seed%d.npz' % (n_boards, seed))
+    tag = 'photo_' if synth.PHOTO else ''
+    path = os.path.join(synth.DATA, 'cache', tag + 'boards%d_seed%d.npz' % (n_boards, seed))
     if os.path.exists(path):
         d = np.load(path)
         return d['x'], d['y'], d['look']
@@ -114,7 +115,9 @@ def main():
     ap.add_argument('--name', default='run')
     ap.add_argument('--export', default=os.path.join(HERE, '..', 'public', 'models', 'squarenet.onnx'))
     ap.add_argument('--small', action='store_true', help='tutorial mode: 600 boards, 3 epochs')
+    ap.add_argument('--photo', action='store_true', help='model v3: also photos of screens and pages (synth.PHOTO)')
     a = ap.parse_args()
+    synth.PHOTO = a.photo
     if a.small:
         a.boards, a.val_boards, a.epochs = 600, 100, 3
     torch.set_num_threads(a.threads)
@@ -136,7 +139,7 @@ def main():
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=steps, pct_start=0.15)
     xt = torch.from_numpy(xtr)
     yt = torch.from_numpy(ytr)
-    hist = {'loss': [], 'val_acc': [], 'val_book': [], 'val_app': [], 'real_pieces': []}
+    hist = {'loss': [], 'val_acc': [], 'val_book': [], 'val_app': [], 'val_photo': [], 'real_pieces': []}
     best, best_state = -1, None
     for ep in range(a.epochs):
         model.train()
@@ -157,11 +160,13 @@ def main():
         acc = float((pv == yva).mean())
         accb = float((pv == yva)[lva == 0].mean())
         acca = float((pv == yva)[lva == 1].mean())
+        accp = float((pv == yva)[lva == 2].mean()) if (lva == 2).any() else float('nan')
         hist['loss'].append(tot / n)
         hist['val_acc'].append(acc)
         hist['val_book'].append(accb)
         hist['val_app'].append(acca)
-        msg = 'epoch %d  loss %.4f  synth val %.4f (book %.4f, app %.4f)  %.0f s' % (ep + 1, tot / n, acc, accb, acca, time.time() - t0)
+        hist['val_photo'].append(accp)
+        msg = 'epoch %d  loss %.4f  synth val %.4f (book %.4f, app %.4f, photo %.4f)  %.0f s' % (ep + 1, tot / n, acc, accb, acca, accp, time.time() - t0)
         if real:
             rep, _ = real_report(model, real)
             r = rep['ALL_BOOKS']

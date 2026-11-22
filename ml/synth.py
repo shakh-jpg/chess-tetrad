@@ -7,6 +7,12 @@ Two looks:
               ink spread, binarisation, blotches, noise, blur, JPEG.
   * "app"   - screenshot of a chess app or site: coloured squares, last-move highlight, move dots,
               check glow, coordinates in the corners of the edge squares, JPEG.
+  * "photo" (flag PHOTO, model v3) - a phone photo of a screen or of a printed page, after the app has
+              found the 4 corners and straightened the board: app boards with red-orange and wooden
+              themes, wood grain, a wide frame with coordinates; then white balance, uneven light,
+              vignette, glare, moire of the screen's pixel grid, focus and motion blur, sensor noise,
+              JPEG, and a less exact cut (each corner on its own). Photo boards use their own random
+              stream, so with PHOTO = False the generator gives exactly the v1 boards.
 Then the board rectangle is found slightly wrong (each edge +-3..15% of a square, rotation +-2 deg),
 as the board finder or a hand selection would do.
 
@@ -43,6 +49,13 @@ APP_THEMES = [  # (light, dark) square colours of common apps and sites
 # Not better on the real boards (557 -> 556 of 564 pieces, twice as many orange squares), so the
 # shipped model (v1) is trained without it. Off = exactly the v1 generator (same random numbers).
 EXTRA_STYLES = False
+# Model v3 (23.11): photos of screens and pages. Off = the v1 generator.
+PHOTO = False
+PHOTO_THEMES = [  # red-orange and wooden boards of sites (light, dark)
+    ((236, 226, 212), (214, 112, 52)), ((240, 228, 208), (205, 98, 45)), ((233, 212, 170), (196, 146, 96)),
+    ((238, 220, 185), (180, 120, 70)), ((245, 235, 215), (190, 90, 50)), ((225, 205, 165), (160, 110, 65)),
+]
+FRAME_COLOURS = [(110, 20, 25), (130, 30, 30), (170, 110, 60), (140, 95, 55), (235, 235, 235), (30, 30, 30), (60, 40, 30)]
 HIGHLIGHTS = [(246, 246, 105), (205, 210, 106), (170, 162, 58), (155, 199, 0), (130, 151, 105), (100, 170, 230)]
 
 _piece_cache = {}
@@ -170,8 +183,9 @@ def paste_piece(canvas, rng, set_name, piece, x0, y0, cell, look, halo, shape, s
     canvas[sy0:sy1, sx0:sx1] = canvas[sy0:sy1, sx0:sx1] * (1 - alpha) + rgb * alpha
 
 
-def draw_board(rng, position, look):
-    """Returns (RGB float image, inner board rect (x, y, side) in pixels, cell px, texture kind)."""
+def draw_board(rng, position, look, photo=None):
+    """Returns (RGB float image, inner board rect (x, y, side) in pixels, cell px, texture kind).
+    photo: random.Random of a photo board (own stream) or None."""
     cell = rng.uniform(26, 84)
     margin = int(cell * 1.3)
     side = cell * 8
@@ -206,6 +220,8 @@ def draw_board(rng, position, look):
                     img[b0:b1, a0:a1] = light
             else:
                 img[b0:b1, a0:a1] = dark if is_dark else light
+    if photo is not None and look == 'app':
+        img, light, dark = photo_squares(photo, img, x0, y0, cell, light, dark)
     if look == 'app':
         # last move highlight, selected square, check glow, move dots
         hl = np.array(rng.choice(HIGHLIGHTS), np.float32) / 255
@@ -290,7 +306,139 @@ def draw_board(rng, position, look):
                     px, py = int(x0 + (c + 1) * cell) - g.width - pad, int(y0 + (r + 1) * cell) - g.height - pad
                 pil.paste(tuple(int(v * 255) for v in col), (px, py), g)
         img = np.asarray(pil, np.float32).copy() / 255
+    if photo is not None and look == 'app' and photo.random() < 0.6:
+        img = photo_frame(photo, img, x0, y0, cell)
     return img, (x0, y0, side), cell, texture
+
+
+# ---------- photos (model v3) ----------
+def smooth_field(prng, h, w, scale):
+    """Smooth random field (~N(0,1)) with features of about `scale` pixels."""
+    small = np.random.default_rng(prng.randrange(1 << 30)).normal(0, 1, (max(2, int(h / scale)), max(2, int(w / scale)))).astype(np.float32)
+    return np.asarray(Image.fromarray(small).resize((w, h), Image.BICUBIC), np.float32)
+
+
+def photo_squares(prng, img, x0, y0, cell, light, dark):
+    """Red-orange / wooden themes of sites and wood grain on the squares."""
+    H, W = img.shape[:2]
+    if prng.random() < 0.6:
+        lc, dc = prng.choice(PHOTO_THEMES)
+        jit = lambda c: np.clip(np.array(c, np.float32) / 255 + prng.uniform(-0.05, 0.05), 0, 1)
+        light, dark = jit(lc), jit(dc)
+        for r in range(8):
+            for c in range(8):
+                a0, b0 = int(round(x0 + c * cell)), int(round(y0 + r * cell))
+                a1, b1 = int(round(x0 + (c + 1) * cell)), int(round(y0 + (r + 1) * cell))
+                img[b0:b1, a0:a1] = dark if (r + c) % 2 else light
+    if prng.random() < 0.55:  # wood grain: streaks along x or y, direction per square
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        period = cell * prng.uniform(0.04, 0.18)
+        amp = prng.uniform(0.02, 0.07)
+        wob = smooth_field(prng, H, W, cell * 0.5) * prng.uniform(0.2, 0.8)
+        gv = np.sin(2 * np.pi * (xx / period + wob)) * amp
+        gh = np.sin(2 * np.pi * (yy / period + wob)) * amp
+        img = img.copy()
+        for r in range(8):
+            for c in range(8):
+                a0, b0 = int(round(x0 + c * cell)), int(round(y0 + r * cell))
+                a1, b1 = int(round(x0 + (c + 1) * cell)), int(round(y0 + (r + 1) * cell))
+                gr = gv if prng.random() < 0.5 else gh
+                img[b0:b1, a0:a1] = np.clip(img[b0:b1, a0:a1] + gr[b0:b1, a0:a1, None], 0, 1)
+    return img, light, dark
+
+
+def photo_frame(prng, img, x0, y0, cell):
+    """A wide coloured frame around the field with coordinates in it (as on many sites)."""
+    H, W = img.shape[:2]
+    side = cell * 8
+    t = cell * prng.uniform(0.25, 0.6)
+    col = np.array(prng.choice(FRAME_COLOURS), np.float32) / 255
+    a0, b0 = int(max(0, x0 - t)), int(max(0, y0 - t))
+    a1, b1 = int(min(W, x0 + side + t)), int(min(H, y0 + side + t))
+    fx0, fy0, fx1, fy1 = int(round(x0)), int(round(y0)), int(round(x0 + side)), int(round(y0 + side))
+    inner = img[fy0:fy1, fx0:fx1].copy()
+    img = img.copy()
+    img[b0:b1, a0:a1] = col
+    img[fy0:fy1, fx0:fx1] = inner
+    pil = Image.fromarray((img * 255).astype(np.uint8))
+    font = prng.choice(['PlexBold', 'Plex', 'Literata'])
+    size = max(6, int(t * prng.uniform(0.45, 0.8)))
+    ink = (235, 225, 200) if col.mean() < 0.5 else (40, 40, 40)
+    for i in range(8):
+        for ch, cx, cy in (('87654321'[i], x0 - t / 2, y0 + (i + 0.5) * cell), ('abcdefgh'[i], x0 + (i + 0.5) * cell, y0 + side + t / 2)):
+            g = glyph(font, ch).resize((size, size), Image.LANCZOS)
+            g = g.crop(g.getbbox() or (0, 0, size, size))
+            pil.paste(ink, (int(cx - g.width / 2), int(cy - g.height / 2)), g)
+    return np.asarray(pil, np.float32).copy() / 255
+
+
+def photo_gray(prng, g, cell, screen):
+    """Camera effects on a gray picture (0..1): light, glare, moire (screens), blur, noise."""
+    H, W = g.shape
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    k = cell / 48.0  # source pixels per network pixel
+    # uneven light and vignette
+    gx, gy = prng.uniform(-0.25, 0.25), prng.uniform(-0.25, 0.25)
+    light = 1 + gx * (xx / W - 0.5) + gy * (yy / H - 0.5) + smooth_field(prng, H, W, cell * 3) * prng.uniform(0, 0.06)
+    if prng.random() < 0.5:
+        r2 = ((xx / W - 0.5) ** 2 + (yy / H - 0.5) ** 2) / 0.5
+        light = light * (1 - prng.uniform(0.05, 0.3) * r2)
+    g = g * light
+    # glare: a soft bright blob that washes the contrast out
+    if prng.random() < 0.6:
+        cx, cy = prng.uniform(0, W), prng.uniform(0, H)
+        if prng.random() < 0.5:
+            cx, cy = prng.uniform(0.6, 1.1) * W, prng.uniform(-0.1, 0.4) * H  # top right, as in the photos
+        sig = cell * prng.uniform(0.7, 4)
+        blob = np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * sig * sig))
+        g = g + (1 - g) * blob * prng.uniform(0.15, 0.7)
+    # moire of the screen's pixel grid: fine grid (2-4 network px) and slow beat bands
+    if screen and prng.random() < 0.85:
+        ang = math.radians(prng.uniform(-6, 6))
+        u, v = xx * math.cos(ang) + yy * math.sin(ang), -xx * math.sin(ang) + yy * math.cos(ang)
+        p = k * prng.uniform(1.8, 4)
+        a = prng.uniform(0.02, 0.1)
+        g = g * (1 - a * (0.5 + 0.25 * np.cos(2 * np.pi * u / p) + 0.25 * np.cos(2 * np.pi * v / (p * prng.uniform(0.8, 1.2)))))
+        if prng.random() < 0.6:
+            pb = cell * prng.uniform(0.3, 2.5)
+            ang2 = prng.uniform(0, math.pi)
+            g = g * (1 + prng.uniform(0.02, 0.08) * np.sin(2 * np.pi * (xx * math.cos(ang2) + yy * math.sin(ang2)) / pb))
+    pil = Image.fromarray((np.clip(g, 0, 1) * 255).astype(np.uint8))
+    # focus blur, motion blur
+    if prng.random() < 0.8:
+        pil = pil.filter(ImageFilter.GaussianBlur(k * prng.uniform(0.3, 1.6)))
+    g = np.asarray(pil, np.float32) / 255
+    if prng.random() < 0.25:
+        n = max(2, int(k * prng.uniform(1.5, 4)))
+        ang = prng.uniform(0, math.pi)
+        acc = np.zeros_like(g)
+        for i in range(n):
+            acc += np.roll(g, (int(round(i * math.sin(ang))), int(round(i * math.cos(ang)))), axis=(0, 1))
+        g = acc / n
+    # sensor noise
+    g = g + np.random.default_rng(prng.randrange(1 << 30)).normal(0, prng.uniform(0.005, 0.04), g.shape).astype(np.float32)
+    lo, hi = prng.uniform(0, 0.2), prng.uniform(0.75, 1.0)
+    g = lo + np.clip(g, 0, 1) * (hi - lo)
+    return np.clip(g, 0, 1)
+
+
+def cut_photo(prng, gray, rect, cell):
+    """Cut after the app's corner search: each corner off by up to ~0.12 of a square on its own."""
+    x0, y0, side = rect
+    e = cell * prng.uniform(0.02, 0.12)
+    pts = []
+    for (px, py) in ((x0, y0), (x0, y0 + side), (x0 + side, y0 + side), (x0 + side, y0)):
+        pts += [px + prng.uniform(-e, e), py + prng.uniform(-e, e)]
+    pil = Image.fromarray((gray * 255).astype(np.uint8))
+    pil = jpeg(prng, pil, 45, 92)
+    k = 48 / cell
+    W, H = pil.size
+    pil = pil.resize((max(8, int(round(W * k))), max(8, int(round(H * k)))), Image.LANCZOS if prng.random() < 0.7 else Image.BILINEAR)
+    board = pil.transform((S * 8, S * 8), Image.QUAD, [p * k for p in pts], Image.BILINEAR, fillcolor=255)
+    if prng.random() < 0.3:
+        board = jpeg(prng, board, 60, 95)
+    a = np.asarray(board, np.uint8)
+    return a.reshape(8, S, 8, S).transpose(0, 2, 1, 3).reshape(64, S, S)
 
 
 def degrade_source(rng, img, look, cell, texture='lines'):
@@ -366,19 +514,33 @@ def cut_board(rng, gray, rect, cell, look):
 
 
 def make_board(seed):
-    """One synthetic board: (64 x 48 x 48 uint8, 64 labels, look)."""
+    """One synthetic board: (64 x 48 x 48 uint8, 64 labels, look: 'book', 'app' or 'photo')."""
     rng = random.Random(seed)
     look = 'book' if rng.random() < 0.62 else 'app'
     pos = random_position(rng)
-    img, rect, cell, texture = draw_board(rng, pos, look)
-    g = degrade_source(rng, img, look, cell, texture)
-    cells = cut_board(rng, g, rect, cell, look)
+    # photo boards: decided and drawn with their own stream (PHOTO off: v1 boards, byte for byte)
+    prng = random.Random(seed * 7 + 12345) if PHOTO else None
+    if prng is not None and prng.random() < (0.6 if look == 'app' else 0.15):
+        img, rect, cell, texture = draw_board(rng, pos, look, photo=prng)
+        if look == 'app':  # a screen: colour balance of the camera, then gray
+            wb = np.array([prng.uniform(0.85, 1.15), 1.0, prng.uniform(0.8, 1.15)], np.float32)
+            img = np.clip(img * wb, 0, 1)
+            g = img[..., 0] * 0.299 + img[..., 1] * 0.587 + img[..., 2] * 0.114
+        else:  # a printed page: print defects without the bilevel scan
+            g = degrade_source(rng, img, look, cell, 'tone')
+        g = photo_gray(prng, g, cell, screen=look == 'app')
+        cells = cut_photo(prng, g, rect, cell)
+        look = 'photo'
+    else:
+        img, rect, cell, texture = draw_board(rng, pos, look)
+        g = degrade_source(rng, img, look, cell, texture)
+        cells = cut_board(rng, g, rect, cell, look)
     labels = np.array([CLASSES.index(pos[i]) if i in pos else 0 for i in range(64)], np.int64)
     return cells, labels, look
 
 
 def make_dataset(n_boards, seed, keep_empty=0.35, workers=4, progress=True):
-    """X uint8 (N, 48, 48), y int64 (N,), look per sample ('book'/'app' as 0/1)."""
+    """X uint8 (N, 48, 48), y int64 (N,), look per sample ('book'/'app'/'photo' as 0/1/2)."""
     seeds = [seed * 1_000_003 + i for i in range(n_boards)]
     if workers > 1:
         from multiprocessing import Pool
@@ -396,5 +558,5 @@ def make_dataset(n_boards, seed, keep_empty=0.35, workers=4, progress=True):
         keep = (labels > 0) | (rng.random(64) < keep_empty)
         xs.append(cells[keep])
         ys.append(labels[keep])
-        ls.append(np.full(int(keep.sum()), 0 if look == 'book' else 1, np.int8))
+        ls.append(np.full(int(keep.sum()), {'book': 0, 'app': 1, 'photo': 2}[look], np.int8))
     return np.concatenate(xs), np.concatenate(ys), np.concatenate(ls)
