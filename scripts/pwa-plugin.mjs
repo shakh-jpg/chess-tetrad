@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-// Which built files go into the offline cache. Fonts: only Latin/Cyrillic text faces and the
-// chess-symbol face (other scripts are cached on first use); woff2 only (all target browsers support it).
+// Which built files go into the offline cache. Fonts: only Latin/Cyrillic text faces (with
+// cyrillic-ext: the Kazakh letters Ә Ғ Қ Ң Ө Ұ Ү Һ І) and the chess-symbol face (other scripts are
+// cached on first use); woff2 only (all target browsers support it).
 export function selectPrecache(files) {
   return files.filter(function (f) {
     if (f === 'sw.js' || f.endsWith('.map') || f.endsWith('.txt')) return false;
@@ -20,7 +21,7 @@ export function selectPrecache(files) {
     // (JS chunk + ~15 MB WASM) and the model are cached when first used.
     if (/^assets\/ort[^/]*\.(js|wasm|mjs)$/.test(f) || /^assets\/squarenet-[^/]*\.onnx$/.test(f)) return false;
     if (/\.woff$/.test(f)) return false;
-    if (/\.woff2$/.test(f)) return /-(latin|cyrillic)-\d00-(normal|italic)|symbols-2-symbols-/.test(f);
+    if (/\.woff2$/.test(f)) return /-(latin|cyrillic|cyrillic-ext)-\d00-(normal|italic)|symbols-2-symbols-/.test(f);
     return true;
   }).sort();
 }
