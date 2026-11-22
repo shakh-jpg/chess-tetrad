@@ -422,6 +422,7 @@ async function puzzleLesson(browser, R, ctxOpts) {
 }
 
 test('online lesson: puzzle solving is led by the coach; the student follows and has no puzzle buttons', async ({ browser }) => {
+  test.setTimeout(150000); // a long two-browser scenario: ~20 s in Edge, ~55 s in WebKit (the default limit is 60 s)
   const R = makeRelay();
   const { coach, student } = await puzzleLesson(browser, R);
   const C = coach.page, St = student.page;
@@ -492,7 +493,9 @@ test('online lesson: puzzle solving is led by the coach; the student follows and
   // keys move inside the record only («Тренер и ученики»: through the coach, both boards together), never to another record
   for (const k of ['ArrowLeft', 'Home', 'ArrowRight', 'End']) await St.keyboard.press(k);
   await expect.poll(async () => JSON.stringify(await boardOf(St)) === JSON.stringify(await boardOf(C))).toBe(true);
-  await expect.poll(() => boardOf(St)).toEqual(solved);
+  // (where exactly they stop depends on timing: with the solution hidden a request made on an older
+  // version of the board is refused by the coach; the boards agree in any case)
+  expect(await boardOf(St)).toMatchObject({ mode: 'solve', done: true, title: solved.title });
   expect(await St.evaluate(() => window.__app.S.item.id)).toBe('live');
   await expect(St.locator('#livebar')).toContainText('Идёт урок');
   await C.screenshot({ path: 'test-results/lesson-coach-solved.png' });
