@@ -1,5 +1,10 @@
-// "Аккаунт" dialog: student joins with a code from the coach; coach signs in, adds students,
-// assigns sets and sees progress. Hidden entirely when the cloud is not configured.
+// Cloud account. Three places in the app:
+//   * «Профиль → Аккаунт» (dialog): a student joins with a code or signs in with login + password;
+//     a coach signs in / signs out. Hidden when the cloud is not configured.
+//   * «Ученики» (section, coach only): online lesson button, group summary, students list, one
+//     student's card (statistics, the student's games, assign a set, parents' report, code, delete).
+//   * «Профиль → Данные» (dialog): the coach's cloud copy (download / open).
+// The role (coach / student / none) drives the sections (ui/shell.js).
 import { CONFIG } from '../sync/config.js';
 import { CAPTCHA, getCaptchaToken, captchaErrorText } from '../sync/captcha.js';
 import { loadClient } from '../sync/client.js';
@@ -7,25 +12,54 @@ import { createApi } from '../sync/api.js';
 import { createQueue, localStorageBackend } from '../sync/queue.js';
 import { createSync } from '../sync/sync.js';
 import { normalizeCode, errorText, checkLogin } from '../sync/code.js';
-import { setFromBook, isRemoteBook } from '../sync/model.js';
+import { setFromBook, isRemoteBook, gameRowToItem } from '../sync/model.js';
 import { coachStats, studentStats } from '../coach/stats.js';
-import { groupHTML, studentRowHTML, studentDetailHTML } from './coach-view.js';
+import { groupHTML, studentRowHTML, studentLinkHTML, studentDetailHTML, studentGamesHTML } from './coach-view.js';
 import { renderParentReport } from './coach-report.js';
 import { tipsSteps, tipsHTML, TIPS_KEY, LESSON_FLAG } from './coach-tips.js';
 import { makeCloudBackup, parseCloudBackup, backupToData, backupSetsToBooks } from '../coach/backup.js';
 import { countLabel } from './plural.js';
+import { ensureBook } from './record.js';
+import { setCloudCopy } from './data-dialog.js';
+import { nav } from './shell.js';
 
-// ctx: { S, Store, toast, openModal, renderAll, esc, lsGet, lsSet }
+export var STUDENT_GAMES_BOOK = 'Партии учеников';
+var RULES_URL = './rules.html'; // template page (public/rules.html), the coach edits the text
+
+// «Ученики» without a coach account: what it is and how to get it.
+function studentsExplainHTML(cloud) {
+  return '<div class="explain"><h2 class="page-sub">Ученики</h2>' +
+    (cloud
+      ? '<p>Здесь тренер видит своих учеников: что решено, где ошибки, что пора повторить, и партии, которые они записали. Отсюда же начинается онлайн-урок.</p>' +
+        '<p>Чтобы открыть раздел, войдите как тренер: <a href="#/profile">Профиль</a> → «Аккаунт» → «Я тренер».</p>'
+      : '<p>Раздел для тренера с облаком: список учеников, их прогресс и партии, онлайн-урок.</p>' +
+        '<p>Сейчас облако не подключено, и всё работает только на этом устройстве: книги, партии, задачи, повторение. Подключить облако можно бесплатно — по инструкции для тренера (файл docs/supabase-setup.md в репозитории приложения).</p>') +
+    '<p class="hint-note">Книги и PDF в облако не попадают никогда: ученикам уходят только позиции и ходы из наборов.</p></div>';
+}
+
+// ctx: { S, Store, toast, openModal, renderAll, esc, lsGet, lsSet, saveFile, openItem }
 export function initAccount(ctx) {
   var btn = document.getElementById('btn-account');
-  var noop = { onProgress: function () {} };
+  var noop = { onProgress: function () {}, onGame: function () {} };
   // End-to-end tests inject a fake cloud API (window.__tetradCloudTest = { api }); it changes only
   // this page and is the only way to see the coach's screens without a real Supabase project.
   var testCloud = (typeof window !== 'undefined' && window.__tetradCloudTest && typeof window.__tetradCloudTest === 'object' && window.__tetradCloudTest.api) ? window.__tetradCloudTest : null;
-  if ((!CONFIG.enabled && !testCloud) || !btn) return noop;
+  var cloudOn = !!(CONFIG.enabled || testCloud);
+  var nc = document.getElementById('pf-nocloud');
+  if (nc) nc.hidden = cloudOn;
+  if (!cloudOn || !btn) {
+    nav.onShow('students', function () { var h = document.getElementById('students-body'); if (h) h.innerHTML = studentsExplainHTML(false); });
+    return noop;
+  }
   btn.hidden = false;
   var esc = ctx.esc, api = null, sync = null, readyP = null, lastAuto = 0, client = null, roleListeners = [];
-  function roleChanged() { roleListeners.forEach(function (f) { try { f(sync ? sync.state.role : 'none'); } catch (e) { /* a listener must not break sync */ } }); }
+  function roleChanged() {
+    var role = sync ? sync.state.role : 'none';
+    nav.setRole(role, sync ? sync.state.profile : null);
+    var sub = document.getElementById('pf-account-sub');
+    if (sub) sub.textContent = role === 'coach' ? 'Вы тренер' + (sync.state.profile && sync.state.profile.display_name ? ': ' + sync.state.profile.display_name : '') + ' · облако' : role === 'student' ? 'Вы ученик' + (sync.state.profile && sync.state.profile.nick ? ': ' + sync.state.profile.nick : '') + ' · логин и пароль' : 'Вход тренера или ученика, облако';
+    roleListeners.forEach(function (f) { try { f(role); } catch (e) { /* a listener must not break sync */ } });
+  }
 
   function putBook(book) {
     var i = ctx.S.books.findIndex(function (b) { return b.id === book.id; });
@@ -49,9 +83,11 @@ export function initAccount(ctx) {
         sync = createSync({
           api: api, queue: createQueue(localStorageBackend('st.syncq')),
           attempts: createQueue(Object.assign({ keyOf: function (r) { return r.id; }, max: 2000 }, localStorageBackend('st.attq'))),
+          // the student's recorded games for the coach: one pending row per game (the latest state)
+          games: createQueue(Object.assign({ keyOf: function (r) { return r.id; }, batchSize: 50 }, localStorageBackend('st.gameq'))),
           getBooks: function () { return ctx.S.books; }, putBook: putBook, onChange: ctx.renderAll
         });
-        // the online lesson (live/live.js) follows the role: coach / student / signed out
+        // the online lesson (live/live.js) and the sections follow the role: coach / student / signed out
         var refresh = sync.refreshRole, syncNow = sync.syncNow;
         sync.refreshRole = async function () { var r = await refresh(); roleChanged(); return r; };
         sync.syncNow = async function () { var r = await syncNow(); roleChanged(); return r; };
@@ -68,19 +104,16 @@ export function initAccount(ctx) {
     try { await ensure(); await sync.syncNow(); } catch (e) { /* offline or not configured: stay local */ }
   }
 
-  // ---------------------------------------------------------------- dialog
+  // ---------------------------------------------------------------- «Аккаунт» dialog
   function open() {
     var m = ctx.openModal('<h3>Аккаунт</h3><div id="acc-body"><p class="hint-note">Подключаюсь к облаку…</p></div>' +
       '<div class="modal-act"><button class="btn" data-close>Закрыть</button></div>', 'wide');
     var body = m.el.querySelector('#acc-body');
     ensure().then(function () { return sync.refreshRole(); }).then(function (role) {
-      if (role === 'coach') renderCoach(m, body);
+      if (role === 'coach') renderCoachAccount(m, body);
       else if (role === 'student') renderStudent(m, body);
       else renderSignedOut(m, body);
     }).catch(function (e) {
-      // offline coach: the statistics of the last download are still useful
-      var c = ctx.lsGet(COACH_CACHE, null);
-      if (c && c.data && c.data.students && api) { renderCoach(m, body, { data: c.data, at: c.at, offline: true, error: e }); return; }
       body.innerHTML = '<p class="status bad">Нет связи с облаком: ' + esc(e.message || e) + '. Приложение продолжает работать без него.</p>';
     });
   }
@@ -93,7 +126,7 @@ export function initAccount(ctx) {
     body.innerHTML =
       '<div class="acc-grid">' +
       '<section class="acc-card"><h4>Я ученик</h4>' +
-      '<div class="seg acc-tabs" role="tablist"><button class="btn on" id="acc-tab-code" role="tab">По коду</button><button class="btn" id="acc-tab-pass" role="tab">По логину и паролю</button></div>' +
+      '<div class="seg acc-tabs" role="tablist"><button class="btn on" id="acc-tab-code" role="tab" aria-selected="true">По коду</button><button class="btn" id="acc-tab-pass" role="tab" aria-selected="false">По логину и паролю</button></div>' +
       '<div id="acc-by-code"><p class="hint-note">Введите код, который дал тренер. Почта не нужна.</p>' +
       '<label class="fld">Код<input id="acc-code" type="text" class="mono" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH-JKMN" maxlength="20"></label>' +
       '<button class="btn primary" id="acc-join">Войти по коду</button><p id="acc-join-st" class="status"></p></div>' +
@@ -107,11 +140,11 @@ export function initAccount(ctx) {
       '<label class="fld">Пароль<input id="acc-pass" type="password" autocomplete="current-password"></label>' +
       '<div class="seg wrap"><button class="btn primary" id="acc-in">Войти</button><button class="btn" id="acc-up">Зарегистрироваться</button><button class="btn" id="acc-link">Ссылка на почту</button></div>' +
       '<p id="acc-coach-st" class="status"></p></section></div>' +
-      '<p class="hint-note">В облаке хранятся только ник ученика, назначенные наборы (позиции и ходы) и прогресс. Книги и PDF остаются на устройстве тренера. Подробнее — <a href="' + RULES_URL + '" target="_blank" rel="noopener">«Правила и данные»</a>.</p>';
+      '<p class="hint-note">В облаке хранятся только ник ученика, назначенные наборы (позиции и ходы), прогресс и партии, которые ученик записал сам. Книги и PDF остаются на устройстве тренера. Подробнее — <a href="' + RULES_URL + '" target="_blank" rel="noopener">«Правила и данные»</a>.</p>';
     var codeIn = body.querySelector('#acc-code'), jst = body.querySelector('#acc-join-st');
     function tab(pass) {
       body.querySelector('#acc-by-code').hidden = pass; body.querySelector('#acc-by-pass').hidden = !pass;
-      body.querySelector('#acc-tab-code').classList.toggle('on', !pass); body.querySelector('#acc-tab-pass').classList.toggle('on', pass);
+      [['#acc-tab-code', !pass], ['#acc-tab-pass', pass]].forEach(function (x) { var b = body.querySelector(x[0]); b.classList.toggle('on', x[1]); b.setAttribute('aria-selected', String(x[1])); });
     }
     body.querySelector('#acc-tab-code').addEventListener('click', function () { tab(false); });
     body.querySelector('#acc-tab-pass').addEventListener('click', function () { tab(true); });
@@ -147,7 +180,7 @@ export function initAccount(ctx) {
       if (!r || !r.ok) { status(est, 'bad', errorText(r && r.error)); return; }
       ctx.lsSet('st.cloud', true);
       await sync.refreshRole();
-      renderCoach(m, body);
+      renderCoachAccount(m, body);
     }
     body.querySelector('#acc-in').addEventListener('click', async function () {
       var c = creds(); status(est, '', 'Вхожу…');
@@ -175,9 +208,10 @@ export function initAccount(ctx) {
     var remote = ctx.S.books.filter(isRemoteBook);
     body.innerHTML = '<p class="status good">Вы ученик: <b>' + esc(p.nick || '') + '</b>' + (p.coach_name ? ' · тренер: ' + esc(p.coach_name) : '') + '.</p>' +
       '<p class="hint-note">Наборов от тренера: ' + remote.length + '. Последняя синхронизация: ' + (sync.state.lastSync ? new Date(sync.state.lastSync).toLocaleTimeString('ru-RU') : '—') + '.</p>' +
+      (sync.state.gamesLimit ? '<p class="status warn">В облаке уже много ваших партий: новые тренеру не отправляются. Удалите старые партии из «Мои партии» или скажите тренеру.</p>' : '') +
       '<button class="btn primary" id="acc-sync">Синхронизировать сейчас</button><p id="acc-sync-st" class="status"></p>' +
       '<p class="hint-note" id="acc-my-login">Логин: …</p><button class="btn" id="acc-set-pass">Сменить пароль</button>' +
-      '<p class="hint-note">Решайте задачи и без интернета — прогресс отправится тренеру, когда связь появится. Другой телефон или компьютер? Войдите там по логину и паролю: прогресс будет тот же.</p>';
+      '<p class="hint-note">Решайте задачи и без интернета — прогресс отправится тренеру, когда связь появится. Партии, которые вы записываете в «Тетрадь → + Новая партия», тоже видит тренер. Другой телефон или компьютер? Войдите там по логину и паролю: прогресс будет тот же.</p>';
     api.myStudentLogin().then(function (l) {
       var el = body.querySelector('#acc-my-login'), b = body.querySelector('#acc-set-pass');
       if (!el) return;
@@ -200,7 +234,7 @@ export function initAccount(ctx) {
       '<label class="fld">Пароль ещё раз<input id="acc-new-pass2" type="password" autocomplete="new-password" maxlength="72"></label>' +
       '<div class="seg wrap"><button class="btn primary" id="acc-save-login">Сохранить</button><button class="btn" id="acc-skip-login">' + (first ? 'Пропустить' : 'Отмена') + '</button></div>' +
       '<p id="acc-setlogin-st" class="status"></p>' +
-      (first ? '<p class="hint-note">Если пропустить: на другом устройстве войти можно будет только по новому коду от тренера. Придумать логин можно и позже: «Аккаунт → Придумать логин и пароль».</p>' : '') + '</section>';
+      (first ? '<p class="hint-note">Если пропустить: на другом устройстве войти можно будет только по новому коду от тренера. Придумать логин можно и позже: «Профиль → Аккаунт → Придумать логин и пароль».</p>' : '') + '</section>';
     api.myStudentLogin().then(function (l) { var i = body.querySelector('#acc-new-login'); if (l && i && !i.value) i.value = l; });
     var st = body.querySelector('#acc-setlogin-st');
     body.querySelector('#acc-skip-login').addEventListener('click', function () { renderStudent(m, body); });
@@ -218,9 +252,25 @@ export function initAccount(ctx) {
     });
   }
 
+  // The coach's account in the dialog: who is signed in, where the students are, sign out.
+  function renderCoachAccount(m, body) {
+    var p = (sync && sync.state.profile) || {};
+    body.innerHTML = '<p class="status good">Вы тренер' + (p.display_name ? ': ' + esc(p.display_name) : '') + '.</p>' +
+      '<p class="hint-note">Ученики, их прогресс и партии — в разделе «Ученики». Копия облака — в «Профиль → Данные».</p>' +
+      '<div class="seg wrap"><a class="btn primary" href="#/students" data-close>Открыть «Ученики»</a><button class="btn" id="acc-out">Выйти</button></div>' +
+      '<p class="hint-note">После выхода на этом устройстве не остаётся данных учеников (их статистика стирается из памяти браузера). Ваши книги остаются.</p>';
+    body.querySelector('#acc-out').addEventListener('click', async function () {
+      try { await api.signOut(); } catch (e) { /* offline: sign out locally anyway */ }
+      ctx.lsSet('st.cloud', false);
+      try { localStorage.removeItem(COACH_CACHE); } catch (e) { /* storage blocked */ } // the students' data does not stay on a shared device
+      lastGot = null;
+      sync.state.role = 'none'; sync.state.profile = null; roleChanged(); renderSignedOut(m, body);
+    });
+  }
+
+  // ---------------------------------------------------------------- «Ученики» section
   // Coach's data: from the cloud, or (offline) the last copy saved on this device.
-  var COACH_CACHE = 'st.coachCache', lastGot = null;
-  var RULES_URL = './rules.html'; // template page (public/rules.html), the coach edits the text
+  var COACH_CACHE = 'st.coachCache', lastGot = null, loading = null;
   async function loadCoachData() {
     try {
       var data = await api.coachOverview();
@@ -233,156 +283,174 @@ export function initAccount(ctx) {
       throw e;
     }
   }
+  function host() { return document.getElementById('students-body'); }
 
-  async function renderCoach(m, body, got) {
-    if (!got) {
-      body.innerHTML = '<p class="hint-note">Загружаю учеников…</p>';
-      try { got = await loadCoachData(); } catch (e) { body.innerHTML = '<p class="status bad">' + esc(errMsg(e)) + '</p>'; return; }
+  // shown on every visit of the section; the data is downloaded again when coming from another
+  // section (or by «Обновить»), not when moving between the list and a card
+  async function showStudents(route, prev) {
+    var h = host(); if (!h) return;
+    if (nav.role() !== 'coach') { h.innerHTML = studentsExplainHTML(true); return; }
+    var fresh = !lastGot || !prev || prev.section !== 'students';
+    if (fresh) {
+      if (!lastGot) h.innerHTML = '<p class="hint-note">Загружаю учеников…</p>';
+      try { await ensure(); } catch (e) { h.innerHTML = '<p class="status bad">' + esc(errMsg(e)) + '</p>'; return; }
+      try {
+        loading = loading || loadCoachData();
+        lastGot = await loading;
+      } catch (e) {
+        if (!lastGot) { h.innerHTML = '<p class="status bad">' + esc(errMsg(e)) + '</p>'; return; }
+      } finally { loading = null; }
+      if (nav.section() !== 'students') return;
     }
-    lastGot = got;
-    var data = got.data, missing = data.missing || [];
+    drawStudents(nav.route());
+  }
+  function reload() { lastGot = null; showStudents(nav.route(), null); }
+
+  function gamesOf(data, sid) { return (data.games || []).filter(function (g) { return g.student_id === sid; }); }
+
+  function drawStudents(route) {
+    var h = host(); if (!h || !lastGot) return;
+    var got = lastGot, data = got.data, missing = data.missing || [];
     var st = coachStats(data, Date.now());
     var noAttempts = missing.indexOf('attempts') >= 0, noConsent = missing.indexOf('consent') >= 0;
     var tipsHidden = !!(ctx.lsGet(TIPS_KEY, {}) || {}).hidden;
-    var p = (sync && sync.state.profile) || {};
     var off = got.offline ? ' disabled' : '';
-    body.innerHTML = '<p class="status good">Вы тренер' + (p.display_name ? ': ' + esc(p.display_name) : '') + '.</p>' +
+    var wide = window.innerWidth >= 1100;
+    var sel = route.id ? st.students.filter(function (s) { return s.id === route.id; })[0] : null;
+    if (route.id && !sel) { nav.go('students', null, { replace: true }); return; }
+    if (!sel && wide) sel = st.students[0] || null;
+    h.innerHTML = '<div class="st-wrap" data-view="' + (route.id ? 'card' : 'list') + '">' +
+      '<div class="st-listcol">' +
       (got.offline ? '<p class="status warn">Нет связи с облаком. Показаны данные, загруженные ' + esc(new Date(got.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) + '. Добавлять учеников и назначать наборы можно, когда появится интернет.</p>' : '') +
       (tipsHidden ? '' : tipsHTML(tipsSteps(data, { lessonStarted: !!ctx.lsGet(LESSON_FLAG, 0) }))) +
-      '<div class="seg wrap"><button class="btn primary" id="acc-add"' + off + '>Добавить ученика</button><button class="btn" id="acc-assign"' + (data.students.length && !got.offline ? '' : ' disabled') + '>Назначить набор</button><button class="btn" id="acc-refresh">Обновить</button><button class="btn" id="acc-out"' + off + '>Выйти</button></div>' +
-      '<div class="seg wrap"><button class="btn" id="acc-backup"' + off + '>Скачать копию облака</button><button class="btn" id="acc-restore">Открыть копию облака</button><a class="btn" href="' + RULES_URL + '" target="_blank" rel="noopener">Правила и данные</a>' +
-      (tipsHidden ? '<button class="btn" id="cv-tips-show">Показать подсказки снова</button>' : '') + '</div>' +
-      '<div id="acc-panel"></div>' +
       groupHTML(st, { noAttempts: noAttempts }) +
-      '<h4>Ученики</h4>' + (st.students.length ? '<div class="acc-list">' + st.students.map(function (s) {
-        return studentRowHTML(s, { consent: !noConsent, actions: (!noConsent && !s.consentAt ? '<button class="btn" data-consent="' + esc(s.id) + '"' + off + '>Отметить согласие</button>' : '') +
-          '<button class="btn" data-code="' + esc(s.id) + '"' + off + '>Новый код</button><button class="btn" data-del="' + esc(s.id) + '"' + off + '>Удалить</button>' });
-      }).join('') + '</div>' : '<p class="empty-note">Учеников пока нет.</p>') +
-      '<p class="hint-note">«Статистика» — решено и не решено по наборам, ошибки, что пора повторить, занятия по дням. «Новый код» нужен, если ученик сменил телефон или потерял код. Код одноразовый и действует 7 дней. «Удалить» стирает ученика и весь его прогресс из облака.</p>';
-    var panel = body.querySelector('#acc-panel');
-    var tipsClose = body.querySelector('#cv-tips-close'), tipsShow = body.querySelector('#cv-tips-show');
-    if (tipsClose) tipsClose.addEventListener('click', function () { ctx.lsSet(TIPS_KEY, { hidden: true }); renderCoach(m, body, got); });
-    if (tipsShow) tipsShow.addEventListener('click', function () { ctx.lsSet(TIPS_KEY, { hidden: false }); renderCoach(m, body, got); });
-    body.querySelector('#acc-refresh').addEventListener('click', function () { renderCoach(m, body); });
-    body.querySelector('#acc-out').addEventListener('click', async function () {
-      await api.signOut(); ctx.lsSet('st.cloud', false);
-      try { localStorage.removeItem(COACH_CACHE); } catch (e) {} // the students' data does not stay on a shared device
-      sync.state.role = 'none'; sync.state.profile = null; roleChanged(); renderSignedOut(m, body);
-    });
-    body.querySelectorAll('[data-stat]').forEach(function (b) {
-      b.addEventListener('click', function () { renderStudentStats(m, body, got, b.getAttribute('data-stat')); });
-    });
-    body.querySelector('#acc-add').addEventListener('click', function () {
-      panel.innerHTML = '<div class="acc-card"><label class="fld">Ник ученика (без фамилии)<input id="acc-nick" type="text" maxlength="40" placeholder="Например: Арман"></label>' +
-        '<label class="chk"><input type="checkbox" id="acc-consent"> Согласие родителя получено</label>' +
-        '<p class="hint-note">Без согласия родителя (или другого законного представителя) ученик не создаётся. В облаке сохранится только дата этой отметки. Что хранится и кто видит — <a href="' + RULES_URL + '" target="_blank" rel="noopener">«Правила и данные»</a>; ссылку можно отправить родителям.</p>' +
-        '<button class="btn primary" id="acc-create" disabled>Создать и показать код</button><p id="acc-create-st" class="status"></p></div>';
-      var consent = panel.querySelector('#acc-consent'), createBtn = panel.querySelector('#acc-create');
-      consent.addEventListener('change', function () { createBtn.disabled = !consent.checked; });
-      createBtn.addEventListener('click', async function () {
-        var st2 = panel.querySelector('#acc-create-st');
-        if (!consent.checked) { status(st2, 'bad', errorText('consent_required')); return; }
-        try {
-          var r = await api.createStudent(panel.querySelector('#acc-nick').value, consent.checked);
-          if (!r.ok) { status(st2, 'bad', errorText(r.error)); return; }
-          if (r.consentNotStored) ctx.toast('Облако ещё не обновлено (этап 6, шаг 2): дата согласия не сохранилась. После обновления отметьте её кнопкой «Отметить согласие».', 'warn');
-          showCode(panel, r.nick, r.code, function () { renderCoach(m, body); });
-        } catch (e) { status(st2, 'bad', errMsg(e)); }
-      });
-    });
-    body.querySelectorAll('[data-code]').forEach(function (b) {
-      b.addEventListener('click', async function () {
-        var sid = b.getAttribute('data-code'), s = st.students.find(function (x) { return x.id === sid; });
-        try { var r = await api.reissueInvite(sid); if (!r.ok) { ctx.toast(errorText(r.error)); return; } showCode(panel, s ? s.nick : '', r.code); }
-        catch (e) { ctx.toast(errMsg(e)); }
-      });
-    });
-    body.querySelectorAll('[data-consent]').forEach(function (b) {
-      b.addEventListener('click', async function () {
-        var sid = b.getAttribute('data-consent'), s = st.students.find(function (x) { return x.id === sid; });
-        if (!confirm('Подтвердите: согласие родителя ученика «' + (s ? s.nick : '') + '» получено. В облаке сохранится сегодняшняя дата.')) return;
-        try { var r = await api.setParentConsent(sid); if (!r || !r.ok) { ctx.toast(errorText(r && r.error)); return; } renderCoach(m, body); }
-        catch (e) { ctx.toast(errMsg(e)); }
-      });
-    });
-    body.querySelectorAll('[data-del]').forEach(function (b) {
-      b.addEventListener('click', async function () {
-        var sid = b.getAttribute('data-del'), s = st.students.find(function (x) { return x.id === sid; });
-        if (!confirm('Удалить ученика «' + (s ? s.nick : '') + '» и весь его прогресс из облака? Это нельзя отменить.')) return;
-        try { await api.deleteStudent(sid); renderCoach(m, body); } catch (e) { ctx.toast(errMsg(e)); }
-      });
-    });
-    body.querySelector('#acc-assign').addEventListener('click', function () { renderAssign(panel, data, function () { renderCoach(m, body); }); });
-    body.querySelector('#acc-backup').addEventListener('click', async function () {
-      var b = this; b.disabled = true;
+      '<h2 class="page-sub">Ученики</h2>' +
+      (st.students.length ? '<div class="acc-list">' + st.students.map(function (s) {
+        var games = gamesOf(data, s.id);
+        return studentLinkHTML(s, { consent: !noConsent, on: sel && sel.id === s.id, newGames: games.filter(function (g) { return !g.reviewed_at; }).length });
+      }).join('') + '</div>' : '<p class="empty-note">Учеников пока нет. Нажмите «+ Добавить ученика».</p>') +
+      '<button class="btn add-dashed" id="acc-add"' + off + '>+ Добавить ученика</button>' +
+      '<div id="acc-panel"></div>' +
+      '<div class="seg wrap st-more"><button class="btn" id="acc-refresh">Обновить</button>' + (tipsHidden ? '<button class="btn" id="cv-tips-show">Показать подсказки снова</button>' : '') + '</div>' +
+      '</div>' +
+      '<div class="st-cardcol" id="st-card">' + (sel ? '' : '<p class="empty-note">Выберите ученика в списке.</p>') + '</div></div>';
+    if (route.id && sel) nav.setTitle(sel.nick);
+    var tipsClose = h.querySelector('#cv-tips-close'), tipsShow = h.querySelector('#cv-tips-show');
+    if (tipsClose) tipsClose.addEventListener('click', function () { ctx.lsSet(TIPS_KEY, { hidden: true }); drawStudents(nav.route()); });
+    if (tipsShow) tipsShow.addEventListener('click', function () { ctx.lsSet(TIPS_KEY, { hidden: false }); drawStudents(nav.route()); });
+    h.querySelector('#acc-refresh').addEventListener('click', reload);
+    h.querySelector('#acc-add').addEventListener('click', function () { addStudentPanel(h.querySelector('#acc-panel')); });
+    if (sel) drawCard(h.querySelector('#st-card'), sel.id);
+  }
+
+  function addStudentPanel(panel) {
+    panel.innerHTML = '<div class="acc-card"><label class="fld">Ник ученика (без фамилии)<input id="acc-nick" type="text" maxlength="40" placeholder="Например: Арман"></label>' +
+      '<label class="chk"><input type="checkbox" id="acc-consent"> Согласие родителя получено</label>' +
+      '<p class="hint-note">Без согласия родителя (или другого законного представителя) ученик не создаётся. В облаке сохранится только дата этой отметки. Что хранится и кто видит — <a href="' + RULES_URL + '" target="_blank" rel="noopener">«Правила и данные»</a>; ссылку можно отправить родителям.</p>' +
+      '<div class="seg wrap"><button class="btn primary" id="acc-create" disabled>Создать и показать код</button><button class="btn" id="acc-add-cancel">Отмена</button></div><p id="acc-create-st" class="status"></p></div>';
+    var consent = panel.querySelector('#acc-consent'), createBtn = panel.querySelector('#acc-create');
+    consent.addEventListener('change', function () { createBtn.disabled = !consent.checked; });
+    panel.querySelector('#acc-add-cancel').addEventListener('click', function () { panel.innerHTML = ''; });
+    createBtn.addEventListener('click', async function () {
+      var st2 = panel.querySelector('#acc-create-st');
+      if (!consent.checked) { status(st2, 'bad', errorText('consent_required')); return; }
       try {
-        var file = makeCloudBackup(await api.coachBackup(), Date.now());
-        await ctx.saveFile('tetrad-cloud-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(file, null, 1), 'application/json');
-        ctx.lsSet('st.cloudBackupAt', Date.now());
-        ctx.toast('Копия облака сохранена: учеников ' + file.students.length + ', наборов ' + file.sets.length + '. Храните файл в надёжном месте: в нём ники и прогресс учеников.');
-      } catch (e) { ctx.toast(errMsg(e), 'bad'); }
-      finally { b.disabled = false; }
+        var r = await api.createStudent(panel.querySelector('#acc-nick').value, consent.checked);
+        if (!r.ok) { status(st2, 'bad', errorText(r.error)); return; }
+        if (r.consentNotStored) ctx.toast('Облако ещё не обновлено (этап 6, шаг 2): дата согласия не сохранилась. После обновления отметьте её кнопкой «Отметить согласие».', 'warn');
+        showCode(panel, r.nick, r.code, reload);
+      } catch (e) { status(st2, 'bad', errMsg(e)); }
     });
-    body.querySelector('#acc-restore').addEventListener('click', function () { openCloudCopy(panel); });
+    var nick = panel.querySelector('#acc-nick'); if (nick) nick.focus();
   }
 
-  // «Открыть копию облака»: view the statistics from the file, add its sets to the local library.
-  // Nothing is written to the cloud (students, codes and passwords cannot be restored from a file).
-  function openCloudCopy(panel) {
-    var inp = document.createElement('input');
-    inp.type = 'file'; inp.accept = '.json,application/json'; inp.id = 'acc-restore-file'; inp.hidden = true;
-    panel.appendChild(inp);
-    inp.addEventListener('change', function () {
-      var f = inp.files && inp.files[0];
-      if (!f) return;
-      f.text().then(function (text) {
-        var r = parseCloudBackup(text);
-        if (!r.ok) { panel.innerHTML = '<p class="status bad">' + esc(r.error) + '</p>'; return; }
-        showCloudCopy(panel, r);
-      });
-    });
-    inp.click();
-  }
-  function showCloudCopy(panel, r) {
-    var b = r.backup, sm = r.summary, st = coachStats(backupToData(b), Date.now());
-    panel.innerHTML = '<div class="acc-card cv-copy"><h4>Копия облака от ' + esc(new Date(b.created).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })) + '</h4>' +
-      '<p class="hint-note">Учеников: ' + sm.students + ', наборов: ' + sm.sets + ' (записей ' + sm.items + '), назначений: ' + sm.assignments + ', строк прогресса: ' + sm.progress + ', попыток: ' + sm.attempts + '. Это просмотр: в облако ничего не записывается.</p>' +
-      groupHTML(st) +
-      (st.students.length ? '<div class="acc-list">' + st.students.map(function (s) { return studentRowHTML(s); }).join('') + '</div>' : '') +
-      '<div class="seg wrap"><button class="btn primary" id="cc-import"' + (sm.sets ? '' : ' disabled') + '>Добавить наборы в библиотеку</button><button class="btn" id="cc-close">Закрыть</button></div>' +
-      '<p class="hint-note">Наборы появятся в библиотеке как ваши книги «… (из копии облака)»: их можно открыть и снова назначить ученикам. Учеников и их коды из файла восстановить нельзя: при потере облака добавьте учеников заново и выдайте новые коды.</p></div>';
-    panel.querySelectorAll('[data-stat]').forEach(function (x) { x.remove(); }); // no per-student screen in the view mode
-    panel.querySelector('#cc-close').addEventListener('click', function () { panel.innerHTML = ''; });
-    panel.querySelector('#cc-import').addEventListener('click', function () {
-      var books = backupSetsToBooks(b, Date.now()), add = 0, rep = 0;
-      books.forEach(function (bk) {
-        var i = ctx.S.books.findIndex(function (x) { return x.id === bk.id; });
-        if (i >= 0) { ctx.S.books[i] = bk; rep++; } else { ctx.S.books.push(bk); add++; }
-        ctx.Store.put(JSON.parse(JSON.stringify(bk)));
-      });
-      ctx.renderAll();
-      ctx.toast('Добавлено книг: ' + add + (rep ? ', обновлено: ' + rep : '') + '.');
-    });
-    panel.scrollIntoView({ block: 'nearest' });
-  }
-
-  // One student's statistics (from the data already loaded: works offline too).
-  function renderStudentStats(m, body, got, sid) {
-    var data = got.data, noAttempts = (data.missing || []).indexOf('attempts') >= 0;
+  // One student's card (from the data already loaded: works offline too).
+  function drawCard(el, sid) {
+    var got = lastGot, data = got.data, missing = data.missing || [];
+    var noAttempts = missing.indexOf('attempts') >= 0, noConsent = missing.indexOf('consent') >= 0;
     var s = studentStats(data, sid, Date.now());
-    body.innerHTML = studentDetailHTML(s, { noAttempts: noAttempts, headActions: '<button class="btn primary" id="cv-report">Отчёт для родителей</button>' });
-    body.querySelector('#cv-back').addEventListener('click', function () { renderCoach(m, body, lastGot || got); });
-    body.querySelector('#cv-report').addEventListener('click', function () {
-      var panel = body.querySelector('#cv-panel');
+    var row = (data.students || []).filter(function (x) { return x.id === sid; })[0] || {};
+    var off = got.offline ? ' disabled' : '';
+    var games = gamesOf(data, sid).slice().sort(function (a, b) { return Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a.updated_at || a.created_at || 0); });
+    el.innerHTML = studentDetailHTML(s, {
+      noAttempts: noAttempts, noBack: true,
+      headActions: '<div class="seg wrap cv-acts"><button class="btn primary" id="cv-assign"' + off + '>Назначить набор</button><button class="btn" id="cv-report">Отчёт для родителей</button></div>',
+      afterTiles: studentGamesHTML(games, { missing: missing.indexOf('games') >= 0, nick: s.nick, now: Date.now(), offline: got.offline })
+    }) +
+      '<div class="cv-foot"><button class="btn" id="cv-code"' + off + '>Код и пароль для входа</button>' +
+      (!noConsent && !row.consent_at ? '<button class="btn" id="cv-consent"' + off + '>Отметить согласие родителя</button>' : '') +
+      '<button class="btn danger" id="cv-del"' + off + '>Удалить ученика</button></div>';
+    var panel = el.querySelector('#cv-panel');
+    el.querySelector('#cv-report').addEventListener('click', function () {
       renderParentReport(panel, s, { coachName: ((sync && sync.state.profile) || {}).display_name || '', noAttempts: noAttempts, toast: ctx.toast, appUrl: location.origin + location.pathname });
       panel.scrollIntoView({ block: 'nearest' });
     });
-    m.el.scrollTop = 0;
+    el.querySelector('#cv-assign').addEventListener('click', function () { renderAssign(panel, data, { only: sid }, function () { panel.innerHTML = ''; reload(); }); panel.scrollIntoView({ block: 'nearest' }); });
+    el.querySelector('#cv-code').addEventListener('click', function () {
+      panel.innerHTML = '<div class="acc-card"><h4>Вход ученика «' + esc(s.nick) + '»</h4>' +
+        '<p class="hint-note">' + (row.has_password ? 'Ученик уже придумал логин и пароль: он входит с ними на любом устройстве. ' : 'Логина и пароля у ученика пока нет. ') +
+        'Пароль знает только ученик, тренер его не видит. Если ученик сменил телефон, забыл пароль или ещё не входил — выдайте новый код: он одноразовый и действует 7 дней.</p>' +
+        '<div class="seg wrap"><button class="btn primary" id="cv-newcode">Выдать новый код</button><button class="btn" id="cv-code-close">Закрыть</button></div></div>';
+      panel.querySelector('#cv-code-close').addEventListener('click', function () { panel.innerHTML = ''; });
+      panel.querySelector('#cv-newcode').addEventListener('click', async function () {
+        try { var r = await api.reissueInvite(sid); if (!r.ok) { ctx.toast(errorText(r.error)); return; } showCode(panel, s.nick, r.code); }
+        catch (e) { ctx.toast(errMsg(e)); }
+      });
+      panel.scrollIntoView({ block: 'nearest' });
+    });
+    var cons = el.querySelector('#cv-consent');
+    if (cons) cons.addEventListener('click', async function () {
+      if (!confirm('Подтвердите: согласие родителя ученика «' + s.nick + '» получено. В облаке сохранится сегодняшняя дата.')) return;
+      try { var r = await api.setParentConsent(sid); if (!r || !r.ok) { ctx.toast(errorText(r && r.error)); return; } reload(); }
+      catch (e) { ctx.toast(errMsg(e)); }
+    });
+    el.querySelector('#cv-del').addEventListener('click', async function () {
+      if (!confirm('Удалить ученика «' + s.nick + '» и весь его прогресс и партии из облака? Это нельзя отменить.')) return;
+      try { await api.deleteStudent(sid); ctx.toast('Ученик «' + s.nick + '» удалён.'); lastGot = null; nav.go('students', null, { replace: true }); } catch (e) { ctx.toast(errMsg(e)); }
+    });
+    el.querySelectorAll('[data-game]').forEach(function (b) { b.addEventListener('click', function () { openStudentGame(b.getAttribute('data-game'), s.nick); }); });
+    el.querySelectorAll('[data-review]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        var id = b.getAttribute('data-review'), g = (data.games || []).filter(function (x) { return x.id === id; })[0];
+        if (!g) return;
+        var to = !g.reviewed_at;
+        b.disabled = true;
+        try {
+          var r = await api.markGameReviewed(id, to);
+          if (!r || !r.ok) { ctx.toast(errorText(r && r.error)); b.disabled = false; return; }
+          g.reviewed_at = to ? (r.reviewed_at || new Date().toISOString()) : null;
+          ctx.lsSet(COACH_CACHE, { at: got.at, data: data });
+          drawStudents(nav.route());
+        } catch (e) { b.disabled = false; ctx.toast(errMsg(e)); }
+      });
+    });
+  }
+
+  // A student's game opens on the board, as a record in the coach's book «Партии учеников»
+  // (the coach can comment it). Notes the coach already made on this device are kept.
+  async function openStudentGame(id, nick) {
+    var name = STUDENT_GAMES_BOOK, now = Date.now();
+    var book = ctx.S.books.filter(function (b) { return b.name === name && !b.remote; })[0];
+    var local = book && book.items.filter(function (i) { return i.id === 'sg-' + id; })[0];
+    var row = null;
+    try { row = await api.studentGame(id); } catch (e) { if (!local) { ctx.toast(errMsg(e)); return; } }
+    var item = row ? gameRowToItem(row, nick) : null;
+    if (!item && !local) { ctx.toast('Партию не удалось открыть.'); return; }
+    var r = ensureBook(ctx.S.books, name, function () { return 'b' + now.toString(36) + Math.random().toString(36).slice(2, 6); }, now);
+    book = r.book;
+    if (local && item) {
+      var edited = local.text !== (local.fromStudent && local.fromStudent.cloudText);
+      if (edited) { if (item.text !== local.fromStudent.cloudText) ctx.toast('Открыта ваша копия с пометками. Ученик с тех пор менял партию.', 'warn'); item = local; }
+      else { Object.assign(local, item); item = local; }
+    } else if (local) item = local;
+    else book.items.push(item);
+    ctx.Store.put(JSON.parse(JSON.stringify(book)));
+    ctx.openItem(book, item);
   }
 
   function showCode(panel, nick, code, done) {
-    panel.innerHTML = '<div class="acc-card acc-code"><p>Код для <b>' + esc(nick) + '</b>:</p><p class="acc-big mono">' + esc(code) + '</p>' +
-      '<p class="hint-note">Передайте код ученику лично или в сообщении. Он одноразовый и действует 7 дней. Ученик: «Меню → Аккаунт → Я ученик».</p>' +
+    panel.innerHTML = '<div class="acc-card acc-code"><p>Код для ученика «<b>' + esc(nick) + '</b>»:</p><p class="acc-big mono">' + esc(code) + '</p>' +
+      '<p class="hint-note">Передайте код ученику лично или в сообщении. Он одноразовый и действует 7 дней. Ученик: «Профиль → Аккаунт → Я ученик».</p>' +
       '<div class="seg wrap"><button class="btn" id="acc-copy">Скопировать</button><button class="btn primary" id="acc-done">Готово</button></div></div>';
     panel.querySelector('#acc-copy').addEventListener('click', function () {
       try { navigator.clipboard.writeText(code).then(function () { ctx.toast('Код скопирован'); }); } catch (e) { ctx.toast(code); }
@@ -390,27 +458,29 @@ export function initAccount(ctx) {
     panel.querySelector('#acc-done').addEventListener('click', function () { panel.innerHTML = ''; if (done) done(); });
   }
 
-  function renderAssign(panel, data, done) {
+  // «Назначить набор»: from the book open in «Тетрадь»; opts.only = the student whose card it is
+  // (nobody is ticked by default otherwise: a set must not go to the wrong students)
+  function renderAssign(panel, data, opts, done) {
     var book = ctx.S.book;
-    if (!book || isRemoteBook(book)) { panel.innerHTML = '<p class="status warn">Откройте в библиотеке свою книгу, из которой нужно взять задачи.</p>'; return; }
+    if (!book || isRemoteBook(book)) { panel.innerHTML = '<p class="status warn">Сначала откройте в «Тетради» свою книгу, из которой нужно взять задачи.</p>'; return; }
     panel.innerHTML = '<div class="acc-card"><h4>Набор из книги «' + esc(book.name) + '»</h4>' +
       '<label class="fld">Название набора<input id="as-title" type="text" maxlength="120" value="' + esc(book.name) + '"></label>' +
       '<div class="acc-pick-bar">' +
         '<div class="seg wrap"><button class="btn" id="as-all">Выбрать все</button><button class="btn" id="as-puz">Только задачи</button><button class="btn" id="as-none">Снять все</button></div>' +
-        '<div class="acc-range">С № <input id="as-from" type="number" min="1" max="' + book.items.length + '" value="1" inputmode="numeric"> по № <input id="as-to" type="number" min="1" max="' + book.items.length + '" value="' + Math.min(50, book.items.length) + '" inputmode="numeric"> <button class="btn" id="as-range">Отметить</button></div>' +
+        '<div class="acc-range">С № <input id="as-from" type="number" min="1" max="' + book.items.length + '" value="1" inputmode="numeric" aria-label="С номера"> по № <input id="as-to" type="number" min="1" max="' + book.items.length + '" value="' + Math.min(50, book.items.length) + '" inputmode="numeric" aria-label="По номер"> <button class="btn" id="as-range">Отметить</button></div>' +
         '<p class="hint-note" id="as-count">Выбрано: 0 из ' + book.items.length + '</p>' +
       '</div>' +
       '<div class="acc-pick">' + book.items.map(function (it, i) {
         return '<label class="chk"><input type="checkbox" data-i="' + i + '"> <span class="acc-num">' + (i + 1) + '.</span> ' + esc(it.title) + '</label>';
       }).join('') + '</div>' +
       '<p class="hint-note">Кому:</p><div class="seg wrap">' + data.students.map(function (s) {
-        return '<label class="chk"><input type="checkbox" data-s="' + esc(s.id) + '" checked> ' + esc(s.nick) + '</label>';
+        return '<label class="chk"><input type="checkbox" data-s="' + esc(s.id) + '"' + (opts && opts.only === s.id ? ' checked' : '') + '> ' + esc(s.nick) + '</label>';
       }).join('') + '</div>' +
       '<label class="chk"><input type="checkbox" id="as-cm"> Отправить мои комментарии к ходам</label>' +
       '<label class="chk"><input type="checkbox" id="as-sol"> Разрешить показ решения</label>' +
       '<p class="hint-note">Без этой галочки ученик не видит решение и не может включить движок, пока не решит задачу сам; вместо «Показать решение» у него кнопка «Пропустить» (задача попадёт в «не решено»).</p>' +
       '<p class="hint-note">Отправляются позиции, ходы и варианты. Комментарии — только если это ваш собственный текст, не текст книги. Источник («' + esc(book.name) + '») подставится сам.</p>' +
-      '<button class="btn primary" id="as-go">Назначить</button><p id="as-st" class="status"></p></div>';
+      '<div class="seg wrap"><button class="btn primary" id="as-go">Назначить</button><button class="btn" id="as-cancel">Отмена</button></div><p id="as-st" class="status"></p></div>';
     var boxes = Array.prototype.slice.call(panel.querySelectorAll('[data-i]'));
     function recount() {
       var n = boxes.filter(function (c) { return c.checked; }).length;
@@ -418,6 +488,7 @@ export function initAccount(ctx) {
     }
     function mark(pred) { boxes.forEach(function (c, i) { c.checked = pred(i); }); recount(); }
     panel.querySelector('.acc-pick').addEventListener('change', recount);
+    panel.querySelector('#as-cancel').addEventListener('click', function () { panel.innerHTML = ''; });
     panel.querySelector('#as-all').addEventListener('click', function () { mark(function () { return true; }); });
     panel.querySelector('#as-puz').addEventListener('click', function () { mark(function (i) { return book.items[i].type === 'puzzle'; }); });
     panel.querySelector('#as-none').addEventListener('click', function () { mark(function () { return false; }); });
@@ -446,9 +517,77 @@ export function initAccount(ctx) {
     });
   }
 
+  // ---------------------------------------------------------------- cloud copy («Профиль → Данные»)
+  function cloudCopyBind(root) {
+    var panel = root.querySelector('#acc-panel');
+    root.querySelector('#acc-backup').addEventListener('click', async function () {
+      var b = this; b.disabled = true;
+      try {
+        await ensure();
+        var file = makeCloudBackup(await api.coachBackup(), Date.now());
+        await ctx.saveFile('tetrad-cloud-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(file, null, 1), 'application/json');
+        ctx.lsSet('st.cloudBackupAt', Date.now());
+        ctx.toast('Копия облака сохранена: учеников ' + file.students.length + ', наборов ' + file.sets.length + ', партий учеников ' + file.games.length + '. Храните файл в надёжном месте: в нём ники, прогресс и партии учеников.');
+      } catch (e) { ctx.toast(errMsg(e), 'bad'); }
+      finally { b.disabled = false; }
+    });
+    root.querySelector('#acc-restore').addEventListener('click', function () { openCloudCopy(panel); });
+  }
+  setCloudCopy({
+    available: function () { return nav.role() === 'coach'; },
+    html: function () {
+      return '<h4>Копия облака</h4><p class="hint-note">Всё, что у вас в облаке: ученики (ники), наборы, назначения, прогресс, попытки, партии учеников. Без паролей и кодов.</p>' +
+        '<div class="data-list"><button class="btn" id="acc-backup">Скачать копию облака</button><button class="btn" id="acc-restore">Открыть копию облака</button></div><div id="acc-panel"></div>';
+    },
+    bind: cloudCopyBind
+  });
+
+  // «Открыть копию облака»: view the statistics from the file, add its sets to the local library.
+  // Nothing is written to the cloud (students, codes and passwords cannot be restored from a file).
+  function openCloudCopy(panel) {
+    var inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.json,application/json'; inp.id = 'acc-restore-file'; inp.hidden = true;
+    panel.appendChild(inp);
+    inp.addEventListener('change', function () {
+      var f = inp.files && inp.files[0];
+      if (!f) return;
+      f.text().then(function (text) {
+        var r = parseCloudBackup(text);
+        if (!r.ok) { panel.innerHTML = '<p class="status bad">' + esc(r.error) + '</p>'; return; }
+        showCloudCopy(panel, r);
+      });
+    });
+    inp.click();
+  }
+  function showCloudCopy(panel, r) {
+    var b = r.backup, sm = r.summary, st = coachStats(backupToData(b), Date.now());
+    panel.innerHTML = '<div class="acc-card cv-copy"><h4>Копия облака от ' + esc(new Date(b.created).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })) + '</h4>' +
+      '<p class="hint-note">Учеников: ' + sm.students + ', наборов: ' + sm.sets + ' (записей ' + sm.items + '), назначений: ' + sm.assignments + ', строк прогресса: ' + sm.progress + ', попыток: ' + sm.attempts + ', партий учеников: ' + sm.games + '. Это просмотр: в облако ничего не записывается.</p>' +
+      groupHTML(st) +
+      (st.students.length ? '<div class="acc-list">' + st.students.map(function (s) { return studentRowHTML(s); }).join('') + '</div>' : '') +
+      '<div class="seg wrap"><button class="btn primary" id="cc-import"' + (sm.sets ? '' : ' disabled') + '>Добавить наборы в библиотеку</button><button class="btn" id="cc-close">Закрыть</button></div>' +
+      '<p class="hint-note">Наборы появятся в библиотеке как ваши книги «… (из копии облака)»: их можно открыть и снова назначить ученикам. Учеников и их коды из файла восстановить нельзя: при потере облака добавьте учеников заново и выдайте новые коды.</p></div>';
+    panel.querySelectorAll('[data-stat]').forEach(function (x) { x.remove(); }); // no per-student screen in the view mode
+    panel.querySelector('#cc-close').addEventListener('click', function () { panel.innerHTML = ''; });
+    panel.querySelector('#cc-import').addEventListener('click', function () {
+      var books = backupSetsToBooks(b, Date.now()), add = 0, rep = 0;
+      books.forEach(function (bk) {
+        var i = ctx.S.books.findIndex(function (x) { return x.id === bk.id; });
+        if (i >= 0) { ctx.S.books[i] = bk; rep++; } else { ctx.S.books.push(bk); add++; }
+        ctx.Store.put(JSON.parse(JSON.stringify(bk)));
+      });
+      ctx.renderAll();
+      ctx.toast('Добавлено книг: ' + add + (rep ? ', обновлено: ' + rep : '') + '.');
+    });
+    panel.scrollIntoView({ block: 'nearest' });
+  }
+
   btn.addEventListener('click', open);
+  nav.onShow('students', showStudents);
   window.addEventListener('online', function () { autoSync(true); });
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') autoSync(false); });
+  window.addEventListener('resize', function () { if (nav.section() === 'students' && lastGot) { var w = window.innerWidth >= 1100; if (w !== drawStudents.wide) { drawStudents.wide = w; drawStudents(nav.route()); } } });
+  drawStudents.wide = window.innerWidth >= 1100;
   // Returning from a magic link (?code=…) or a returning user: connect in the background.
   if (/[?&]code=/.test(location.search) || ctx.lsGet('st.cloud', false)) {
     ensure().then(function () { ctx.lsSet('st.cloud', true); return autoSync(true); }).catch(function () {});
@@ -458,6 +597,11 @@ export function initAccount(ctx) {
     onProgress: function (book, item, attempt) {
       if (!isRemoteBook(book)) return;
       ensure().then(function (s) { s.onProgress(book, item, attempt); }).catch(function () {});
+    },
+    // a student's own recorded game changed (or was deleted): queued for the coach
+    onGame: function (item, deleted) {
+      if (!item || !item.shared) return;
+      ensure().then(function (s) { s.onGame(item, deleted); }).catch(function () {});
     },
     // for the online lesson (not in the fake-cloud tests: the lesson has its own test backend)
     cloud: testCloud ? undefined : {

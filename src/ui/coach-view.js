@@ -71,11 +71,59 @@ export function studentRowHTML(s, opts) {
     '<div class="acc-act"><button class="btn" data-stat="' + esc(s.id) + '">Статистика</button>' + (opts.actions || '') + '</div></div>';
 }
 
+// One line of the students list in «Ученики»: the whole line opens the student's card.
+// opts: { consent: show a missing consent, on: the selected one, newGames: games not reviewed yet }
+export function studentLinkHTML(s, opts) {
+  opts = opts || {};
+  var parts = [];
+  parts.push(s.total ? 'решено ' + s.solved + ' из ' + s.total : 'наборов нет');
+  if (s.due) parts.push('пора повторить ' + s.due);
+  if (opts.newGames) parts.push(countLabel(opts.newGames, 'новая партия', 'новые партии', 'новых партий'));
+  parts.push(s.joined ? 'был ' + fmtDate(s.lastSeen) : 'ещё не ввёл код');
+  var initial = esc(String(s.nick || '?').trim().charAt(0).toUpperCase() || '?');
+  return '<a class="acc-row st-row' + (opts.on ? ' on' : '') + '" href="#/students/' + encodeURIComponent(String(s.id)) + '" data-sid="' + esc(s.id) + '" data-stat="' + esc(s.id) + '"' + (opts.on ? ' aria-current="true"' : '') + '>' +
+    '<span class="st-ava" aria-hidden="true">' + initial + '</span>' +
+    '<span class="st-who"><b>' + esc(s.nick) + '</b><span class="hint-note">' + esc(parts.join(' · ')) +
+    (opts.consent && !s.consentAt ? ' · <b class="warn">согласие не отмечено</b>' : '') + '</span>' +
+    (s.total ? progressBar(s.solved, s.failed, s.total) : '') + '</span>' +
+    '<svg class="st-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>';
+}
+
+function dayWord(t, now) {
+  if (!t) return '';
+  var d = new Date(t), n = new Date(now || Date.now());
+  var a = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()), b = Date.UTC(n.getFullYear(), n.getMonth(), n.getDate());
+  var days = Math.round((b - a) / 864e5);
+  return days === 0 ? 'сегодня' : days === 1 ? 'вчера' : fmtDate(t);
+}
+function resultText(r) { return r === '1/2-1/2' ? '½-½' : r === '1-0' || r === '0-1' ? r : 'без результата'; }
+
+// «Партии ученика» in the student's card. games: rows of student_games (newest first, no moves).
+// opts: { missing: the cloud has no table yet, nick, now, offline }
+export function studentGamesHTML(games, opts) {
+  opts = opts || {};
+  var fresh = (games || []).filter(function (g) { return !g.reviewed_at; }).length;
+  var html = '<section class="cv-games" id="cv-games"><div class="cv-games-head"><h4>Партии ученика</h4>' +
+    (fresh ? '<span class="badge">' + esc(countLabel(fresh, 'новая', 'новые', 'новых')) + '</span>' : '') + '</div>';
+  if (opts.missing) return html + '<p class="hint-note">Партии учеников появятся после обновления облака (инструкция: «Обновление: партии учеников»).</p></section>';
+  if (!games || !games.length) return html + '<p class="empty-note">Партий пока нет. Ученик записывает их сам: «Тетрадь → + Новая партия».</p></section>';
+  var me = String(opts.nick || 'Ученик');
+  return html + '<div class="sg-list">' + games.map(function (g) {
+    var opp = String(g.opponent || '?'), white = g.color === 'b' ? opp : me, black = g.color === 'b' ? me : opp;
+    var when = dayWord(g.played_on ? Date.parse(g.played_on + 'T12:00:00') : Date.parse(g.created_at || ''), opts.now);
+    var sub = [g.event || '', when, g.reviewed_at ? 'разобрана' : 'не разобрана'].filter(Boolean).join(' · ');
+    var id = esc(g.id);
+    return '<div class="sg-row' + (g.reviewed_at ? '' : ' new') + '"><button class="sg-open" data-game="' + id + '"><b>' + esc(white + ' — ' + black + ', ' + resultText(g.result)) + '</b><span>' + esc(sub) + '</span></button>' +
+      '<button class="btn sg-rev" data-review="' + id + '" aria-pressed="' + (g.reviewed_at ? 'true' : 'false') + '"' + (opts.offline ? ' disabled' : '') + '>' + (g.reviewed_at ? 'Разобрана ✓' : 'Отметить: разобрана') + '</button></div>';
+  }).join('') + '</div><p class="hint-note">Партия откроется на доске в книге «Партии учеников»: там можно добавить варианты и комментарии.</p></section>';
+}
+
 // Detailed screen of one student.
+// opts: { noAttempts, headActions (HTML), afterTiles (HTML), noBack: no «← Все ученики» (the header has «Назад») }
 export function studentDetailHTML(s, opts) {
   opts = opts || {};
   var w = s.week;
-  var html = '<div class="cv-head"><button class="btn" id="cv-back">← Все ученики</button><h4>' + esc(s.nick) + '</h4>' +
+  var html = '<div class="cv-head">' + (opts.noBack ? '' : '<button class="btn" id="cv-back">← Все ученики</button>') + '<h4>' + esc(s.nick) + '</h4>' +
     '<span class="hint-note">' + (s.joined ? 'был ' + fmtDate(s.lastSeen) : 'ещё не ввёл код') + '</span>' + (opts.headActions || '') + '</div>' +
     '<div id="cv-panel"></div>' +
     '<div class="cv-tiles">' +
@@ -83,7 +131,7 @@ export function studentDetailHTML(s, opts) {
     tile(s.due, 'пора повторить', s.due ? 'due' : '') +
     tile(opts.noAttempts ? '—' : s.mistakes28, 'ошибок за 4 недели') +
     tile(opts.noAttempts ? '—' : s.activeDays, 'дней с занятиями из 28') +
-    '</div>';
+    '</div>' + (opts.afterTiles || '');
   if (opts.noAttempts) html += '<p class="hint-note">Активность по дням, ошибки и время появятся после обновления облака (этап 6, см. инструкцию). Сейчас видно только итоговое состояние задач.</p>';
   else {
     html += activityChart(s.days, 'Попытки по дням');

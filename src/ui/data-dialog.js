@@ -11,6 +11,11 @@ import { countLabel } from './plural.js';
 import { parseBackup, makeBackup, pgnOf, safeName } from './backup.js';
 import { parseCloudBackup, backupSetsToBooks } from '../coach/backup.js';
 
+// The coach's cloud copy is shown in «Данные» too (registered by ui/account.js when the cloud is on):
+// { available(): boolean, html(): string, bind(root) }
+var cloudCopy = null;
+export function setCloudCopy(c) { cloudCopy = c; }
+
 export function createDataDialog(ctx) {
   var renderAll = ctx.renderAll;
 
@@ -63,8 +68,10 @@ export function createDataDialog(ctx) {
       '<p class="hint-note">PGN сохраняется как текстовый файл (.pgn.txt). Переименуйте его в .pgn, если программа требует. Ходы, варианты, комментарии и оценки сохраняются.</p>' +
       '<h4>Эталоны распознавания</h4><p class="hint-note" id="dt-refs">Считаю…</p>' +
       '<p class="hint-note">Когда вы подтверждаете распознанную доску (окно «Диаграмма» или проверка скана), она сохраняется на этом устройстве как эталон: позиция и маленькие картинки исправленных или неуверенных клеток. Хранятся последние ' + Refs.max + ' досок. Никуда не отправляются. Файл нужен, чтобы проверять и улучшать распознавание.</p>' +
-      '<div class="data-list"><button class="btn" id="dt-refs-dl" disabled>Скачать эталоны (JSON)</button><button class="btn" id="dt-refs-clear" disabled>Очистить</button></div>' +
+      '<div class="data-list"><button class="btn" id="dt-refs-dl" disabled>Скачать эталоны (JSON)</button><button class="btn danger" id="dt-refs-clear" disabled>Очистить</button></div>' +
+      (cloudCopy && cloudCopy.available() ? '<div class="dt-cloud">' + cloudCopy.html() + '</div>' : '') +
       '<div id="dt-status" class="status"></div><div class="modal-act"><button class="btn" data-close>Закрыть</button></div>');
+    if (cloudCopy && cloudCopy.available()) cloudCopy.bind(m.el);
     var st = $('#dt-status', m.el);
     $('#dt-backup', m.el).addEventListener('click', exportBackup);
     var refsN = 0;
