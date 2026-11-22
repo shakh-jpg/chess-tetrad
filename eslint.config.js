@@ -4,7 +4,9 @@ import js from '@eslint/js';
 import globals from 'globals';
 
 export default [
-  { ignores: ['dist/**', 'node_modules/**', 'public/engine/**', 'public/pdfjs/**', 'public/ocr/**', 'src/core/chess.js', 'coverage/**', 'test-results/**', 'playwright-report/**'] },
+  { ignores: ['dist/**', 'node_modules/**', 'public/engine/**', 'public/pdfjs/**', 'public/ocr/**', 'src/core/chess.js', 'coverage/**', 'test-results/**', 'playwright-report/**',
+    // local tool folders, not part of the app (excluded from git in .git/info/exclude)
+    '.claude/**', '.impeccable/**', 'local-e2e/**'] },
   js.configs.recommended,
   {
     files: ['**/*.js', '**/*.mjs'],

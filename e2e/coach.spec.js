@@ -1,77 +1,14 @@
-// Coach tools (stage 6) end to end, without a real Supabase project: the app gets a fake cloud API
-// (window.__tetradCloudTest = { api }) injected before it starts. What is tested is the app's own
-// logic and UI: statistics, parents' report, cloud copy, consent, first-steps tips, phone layout,
-// and on the student side that a finished attempt is queued and uploaded.
-// Names and data are invented.
+// Coach tools («Ученики») end to end, without a real Supabase project: the app gets a fake cloud API
+// (window.__tetradCloudTest = { api }, see helpers.js) injected before it starts. What is tested is the
+// app's own logic and UI: statistics, the student's card and games, parents' report, cloud copy,
+// consent, first-steps tips, phone layout, and on the student side that a finished attempt and a
+// recorded game are queued and uploaded. Names and data are invented.
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { openApp, move } from './helpers.js';
+import { openApp, move, goSection, tap, closeModal, fakeCloud, consoleErrors, GAME1 } from './helpers.js';
 
-const FEN = '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1';
 const SHOTS = process.env.STAGE6_SHOTS || ''; // folder for report screenshots (optional)
-
-// Installs the fake cloud. role: 'coach' | 'student'. Everything the API receives is logged in window.__cloudLog.
-async function fakeCloud(page, role) {
-  await page.addInitScript(({ role, FEN }) => {
-    const DAY = 864e5, now = Date.now(), iso = (t) => new Date(t).toISOString();
-    const log = window.__cloudLog = [];
-    const students = [
-      { id: 's1', nick: 'Тимур', bound_at: iso(now - 30 * DAY), last_seen_at: iso(now - DAY), has_password: true, consent_at: iso(now - 30 * DAY) },
-      { id: 's2', nick: 'Алия', bound_at: iso(now - 20 * DAY), last_seen_at: iso(now - 3 * DAY), has_password: false, consent_at: null },
-      { id: 's3', nick: 'Ерлан', bound_at: null, last_seen_at: null, has_password: false, consent_at: iso(now - DAY) }
-    ];
-    const sets = [{ id: 'A', title: 'Мат в 1 ход', source: 'Учебник', created_at: iso(now - 25 * DAY) }, { id: 'B', title: 'Двойной удар', source: 'Учебник', created_at: iso(now - 10 * DAY) }];
-    const items = [];
-    for (let i = 0; i < 10; i++) items.push({ id: 'a' + i, set_id: 'A', position: i, kind: 'puzzle', title: 'Задача ' + (i + 1), start_fen: FEN, movetext: '1. Rd8#' });
-    for (let i = 0; i < 6; i++) items.push({ id: 'b' + i, set_id: 'B', position: i, kind: 'puzzle', title: 'Вилка ' + (i + 1), start_fen: FEN, movetext: '1. Rd8#' });
-    const assignments = [{ set_id: 'A', student_id: 's1' }, { set_id: 'B', student_id: 's1' }, { set_id: 'A', student_id: 's2' }];
-    const progress = [], attempts = [];
-    let k = 0;
-    const add = (sid, item, res, daysAgo, mistakes) => {
-      progress.push({ student_id: sid, item_id: item, n: 1, ok: res === 'fail' ? 0 : 1, res, due_at: iso(now + (res === 'fail' ? 0 : (daysAgo > 5 ? -DAY : 3 * DAY))), last_at: iso(now - daysAgo * DAY) });
-      attempts.push({ id: 'x' + (k++), student_id: sid, item_id: item, result: res, mistakes, hints: 0, seconds: 30 + mistakes * 20, at: iso(now - daysAgo * DAY - 3600e3) });
-    };
-    ['a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6'].forEach((it, i) => add('s1', it, i % 3 ? 'clean' : 'help', i * 3, i % 3 ? 0 : 2));
-    add('s1', 'b0', 'fail', 2, 3); add('s1', 'b1', 'clean', 1, 0); add('s1', 'b2', 'help', 0, 1);
-    add('s2', 'a0', 'clean', 4, 0); add('s2', 'a1', 'fail', 12, 4);
-
-    const api = {
-      session: async () => ({ user: { id: 'coach-1' } }),
-      onAuthChange: () => {},
-      whoami: async () => role === 'coach' ? { role: 'coach', display_name: 'Тренер Тест' } : { role: 'student', student_id: 's1', nick: 'Тимур', coach_name: 'Тренер Тест' },
-      coachOverview: async () => { log.push(['overview']); return JSON.parse(JSON.stringify({ students, sets, assignments, items, progress, attempts, missing: [] })); },
-      coachBackup: async () => ({ coach: { display_name: 'Тренер Тест' }, students: students.map((s) => Object.assign({ user_id: 'DEVICE-' + s.id }, s)), sets, items, assignments, progress, attempts, lessons: [] }),
-      createStudent: async (nick, consent) => { log.push(['createStudent', nick, consent]); return consent === true ? { ok: true, student_id: 's9', nick, code: 'ABCD-EFGH-JKMN' } : { ok: false, error: 'consent_required' }; },
-      setParentConsent: async (sid) => { log.push(['consent', sid]); students.find((s) => s.id === sid).consent_at = new Date().toISOString(); return { ok: true }; },
-      reissueInvite: async () => ({ ok: true, code: 'ABCD-EFGH-JKMN' }),
-      deleteStudent: async () => null,
-      signOut: async () => null,
-      // student side
-      fetchAssigned: async () => ({ sets: [{ id: 'A', title: 'Мат в 1 ход', source: 'Учебник', created_at: iso(now - 25 * DAY), allow_solution: false,
-        set_items: [{ id: 'a0', position: 0, kind: 'puzzle', title: 'Задача 1', start_fen: FEN, movetext: '1. Rd8#' }] }], progress: [] }),
-      pushProgress: async (rows) => { log.push(['progress', rows]); return rows.length; },
-      pushAttempts: async (rows) => { log.push(['attempts', rows]); return rows.length; },
-      myStudentLogin: async () => null
-    };
-    window.__tetradCloudTest = { api };
-    if (role === 'student') localStorage.setItem('st.cloud', 'true');
-  }, { role, FEN });
-}
-
-// console errors of the page (the app must not log any during these flows)
-function consoleErrors(page) {
-  const list = [];
-  page.on('console', (m) => { if (m.type() === 'error') list.push(m.text()); });
-  return list;
-}
-
-async function openAccount(page) {
-  const vp = page.viewportSize();
-  if (vp && vp.width < 900) await page.locator('#btn-menu').click();
-  await page.locator('#btn-account').click();
-  await expect(page.locator('#acc-body')).toBeVisible();
-}
 
 async function shot(page, name) {
   if (!SHOTS) return;
@@ -79,13 +16,22 @@ async function shot(page, name) {
   await page.screenshot({ path: path.join(SHOTS, name), fullPage: false });
 }
 
+// «Ученики» of a signed-in coach (the tab appears when the cloud says «coach»)
+async function openStudents(page) {
+  await expect(page.locator('.secnav-i[data-sec="students"]')).toBeVisible();
+  await goSection(page, 'students');
+  await expect(page.locator('#students-body .st-wrap')).toBeVisible();
+  return page.locator('#students-body');
+}
+
 test('coach: tips, group and student statistics, parents report, consent, cloud copy', async ({ page }, info) => {
   await fakeCloud(page, 'coach');
   const cerr = consoleErrors(page);
   const errors = await openApp(page);
   await page.evaluate(() => { navigator.clipboard.writeText = async (t) => { window.__copied = t; }; });
-  await openAccount(page);
-  const body = page.locator('#acc-body');
+  const body = await openStudents(page);
+  await expect(page.locator('#role-chip')).toHaveText('Тренер');
+  // («Начать онлайн-урок» on top of this section is tested in live.spec.js: the fake cloud has no lesson backend)
 
   // first steps: shown, three of four done (students, a student joined, a set assigned)
   await expect(body.locator('#cv-tips')).toBeVisible();
@@ -94,24 +40,28 @@ test('coach: tips, group and student statistics, parents report, consent, cloud 
   await expect(body.locator('.cv-group')).toContainText('Группа');
   await expect(body.locator('.cv-group svg g')).toHaveCount(28);
   await expect(body.locator('.cv-group')).toContainText('пора повторить');
-  // students list: progress and the missing consent
+  // students list: progress, new games and the missing consent
   await expect(body.locator('.acc-row')).toHaveCount(3);
   await expect(body.locator('.acc-row[data-sid="s1"]')).toContainText('решено 9 из 16');
+  await expect(body.locator('.acc-row[data-sid="s1"]')).toContainText('2 новые партии');
   await expect(body.locator('.acc-row[data-sid="s2"]')).toContainText('согласие не отмечено');
   await expect(body.locator('.acc-row[data-sid="s1"]')).not.toContainText('согласие не отмечено');
   await shot(page, 'coach-overview-' + info.project.name + '.png');
 
-  // tips: close -> gone, «Показать подсказки снова» -> back
+  // tips: hide -> gone, «Показать подсказки снова» -> back
   await body.locator('#cv-tips-close').click();
   await expect(body.locator('#cv-tips')).toHaveCount(0);
   await body.locator('#cv-tips-show').click();
   await expect(body.locator('#cv-tips')).toBeVisible();
   await body.locator('#cv-tips-close').click();
 
-  // mark consent for a student added earlier
+  // mark consent for a student added earlier (in the student's card)
   await page.evaluate(() => { window.confirm = () => true; }); // openApp() dismisses real dialogs
-  await body.locator('[data-consent="s2"]').click();
+  await body.locator('.acc-row[data-sid="s2"]').click();
+  await expect(page).toHaveURL(/#\/students\/s2$/);
+  await body.locator('#cv-consent').click();
   await expect(body.locator('.acc-row[data-sid="s2"]')).not.toContainText('согласие не отмечено');
+  await expect(body.locator('#cv-consent')).toHaveCount(0);
 
   // add a student: no consent tick -> the button is disabled; with it -> code
   await body.locator('#acc-add').click();
@@ -123,15 +73,23 @@ test('coach: tips, group and student statistics, parents report, consent, cloud 
   expect(await page.evaluate(() => window.__cloudLog.filter((x) => x[0] === 'createStudent'))).toEqual([['createStudent', 'Новенький', true]]);
   await body.locator('#acc-done').click();
 
-  // one student's statistics
-  await body.locator('[data-stat="s1"]').click();
+  // one student's card: statistics by address
+  await body.locator('.acc-row[data-sid="s1"]').click();
+  await expect(page).toHaveURL(/#\/students\/s1$/);
   await expect(body.locator('.cv-head h4')).toHaveText('Тимур');
-  await expect(body.locator('.cv-chart svg g')).toHaveCount(28);
+  await expect(body.locator('#st-card .cv-chart svg g')).toHaveCount(28); // the card's chart (the group chart is beside it on a wide screen)
   await expect(body).toContainText('По наборам');
   await expect(body).toContainText('Двойной удар');
   await expect(body).toContainText('Пора повторить');
   await expect(body).toContainText('Где больше всего ошибок');
   await shot(page, 'coach-student-' + info.project.name + '.png');
+
+  // «Код и пароль для входа»: explanation, a new code on request
+  await body.locator('#cv-code').click();
+  await expect(body.locator('#cv-panel')).toContainText('Пароль знает только ученик');
+  await body.locator('#cv-newcode').click();
+  await expect(body.locator('.acc-code')).toContainText('ABCD-EFGH-JKMN');
+  await body.locator('#acc-done').click();
 
   // parents report: text with the comment, copy
   await body.locator('#cv-report').click();
@@ -146,76 +104,127 @@ test('coach: tips, group and student statistics, parents report, consent, cloud 
   await expect.poll(() => page.evaluate(() => window.__copied || '')).toContain('Хорошо считает варианты.');
   await shot(page, 'coach-report-' + info.project.name + '.png');
 
-  // back to the list, download the cloud copy
-  await body.locator('#cv-back').click();
-  const [download] = await Promise.all([page.waitForEvent('download'), body.locator('#acc-backup').click()]);
+  // back to the list (header «Назад»), then the cloud copy in «Профиль → Данные»
+  await page.locator('#sec-back').click();
+  await expect(page).toHaveURL(/#\/students$/);
+  await tap(page, '#btn-data');
+  const modal = page.locator('.modal');
+  const [download] = await Promise.all([page.waitForEvent('download'), modal.locator('#acc-backup').click()]);
   const file = path.join(info.outputDir, 'cloud-copy.json');
   await download.saveAs(file);
   const copy = fs.readFileSync(file, 'utf8');
   expect(JSON.parse(copy)).toMatchObject({ app: 'shakhmatnaya-tetrad-cloud', version: 1 });
+  expect(JSON.parse(copy).games.map((g) => g.movetext)).toContain('1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7#');
   expect(copy).not.toContain('DEVICE-');
   expect(copy).not.toContain('user_id');
 
   // open the copy: statistics in view mode, sets go to the library
   const chooser = page.waitForEvent('filechooser');
-  await body.locator('#acc-restore').click();
+  await modal.locator('#acc-restore').click();
   await (await chooser).setFiles(file);
-  await expect(body.locator('.cv-copy')).toContainText('Учеников: 3, наборов: 2 (записей 16)');
-  await expect(body.locator('.cv-copy [data-stat]')).toHaveCount(0);
-  await body.locator('#cc-import').click();
-  await page.locator('.modal [data-close]').last().click();
+  await expect(modal.locator('.cv-copy')).toContainText('Учеников: 3, наборов: 2 (записей 16)');
+  await expect(modal.locator('.cv-copy')).toContainText('партий учеников: 2');
+  await expect(modal.locator('.cv-copy [data-stat]')).toHaveCount(0);
+  await modal.locator('#cc-import').click();
+  await closeModal(page);
   await expect(page.locator('#books')).toContainText('Мат в 1 ход (из копии облака)');
   expect(errors).toEqual([]);
   expect(cerr).toEqual([]);
 });
 
-test('coach on a phone (375×812): nothing is cut off', async ({ browser }, info) => {
+test('coach: the student\'s games in the card open on the board and can be marked as reviewed', async ({ page }) => {
+  await fakeCloud(page, 'coach');
+  const cerr = consoleErrors(page);
+  const errors = await openApp(page);
+  const body = await openStudents(page);
+  await body.locator('.acc-row[data-sid="s1"]').click();
+  const games = body.locator('#cv-games');
+  await expect(games.locator('.badge')).toHaveText('2 новые');
+  await expect(games.locator('.sg-row.new')).toHaveCount(2);
+  await expect(games.locator('.sg-row').first()).toContainText('Тимур — Айдана, 0-1');
+  await expect(games.locator('.sg-row').first()).toContainText('Первенство клуба, 3 тур · сегодня · не разобрана');
+  await expect(games.locator('.sg-row').nth(1)).toContainText('Ерлан — Тимур, ½-½');
+
+  // open: the game is on the board («Тетрадь»), in the coach's book «Партии учеников»
+  await games.locator(`[data-game="${GAME1}"]`).click();
+  await expect(page.locator('#sec-tetrad')).toBeVisible();
+  await expect(page).toHaveURL(/#\/tetrad$/);
+  await expect(page.locator('#itemtitle')).toContainText('Тимур — Айдана · Первенство клуба, 3 тур');
+  await expect(page.locator('#moves .mv')).toHaveCount(7);
+  await expect(page.locator('#books .book.on')).toContainText('Партии учеников');
+  expect(await page.evaluate(() => window.__cloudLog.filter((x) => x[0] === 'studentGame').map((x) => x[1]))).toEqual([GAME1]);
+
+  // browser «Назад»: the card again; mark the game as reviewed
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/students\/s1$/);
+  await body.locator(`[data-review="${GAME1}"]`).click();
+  await expect(games.locator('.badge')).toHaveText('1 новая');
+  await expect(body.locator(`[data-review="${GAME1}"]`)).toHaveAttribute('aria-pressed', 'true');
+  await expect(games.locator('.sg-row').first()).toContainText('разобрана');
+  await expect(body.locator('.acc-row[data-sid="s1"]')).toContainText('1 новая партия');
+  expect(await page.evaluate(() => window.__cloudLog.filter((x) => x[0] === 'reviewed'))).toEqual([['reviewed', GAME1, true]]);
+  expect(errors).toEqual([]);
+  expect(cerr).toEqual([]);
+});
+
+test('coach: a cloud without the games migration says so in the card', async ({ page }) => {
+  await fakeCloud(page, 'coach', { noGames: true });
+  const errors = await openApp(page);
+  const body = await openStudents(page);
+  await body.locator('.acc-row[data-sid="s1"]').click();
+  await expect(body.locator('#cv-games')).toContainText('после обновления облака');
+  expect(errors).toEqual([]);
+});
+
+test('coach on a phone (375×812): bottom bar, list -> card -> back, nothing is cut off', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   const page = await context.newPage();
   await fakeCloud(page, 'coach');
   const errors = await openApp(page);
-  await openAccount(page);
-  const modal = page.locator('.modal');
-  await expect(modal.locator('.cv-group')).toBeVisible();
-  // no horizontal overflow inside the dialog, every button fits
-  const overflow = async () => page.evaluate(() => {
-    const m = document.querySelector('.modal');
-    const bad = [];
-    m.querySelectorAll('button, .cv-tile, .cv-set, .acc-row, svg, pre, a.btn').forEach((el) => {
-      const r = el.getBoundingClientRect(), mr = m.getBoundingClientRect();
-      if (r.width && (r.right > mr.right + 1 || r.left < mr.left - 1)) bad.push(el.tagName + '.' + el.className + ':' + (el.textContent || '').slice(0, 30));
+  const tabs = page.locator('.secnav-i:visible');
+  await expect(tabs).toHaveText(['Тетрадь', 'Добавить', 'Ученики', 'Профиль']);
+  const body = await openStudents(page);
+  await expect(page.locator('#sec-title')).toHaveText('Ученики');
+  await expect(body.locator('.cv-group')).toBeVisible();
+  // no horizontal overflow in the section, every button fits and is at least 44 px high
+  const check = async () => page.evaluate(() => {
+    const sec = document.querySelector('#sec-students'), bad = [], small = [];
+    sec.querySelectorAll('button, a, .cv-tile, .cv-set, .acc-row, svg, pre').forEach((el) => {
+      const r = el.getBoundingClientRect();
+      if (!r.width) return;
+      if (r.right > 376 || r.left < -1) bad.push(el.tagName + '.' + el.className + ':' + (el.textContent || '').slice(0, 30));
+      if ((el.matches('button') || el.matches('a.btn, a.acc-row')) && r.height < 44) small.push(el.tagName + '.' + el.className + ':' + (el.textContent || '').slice(0, 30) + ' ' + Math.round(r.height));
     });
-    return { scroll: m.scrollWidth - m.clientWidth, bad };
+    return { scroll: document.documentElement.scrollWidth - 375, bad, small };
   });
-  expect(await overflow()).toEqual({ scroll: 0, bad: [] });
-  await shot(page, 'phone-coach-overview.png');
-  await modal.locator('.cv-group').scrollIntoViewIfNeeded();
-  await shot(page, 'phone-coach-group.png');
-  await modal.locator('.acc-list').scrollIntoViewIfNeeded();
-  await shot(page, 'phone-coach-list.png');
-  await modal.locator('[data-stat="s1"]').click();
-  await modal.locator('#cv-report').click();
-  expect(await overflow()).toEqual({ scroll: 0, bad: [] });
-  await modal.locator('#cv-panel').scrollIntoViewIfNeeded();
-  await shot(page, 'phone-coach-report.png');
-  await modal.locator('#rp-close').click();
-  await modal.evaluate((m) => { m.scrollTop = 0; });
-  await shot(page, 'phone-coach-student.png');
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await shot(page, 'phone-coach-student-dark.png');
+  expect(await check()).toEqual({ scroll: 0, bad: [], small: [] });
+  // the card replaces the list; the header shows the nick and «Назад»
+  await body.locator('.acc-row[data-sid="s1"]').click();
+  await expect(page.locator('#sec-title')).toHaveText('Тимур');
+  await expect(body.locator('.st-listcol')).toBeHidden();
+  await expect(body.locator('#cv-games')).toBeVisible();
+  await body.locator('#cv-report').click();
+  expect(await check()).toEqual({ scroll: 0, bad: [], small: [] });
+  await page.locator('#sec-back').click();
+  await expect(page.locator('#sec-title')).toHaveText('Ученики');
+  await expect(body.locator('.st-listcol')).toBeVisible();
   expect(errors).toEqual([]);
   await context.close();
-  void info;
 });
 
 test('student: a finished attempt in a coach set is uploaded with mistakes and time', async ({ page }) => {
   await fakeCloud(page, 'student');
   const cerr = consoleErrors(page);
   const errors = await openApp(page);
-  // the assigned set arrives by the automatic sync
-  await expect(page.locator('#books')).toContainText('Мат в 1 ход');
-  await page.locator('#books .book-main', { hasText: 'Мат в 1 ход' }).click();
-  await page.locator('#items .it-main', { hasText: 'Задача 1' }).click();
+  // «Задания» is the student's first section; the assigned set arrives by the automatic sync
+  await expect(page.locator('#sec-tasks')).toBeVisible();
+  const set = page.locator('.task-set', { hasText: 'Мат в 1 ход' });
+  await expect(set).toContainText('0 / 1');
+  await expect(set).toContainText('Ещё не начат');
+  await set.click();
+  await expect(page.locator('#sec-tetrad')).toBeVisible();
+  await expect(page.locator('#itemtitle')).toHaveText('Задача 1');
+  await expect(page.locator('#items [data-delitem]')).toHaveCount(0); // the coach's puzzles cannot be deleted
   await move(page, 'd1', 'd7'); // wrong
   await expect(page.locator('.ban:not(#livebar)')).toContainText('Ошибок: 1');
   await move(page, 'd1', 'd8'); // mate
@@ -229,6 +238,49 @@ test('student: a finished attempt in a coach set is uploaded with mistakes and t
   // progress went first
   const order = await page.evaluate(() => window.__cloudLog.map((x) => x[0]).filter((x) => x === 'progress' || x === 'attempts'));
   expect(order).toEqual(['progress', 'attempts']);
+  // «Задания» shows the set as solved
+  await goSection(page, 'tasks');
+  await expect(set).toContainText('1 / 1');
+  expect(errors).toEqual([]);
+  expect(cerr).toEqual([]);
+});
+
+test('student: a recorded game goes to the coach; the screen says so; deleting is undone by «Вернуть»', async ({ page }) => {
+  await fakeCloud(page, 'student');
+  const cerr = consoleErrors(page);
+  const errors = await openApp(page);
+  await expect(page.locator('#role-chip')).toHaveText('Ученик');
+  await goSection(page, 'tetrad');
+  await expect(page.locator('#lib-shared')).toContainText('Записанные партии сами уходят тренеру');
+  await page.locator('#btn-newgame').click();
+  await expect(page).toHaveURL(/#\/new$/);
+  await expect(page.locator('#rh-shared-note')).toContainText('она сама придёт тренеру');
+  await page.locator('#rh-opp').fill('Айдана');
+  await page.locator('#rh-event').fill('Первенство клуба, 3 тур');
+  await page.locator('[data-color="b"]').click();
+  await expect(page.locator('[data-color="b"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#rh-start').click();
+  await expect(page).toHaveURL(/#\/tetrad$/);
+  await expect(page.locator('#itemtitle')).toContainText('Айдана — Тимур · Первенство клуба, 3 тур');
+  await expect(page.locator('#books .book', { hasText: 'Мои партии' })).toContainText('видит тренер');
+  await move(page, 'e2', 'e4');
+  await move(page, 'e7', 'e5');
+  await expect.poll(() => page.evaluate(() => { const g = window.__cloudLog.filter((x) => x[0] === 'games').pop(); return g ? g[1][0].movetext : null; }), { timeout: 15000 }).toBe('1. e4 e5');
+  const sent = await page.evaluate(() => window.__cloudLog.filter((x) => x[0] === 'games').pop()[1][0]);
+  expect(Object.keys(sent).sort()).toEqual(['color', 'event', 'id', 'movetext', 'opponent', 'played_on', 'result', 'start_fen', 'updated_at']);
+  expect(sent).toMatchObject({ color: 'b', opponent: 'Айдана', event: 'Первенство клуба, 3 тур', result: '*' });
+  expect(JSON.stringify(sent)).not.toContain('Тимур'); // the student's name is not sent
+
+  // delete with «×»: removed and the cloud copy is deleted; «Вернуть» brings it back
+  const item = page.locator('#items .item', { hasText: 'Айдана — Тимур' });
+  await expect(item).toContainText('видит тренер');
+  await item.locator('[data-delitem]').click();
+  await expect(item).toHaveCount(0);
+  await expect(page.locator('#toast')).toContainText('Удалено');
+  await expect.poll(() => page.evaluate(() => { const g = window.__cloudLog.filter((x) => x[0] === 'games').pop(); return g[1][0].deleted || false; }), { timeout: 15000 }).toBe(true);
+  await page.locator('#toast .toast-act').click();
+  await expect(item).toHaveCount(1);
+  await expect.poll(() => page.evaluate(() => { const g = window.__cloudLog.filter((x) => x[0] === 'games').pop(); return g[1][0].movetext || null; }), { timeout: 15000 }).toBe('1. e4 e5');
   expect(errors).toEqual([]);
   expect(cerr).toEqual([]);
 });

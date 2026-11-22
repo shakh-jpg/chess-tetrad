@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { Resvg } from '@resvg/resvg-js';
 import { PIECES } from '../src/board/pieces.js';
-import { openApp } from './helpers.js';
+import { openApp, tap, closeModal } from './helpers.js';
 
 const FEN = 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQK2R';
 
@@ -35,7 +35,7 @@ test('diagram from a screenshot: network recognizes the board and turns it', asy
   const errors = await openApp(page);
   const models = [];
   page.on('request', (r) => { if (/squarenet.*\.onnx|ort-wasm.*\.wasm/.test(r.url())) models.push(r.url()); });
-  await page.locator('#btn-diagram').click();
+  await tap(page, '#btn-diagram');
   await page.locator('#dg-file').setInputFiles({ name: 'screenshot.png', mimeType: 'image/png', buffer: screenshotPng() });
   await expect(page.locator('#dg-go')).toBeEnabled();
   await expect(page.locator('#dg-orient')).toHaveValue('auto');
@@ -54,12 +54,12 @@ test('a confirmed diagram becomes a recognition reference: counter, download, cl
   page.on('dialog', (d) => d.accept()); // «Очистить» asks for confirmation
   await page.goto('./');
   await expect(page.locator('#items .item').first()).toBeAttached();
-  await page.locator('#btn-data').click();
+  await tap(page, '#btn-data');
   await expect(page.locator('#dt-refs')).toHaveText('Эталоны распознавания: 0 досок.');
   await expect(page.locator('#dt-refs-dl')).toBeDisabled();
-  await page.locator('.modal [data-close]').click();
+  await closeModal(page);
 
-  await page.locator('#btn-diagram').click();
+  await tap(page, '#btn-diagram');
   await page.locator('#dg-file').setInputFiles({ name: 'screenshot.png', mimeType: 'image/png', buffer: screenshotPng() });
   await page.locator('#dg-go').click();
   await expect(page.locator('#pe-fen')).toHaveValue(new RegExp('^' + FEN.replace(/\//g, '\\/') + ' w '));
@@ -68,7 +68,7 @@ test('a confirmed diagram becomes a recognition reference: counter, download, cl
   await page.locator('#pe-save').click();
   await expect(page.locator('.modal')).toHaveCount(0);
 
-  await page.locator('#btn-data').click();
+  await tap(page, '#btn-data');
   // 32 pieces in the network's reading, 31 in the confirmed position, all 31 read right
   await expect(page.locator('#dt-refs')).toHaveText('Эталоны распознавания: 1 доска, сеть была права в 100% фигур.');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('#dt-refs-dl').click()]);
@@ -81,7 +81,7 @@ test('a confirmed diagram becomes a recognition reference: counter, download, cl
 
   await page.locator('#dt-refs-clear').click();
   await expect(page.locator('#dt-refs')).toHaveText('Эталоны распознавания: 0 досок.');
-  await page.locator('.modal [data-close]').click();
+  await closeModal(page);
   expect(errors).toEqual([]);
 });
 
@@ -91,7 +91,7 @@ test.describe('without the network', () => {
   test('diagram from a picture still works when the network cannot be loaded (old classifier)', async ({ page }) => {
     await page.route(/\.onnx$/, (r) => r.abort());
     const errors = await openApp(page);
-    await page.locator('#btn-diagram').click();
+    await tap(page, '#btn-diagram');
     await page.locator('#dg-file').setInputFiles({ name: 'screenshot.png', mimeType: 'image/png', buffer: screenshotPng() });
     await page.locator('#dg-orient').selectOption('b');
     await page.locator('#dg-go').click();

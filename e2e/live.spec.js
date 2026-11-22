@@ -4,7 +4,7 @@
 // The relay drops messages on the coach's channel that do not come from the coach, like the
 // Realtime policies do. What is tested: the app's whole lesson logic and UI over that bus.
 import { test, expect } from '@playwright/test';
-import { openApp, move, openItem } from './helpers.js';
+import { openApp, move, openItem, goSection, tap, closeModal } from './helpers.js';
 
 const LESSON = '11111111-2222-4333-8444-555555555555';
 
@@ -46,22 +46,30 @@ test('online lesson: coach leads, student follows, moves when allowed, lesson sa
   const cErr = await openApp(coach.page), sErr = await openApp(student.page);
   const C = coach.page, St = student.page;
 
-  // the coach opens a book game and starts the lesson for Petya
+  // sections follow the role: the coach has «Ученики», the student «Задания» and no coach tools
+  await expect(C.locator('.secnav-i:visible')).toHaveText(['Тетрадь', 'Добавить', 'Ученики', 'Профиль']);
+  await expect(St.locator('.secnav-i:visible')).toHaveText(['Задания', 'Тетрадь', 'Профиль']);
+  await expect(St.locator('#sec-tasks')).toBeVisible();
+
+  // the coach opens a book game and starts the lesson for Petya («Ученики → Начать онлайн-урок»)
   await openItem(C, 'Легаль');
   await expect(St.locator('#btn-live')).toBeHidden();
-  await C.locator('#btn-live').click();
+  await tap(C, '#btn-live');
   await expect(C.locator('.modal .lv-pick input[data-s="s1"]')).toBeChecked();
   await expect(C.locator('.modal .lv-pick input[data-s="s2"]')).not.toBeChecked(); // has not signed in yet
   await C.locator('#lv-go').click();
   await expect(C.locator('#livebar')).toContainText('Урок идёт');
   await expect(C.locator('#livebar')).toContainText('Ученики ещё не подключились');
+  await expect(C.locator('#sec-tetrad')).toBeVisible(); // the lesson is led on the board
   expect(await C.evaluate(() => window.__tetradLiveTest.invited)).toEqual(['s1']);
 
-  // the student sees the invitation and joins
+  // the student sees the invitation over any section and joins: the board opens
   await St.evaluate((id) => { window.__tetradLiveTest.offer = { lesson_id: id, coach_name: 'Тренер' }; return window.__tetradLiveTest.poll(); }, LESSON);
   await expect(St.locator('#livebar')).toContainText('Тренер начал урок');
+  await expect(St.locator('#livebar')).toBeVisible();
   await St.locator('[data-live="join"]').click();
   await expect(St.locator('#livebar')).toContainText('Идёт урок · Тренер');
+  await expect(St.locator('#sec-tetrad')).toBeVisible();
   await expect(C.locator('#livebar')).toContainText('В уроке: Петя');
   await expect(C.locator('[data-live="hide"]')).toHaveText('Решение: скрыто'); // the book game opens hidden
   await C.locator('[data-live="hide"]').click();
@@ -162,7 +170,7 @@ test('online lesson: a student that reconnects gets the full board; leaving and 
   await openApp(coach.page); await openApp(student.page);
   const C = coach.page, St = student.page;
   await openItem(C, 'Андерсен');
-  await C.locator('#btn-live').click();
+  await tap(C, '#btn-live');
   await C.locator('#lv-go').click();
   await St.evaluate((id) => { window.__tetradLiveTest.offer = { lesson_id: id, coach_name: 'Тренер' }; return window.__tetradLiveTest.poll(); }, LESSON);
   await St.locator('[data-live="join"]').click();
@@ -203,7 +211,7 @@ test('online lesson: before the cloud update the coach sees a clear message', as
   const R = makeRelay();
   const coach = await livePage(browser, { role: 'coach', missing: true, profile: {}, students: [{ id: 's1', nick: 'Петя', bound_at: 'x' }] }, R.relay);
   const errors = await openApp(coach.page);
-  await coach.page.locator('#btn-live').click();
+  await tap(coach.page, '#btn-live');
   await coach.page.locator('#lv-go').click();
   await expect(coach.page.locator('#lv-st')).toContainText('Онлайн-урок ещё не включён в облаке');
   expect(errors).toEqual([]);
@@ -246,9 +254,10 @@ test('coach\'s set: no solution, no free analysis, no engine before solving; "Sk
   await page.locator('#engine-toggle').click();
   await expect(page.locator('#toast')).toContainText('Движок откроется, когда задача будет решена');
   // PGN export of the set is closed
-  await page.locator('#btn-data').click();
+  await tap(page, '#btn-data');
   await expect(page.locator('#dt-pgn-cur')).toBeDisabled();
-  await page.locator('.modal [data-close]').click();
+  await closeModal(page);
+  await goSection(page, 'tetrad');
 
   // skip: not solved, next puzzle
   await page.locator('[data-act="skip"]').click();
@@ -293,8 +302,7 @@ test('phone 375x812: the lesson panel fits, buttons are reachable', async ({ bro
   R.pages.push(coach.page, student.page);
   const C = coach.page, St = student.page;
   const cErr = await openApp(C), sErr = await openApp(St);
-  await C.locator('#btn-menu').click();
-  await C.locator('#btn-live').click();
+  await tap(C, '#btn-live'); // bottom bar → «Ученики» → «Начать онлайн-урок»
   await C.locator('#lv-go').click();
   await St.evaluate((id) => { window.__tetradLiveTest.offer = { lesson_id: id, coach_name: 'Тренер' }; return window.__tetradLiveTest.poll(); }, LESSON);
   await St.locator('[data-live="join"]').click();
@@ -303,11 +311,11 @@ test('phone 375x812: the lesson panel fits, buttons are reachable', async ({ bro
   await C.screenshot({ path: 'test-results/phone-lesson-coach.png' });
   await St.screenshot({ path: 'test-results/phone-lesson-student.png' });
   for (const p of [C, St]) {
-    // nothing sticks out to the side; every lesson button is at least 40 px high and on screen
+    // nothing sticks out to the side; every lesson button is at least 44 px high and on screen
     expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
     for (const b of await p.locator('#livebar button').all()) {
       const bb = await b.boundingBox();
-      expect(bb.height).toBeGreaterThanOrEqual(36);
+      expect(bb.height).toBeGreaterThanOrEqual(44);
       expect(bb.x).toBeGreaterThanOrEqual(0);
       expect(bb.x + bb.width).toBeLessThanOrEqual(375);
     }
@@ -325,7 +333,7 @@ test('online lesson: the solution of a puzzle is hidden for everyone until the c
   R.pages.push(coach.page, student.page);
   const cErr = await openApp(coach.page), sErr = await openApp(student.page);
   const C = coach.page, St = student.page;
-  await C.locator('#btn-live').click();
+  await tap(C, '#btn-live');
   await C.locator('#lv-go').click();
   await St.evaluate((id) => { window.__tetradLiveTest.offer = { lesson_id: id, coach_name: 'Тренер' }; return window.__tetradLiveTest.poll(); }, LESSON);
   await St.locator('[data-live="join"]').click();

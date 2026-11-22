@@ -1,0 +1,214 @@
+// A student's recorded games go to the coach (table student_games): mapping, queue, sync, backup,
+// the coach's card; plus «Задания» (due queue, sets) and the library labels. Names are invented.
+import { describe, it, expect } from 'vitest';
+import { gameToRow, gameDeleteRow, gameRowToItem, GAME_LIMITS } from '../src/sync/model.js';
+import { studentHeaders, newGameItem } from '../src/ui/record.js';
+import { createQueue } from '../src/sync/queue.js';
+import { createSync } from '../src/sync/sync.js';
+import { createApi } from '../src/sync/api.js';
+import { makeCloudBackup, parseCloudBackup } from '../src/coach/backup.js';
+import { studentGamesHTML, studentLinkHTML } from '../src/ui/coach-view.js';
+import { dueQueue, setSummary, setNote, tasksHTML, dueStripHTML, puzzleStatus } from '../src/ui/tasks.js';
+import { itemsHTML, booksHTML } from '../src/ui/library.js';
+
+const ID = '3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b';
+const NOW = new Date(2026, 10, 23, 18, 0).getTime();
+const FEN = '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1';
+
+function sharedGame(over) {
+  const it = newGameItem({ id: 'i1', now: NOW, headers: studentHeaders({ me: 'Тимур', opponent: 'Айдана', event: 'Первенство клуба, 3 тур', color: 'b', date: '2026.11.23' }) });
+  return Object.assign(it, { shared: true, color: 'b', cloudId: ID, opponent: 'Айдана', text: '1. e4 e5 2. Nf3' }, over || {});
+}
+
+describe('a student records a game', () => {
+  it('headers from «Соперник / Турнир / Я играл чёрными»; the own name is the nick', () => {
+    expect(studentHeaders({ me: 'Тимур', opponent: 'Айдана', event: 'Клуб', color: 'b', date: '2026.11.23' }))
+      .toEqual({ White: 'Айдана', Black: 'Тимур', Event: 'Клуб', Date: '2026.11.23', Result: '*' });
+    expect(studentHeaders({ color: 'w' })).toMatchObject({ White: 'Я', Black: '?' });
+  });
+  it('the row for the cloud has only what the coach needs (no names of the student)', () => {
+    const row = gameToRow(sharedGame(), NOW);
+    expect(row).toEqual({ id: ID, start_fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', movetext: '1. e4 e5 2. Nf3',
+      opponent: 'Айдана', event: 'Первенство клуба, 3 тур', result: '*', color: 'b', played_on: '2026-11-23', updated_at: NOW });
+    expect(JSON.stringify(row)).not.toContain('Тимур');
+  });
+  it('not shared, without a cloud id or too long: nothing is sent (moves are never cut silently)', () => {
+    expect(gameToRow(sharedGame({ shared: false }))).toBe(null);
+    expect(gameToRow(sharedGame({ cloudId: 'i1' }))).toBe(null);
+    expect(gameToRow(sharedGame({ text: 'x'.repeat(GAME_LIMITS.movetext + 1) }))).toBe(null);
+    expect(gameDeleteRow(sharedGame())).toMatchObject({ id: ID, deleted: true });
+    expect(gameDeleteRow({ cloudId: 'nope' })).toBe(null);
+  });
+});
+
+describe('the coach opens a student game', () => {
+  it('becomes a library item with headers from the nick and the row; bad input is cleaned', () => {
+    const it = gameRowToItem({ id: ID, start_fen: 'junk', movetext: '1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7#', opponent: '<b>Айдана</b>', event: 'Клуб', result: '1-0', color: 'w', played_on: '2026-11-23' }, 'Тимур');
+    expect(it).toMatchObject({ id: 'sg-' + ID, type: 'game', plies: 7, result: '1-0', headers: { White: 'Тимур', Black: '<b>Айдана</b>', Event: 'Клуб', Date: '2026.11.23', Result: '1-0' } });
+    expect(it.startFen).toMatch(/^rnbqkbnr/); // an invalid start position falls back to the initial one
+    expect(it.fromStudent).toEqual({ gameId: ID, cloudText: it.text });
+    expect(gameRowToItem({ id: 'not-a-uuid' }, 'x')).toBe(null);
+    expect(gameRowToItem({ id: ID, result: 'evil', color: 'b' }, '').headers).toMatchObject({ White: '?', Black: 'Ученик', Result: '*', Date: '????.??.??' });
+  });
+  it('the card: new games are marked, the text is escaped, a missing table is explained', () => {
+    const games = [
+      { id: ID, opponent: '<img src=x onerror=alert(1)>', event: 'Клуб', result: '0-1', color: 'b', played_on: '2026-11-23', reviewed_at: null },
+      { id: 'g2', opponent: 'Ерлан', event: '', result: '1/2-1/2', color: 'w', created_at: '2026-11-22T10:00:00Z', reviewed_at: '2026-11-23T10:00:00Z' }
+    ];
+    const h = studentGamesHTML(games, { nick: 'Тимур', now: NOW });
+    expect(h).toContain('1 новая');
+    expect(h).toContain('не разобрана');
+    expect(h).toContain('Разобрана ✓');
+    expect(h).toContain('сегодня');
+    expect(h).toContain('вчера');
+    expect(h).toContain('½-½');
+    expect(h).not.toContain('<img');
+    expect(h).toContain('data-game="' + ID + '"');
+    expect(studentGamesHTML([], { missing: true })).toContain('после обновления облака');
+    expect(studentGamesHTML([], {})).toContain('Партий пока нет');
+  });
+  it('the students list: the whole line opens the card, new games and a missing consent are shown', () => {
+    const h = studentLinkHTML({ id: 's 1', nick: '<Тимур>', total: 16, solved: 9, failed: 1, due: 6, joined: true, lastSeen: NOW, consentAt: 0 }, { consent: true, newGames: 2 });
+    expect(h).toContain('href="#/students/s%201"');
+    expect(h).toContain('решено 9 из 16 · пора повторить 6 · 2 новые партии');
+    expect(h).toContain('согласие не отмечено');
+    expect(h).not.toContain('<Тимур>');
+  });
+});
+
+describe('sync of the student games', () => {
+  function setup(api) {
+    const store = {};
+    const games = createQueue({ keyOf: (r) => r.id, batchSize: 50, load: () => store.q || {}, save: (v) => { store.q = v; } });
+    const sync = createSync({ api, queue: createQueue({}), games, getBooks: () => [], putBook: () => {}, now: () => NOW });
+    sync.state.role = 'student';
+    return { sync, games, store };
+  }
+  it('every change keeps one pending row per game (the latest); a deletion replaces it', async () => {
+    const sent = [];
+    const { sync, games } = setup({ pushGames: async (rows) => { sent.push(rows); return { ok: true, saved: rows.length }; } });
+    sync.onGame(sharedGame({ text: '1. e4' }));
+    sync.onGame(sharedGame({ text: '1. e4 e5' }));
+    expect(games.size()).toBe(1);
+    expect(games.rows()[0].movetext).toBe('1. e4 e5');
+    sync.onGame(sharedGame(), true);
+    expect(games.rows()[0]).toMatchObject({ id: ID, deleted: true });
+    const r = await sync.flush();
+    expect(r.games).toBe(1);
+    expect(sent).toEqual([[expect.objectContaining({ id: ID, deleted: true })]]);
+    expect(games.size()).toBe(0);
+  });
+  it('a cloud without the migration: the games stay queued on the device', async () => {
+    const { sync, games } = setup({ pushGames: async () => { const e = new Error('Could not find the function public.push_student_games'); e.code = 'PGRST202'; throw e; } });
+    sync.onGame(sharedGame());
+    const r = await sync.flush();
+    expect(r.gamesError).toBeTruthy();
+    expect(games.size()).toBe(1);
+  });
+  it('the cloud limit is remembered for the account screen', async () => {
+    const { sync } = setup({ pushGames: async () => ({ ok: true, saved: 0, skipped: 1, limit: true }) });
+    sync.onGame(sharedGame());
+    await sync.flush();
+    expect(sync.state.gamesLimit).toBe(true);
+  });
+  it('not a student (signed out, coach): nothing is sent', async () => {
+    let called = 0;
+    const { sync, games } = setup({ pushGames: async () => { called++; return { ok: true }; } });
+    sync.state.role = 'coach';
+    sync.onGame(sharedGame());
+    await sync.flush();
+    expect(called).toBe(0);
+    expect(games.size()).toBe(1);
+  });
+});
+
+describe('API and the cloud copy', () => {
+  function fakeClient(tables, calls) {
+    return {
+      rpc: async (fn, args) => { calls.push([fn, args]); return { data: { ok: true, reviewed_at: '2026-11-23T10:00:00Z' }, error: null }; },
+      from: (name) => {
+        const q = { ops: [] };
+        const chain = new Proxy({}, { get(_, op) {
+          if (op === 'then') { const res = tables[name] || { data: [], error: null }; return (ok, bad) => Promise.resolve(typeof res === 'function' ? res(q) : res).then(ok, bad); }
+          return (...args) => { q.ops.push([op, ...args]); return chain; };
+        } });
+        return chain;
+      }
+    };
+  }
+  it('coachOverview reads the games without moves; an old cloud gives missing: games', async () => {
+    const seen = [];
+    const api = createApi(fakeClient({ student_games: (q) => { seen.push(q.ops.find((o) => o[0] === 'select')[1]); return { data: [{ id: ID, student_id: 's1' }], error: null }; } }, []));
+    const d = await api.coachOverview();
+    expect(d.games).toEqual([{ id: ID, student_id: 's1' }]);
+    expect(seen[0]).not.toContain('movetext');
+    const old = createApi(fakeClient({ student_games: { data: null, error: { message: "Could not find the table 'public.student_games' in the schema cache", code: 'PGRST205' } } }, []));
+    const o = await old.coachOverview();
+    expect(o.missing).toContain('games');
+    expect(o.games).toEqual([]);
+  });
+  it('pushGames and markGameReviewed call the SQL functions', async () => {
+    const calls = [];
+    const api = createApi(fakeClient({}, calls));
+    await api.pushGames([{ id: ID }]);
+    await api.markGameReviewed(ID, false);
+    expect(calls).toEqual([['push_student_games', { p_rows: [{ id: ID }] }], ['mark_game_reviewed', { p_id: ID, p_reviewed: false }]]);
+  });
+  it('the cloud copy keeps the games; a tampered file is cleaned', () => {
+    const raw = { coach: {}, students: [{ id: 's1', nick: 'Т' }], sets: [], items: [], assignments: [], progress: [], attempts: [], lessons: [],
+      games: [{ id: ID, student_id: 's1', start_fen: FEN, movetext: '1. Rd8#', opponent: 'А', event: 'Клуб', result: '1-0', color: 'w', played_on: '2026-11-23', created_at: '2026-11-23T10:00:00Z', updated_at: '2026-11-23T10:00:00Z', reviewed_at: null, user_id: 'DEVICE' }] };
+    const b = makeCloudBackup(raw, NOW);
+    expect(b.games.length).toBe(1);
+    expect(JSON.stringify(b)).not.toContain('DEVICE');
+    b.games.push({ id: 'g3', student_id: 's1', result: 'drop', color: 'x', played_on: '23.11.2026', movetext: 'y'.repeat(30000) }, { nick: 'no id' });
+    const r = parseCloudBackup(JSON.stringify(b));
+    expect(r.summary.games).toBe(2);
+    expect(r.backup.games[1]).toMatchObject({ result: '*', color: 'w', played_on: null });
+    expect(r.backup.games[1].movetext.length).toBe(20000);
+  });
+});
+
+describe('«Задания» and the library', () => {
+  const day = 864e5;
+  const set = { id: 'set-A', name: 'Мат в 1 ход', remote: { setId: 'A' }, items: [
+    { id: 'a', type: 'puzzle', stat: { n: 1, ok: 1, res: 'clean', due: NOW - day } },
+    { id: 'b', type: 'puzzle', stat: { n: 1, ok: 0, res: 'fail', due: NOW + day } },
+    { id: 'c', type: 'puzzle', stat: { n: 1, ok: 1, res: 'help', due: NOW + 3 * day } },
+    { id: 'd', type: 'puzzle' },
+    { id: 'g', type: 'game' }
+  ] };
+  it('due: the failed and the overdue ones, oldest first', () => {
+    expect(dueQueue([set], NOW).map((x) => x.i)).toEqual(['a', 'b']);
+  });
+  it('a set: solved / total, what is left', () => {
+    const s = setSummary(set, NOW);
+    expect(s).toEqual({ total: 4, solved: 2, failed: 1, due: 2, untouched: 1 });
+    expect(setNote(s)).toBe('Пора повторить: 2 · Осталось 2 задачи');
+    expect(setNote(setSummary({ items: [{ type: 'puzzle' }] }, NOW))).toBe('Ещё не начат');
+  });
+  it('the section: big «Повторить N задач», the sets; without sets — a clear empty state', () => {
+    const h = tasksHTML({ books: [set], now: NOW, streak: 4 });
+    expect(h).toContain('Повторить 2 задачи');
+    expect(h).toContain('Серия: 4 дня подряд');
+    expect(h).toContain('2 / 4');
+    expect(h).toContain('data-set="set-A"');
+    const e = tasksHTML({ books: [], now: NOW, streak: 0 });
+    expect(e).toContain('Повторять нечего');
+    expect(e).toContain('Тренер ещё не дал задания');
+    expect(dueStripHTML(0)).toBe('');
+    expect(dueStripHTML(3)).toContain('Пора повторить: <b>3</b>');
+  });
+  it('a puzzle shows its status instead of half-moves; the coach set has no «×»; «видит тренер» labels', () => {
+    expect(puzzleStatus({ stat: { n: 1, res: 'clean', due: NOW - 1 } }, NOW)).toContain('повторить сегодня');
+    expect(puzzleStatus({}, NOW)).toBe('новая');
+    const list = [{ id: 'p', type: 'puzzle', title: 'Задача 1', plies: 1 }, { id: 'q', type: 'game', title: 'Партия', plies: 8, shared: true }];
+    const h = itemsHTML(list, null, '', { now: NOW });
+    expect(h).toContain('Задача · новая');
+    expect(h).not.toContain('1 п/х');
+    expect(h).toContain('8 п/х');
+    expect(h).toContain('видит тренер');
+    expect(itemsHTML(list, null, '', { noDelete: true })).not.toContain('data-delitem');
+    expect(booksHTML([{ id: 'm', name: 'Мои партии', items: [] }], null, null, { sharedName: 'Мои партии' })).toContain('видит тренер');
+    expect(booksHTML([{ id: 'm', name: 'Мои партии', items: [] }], null, null)).not.toContain('видит тренер');
+  });
+});

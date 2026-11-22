@@ -4,7 +4,7 @@
 // the book "(скан)", and that the review state survives a new visit.
 import { test, expect } from '@playwright/test';
 import zlib from 'node:zlib';
-import { openApp } from './helpers.js';
+import { openApp, tap, closeModal, goSection } from './helpers.js';
 
 const DPI = 200;
 
@@ -82,7 +82,7 @@ test('scanned PDF: diagram found, reviewed, corrected and added to the book', as
   const { gray, w, h } = await syntheticPage(page);
   const pdf = imagePdf(gray, w, h);
 
-  await page.locator('#btn-import').click();
+  await tap(page, '#btn-import');
   await page.locator('#imp-file').setInputFiles({ name: 'Синтетический скан.pdf', mimeType: 'application/pdf', buffer: pdf });
   await page.locator('#imp-scan').click();
   await page.locator('#sc-go').click();
@@ -115,9 +115,10 @@ test('scanned PDF: diagram found, reviewed, corrected and added to the book', as
   await page.locator('.sr-act [data-close]').click();
 
   // the confirmed board is kept as a recognition reference on this device
-  await page.locator('#btn-data').click();
+  await tap(page, '#btn-data');
   await expect(page.locator('#dt-refs')).toContainText('Эталоны распознавания: 1 доска, сеть была права в');
-  await page.locator('.modal [data-close]').click();
+  await closeModal(page);
+  await goSection(page, 'tetrad');
 
   // the book "(скан)" has the confirmed position, without the "не проверено" mark
   const item = page.locator('#items .item', { hasText: 'Диаграмма (стр. 1, диаграмма 1)' });
@@ -129,7 +130,7 @@ test('scanned PDF: diagram found, reviewed, corrected and added to the book', as
   // a new visit: the scan remembers what was done and reviewed
   await page.reload();
   await expect(page.locator('#items .item').first()).toBeAttached();
-  await page.locator('#btn-import').click();
+  await tap(page, '#btn-import');
   await page.locator('#imp-file').setInputFiles({ name: 'Синтетический скан.pdf', mimeType: 'application/pdf', buffer: pdf });
   await page.locator('#imp-scan').click();
   await expect(page.locator('.modal .status.warn')).toContainText('Уже обработано: 1 страница, найдено: 1');

@@ -1,7 +1,7 @@
 // Recording a game over the board: new game -> 5 moves -> reload -> moves kept -> PGN export.
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
-import { openApp, move } from './helpers.js';
+import { openApp, move, tap } from './helpers.js';
 
 function today() {
   const d = new Date();
@@ -11,13 +11,17 @@ function today() {
 test('record a game: 5 moves, reload, moves kept, correct PGN', async ({ page }) => {
   const errors = await openApp(page);
 
-  // new game with headers; the engine stays off
+  // new game with headers on its own screen (#/new); the engine stays off
   await page.locator('#btn-newgame').click();
+  await expect(page).toHaveURL(/#\/new$/);
+  await expect(page.locator('#sec-new')).toBeVisible();
+  await expect(page.locator('#sec-tetrad')).toBeHidden();
   await page.locator('#rh-white').fill('Иванов');
   await page.locator('#rh-black').fill('Петров');
   await page.locator('#rh-event').fill('E2E');
   await expect(page.locator('#rh-date')).toHaveValue(today());
   await page.locator('#rh-start').click();
+  await expect(page).toHaveURL(/#\/tetrad$/);
   await expect(page.locator('#itemtitle')).toContainText('Иванов — Петров · E2E');
   await expect(page.locator('#banner')).toBeEmpty(); // no puzzle banner, no "Решать"
   await expect(page.locator('#recbar')).toBeVisible();
@@ -53,7 +57,7 @@ test('record a game: 5 moves, reload, moves kept, correct PGN', async ({ page })
   await expect(page.locator('#itemsub')).toContainText('1-0');
 
   // PGN export of the current record
-  await page.locator('#btn-data').click();
+  await tap(page, '#btn-data');
   const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#dt-pgn-cur').click()]);
   const pgn = fs.readFileSync(await download.path(), 'utf8');
   expect(pgn).toContain('[Event "E2E"]');

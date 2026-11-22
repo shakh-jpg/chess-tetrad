@@ -1,6 +1,6 @@
 // Main user flows on the built app (vite preview on 127.0.0.1).
 import { test, expect } from '@playwright/test';
-import { openApp, move, openItem } from './helpers.js';
+import { openApp, move, openItem, tap } from './helpers.js';
 
 test('open the app, make a move and create a variation', async ({ page }) => {
   const errors = await openApp(page);
@@ -29,7 +29,7 @@ test('solve a puzzle, reload: the progress is still there', async ({ page }) => 
 
 test('paste PGN: the game appears in the library', async ({ page }) => {
   const errors = await openApp(page);
-  await page.locator('#btn-import').click();
+  await tap(page, '#btn-import');
   await expect(page.locator('.rights-note')).toContainText('вправе пользоваться');
   await page.locator('.paste summary').click();
   await page.locator('#imp-text').fill('[Event "E2E"]\n[White "Тестов"]\n[Black "Проверкин"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 {Испанская} 4. Ba4 Nf6 *');
@@ -46,7 +46,7 @@ test('paste PGN: the game appears in the library', async ({ page }) => {
 
 test('markup in a pasted PGN is shown as text and never runs', async ({ page }) => {
   const errors = await openApp(page);
-  await page.locator('#btn-import').click();
+  await tap(page, '#btn-import');
   await page.locator('.paste summary').click();
   await page.locator('#imp-text').fill('[Event "<img src=x onerror=alert(1)>"]\n[White "<script>alert(2)</script>"]\n[Black "B"]\n\n1. e4 {<img src=y onerror=alert(3)>} e5 2. Nf3 Nc6 3. Bb5 *');
   await page.locator('#imp-go-text').click();
