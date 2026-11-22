@@ -7,6 +7,22 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- Sections from the approved prototype: «Тетрадь», «Добавить», «Ученики», «Профиль» for a coach;
+  «Задания», «Тетрадь», «Профиль» for a student (no coach tools); without an account — no «Ученики»
+  tab (its address explains how to connect the cloud). Tabs on top on a computer, a bottom bar with
+  icons and labels on a phone. Hash addresses (`#/tetrad`, `#/add`, `#/students`, `#/students/<id>`,
+  `#/profile`, `#/tasks`, `#/new`), the browser's Back works; old links open the default section.
+- «Новая партия» is its own screen with a Back button. A signed-in student records with «Соперник»,
+  «Турнир или где играли», «Я играл белыми / чёрными» and is told that the coach will see the game.
+- Student games → coach: migration `20261123000001_student_games.sql` (RLS, `push_student_games`,
+  `mark_game_reviewed`, limits, cascade; PGlite tests). The student's recorded games are queued and
+  synced; the coach sees «Партии ученика» in the student's card (new ones marked), opens a game on the
+  board (book «Партии учеников») and marks it «разобрана». The cloud copy includes the games.
+- «Задания»: «Повторить N задач», the coach's sets with progress, an empty state; «Пора повторить: N»
+  above the library for everyone.
+- «Ученики»: «Начать онлайн-урок», group summary, students list, a card per student (statistics,
+  games, assign a set to this student, parents' report, code and password, consent, delete).
+
 - "Новая партия": record a game over the board into the "Мои партии" book (created automatically).
   Moves are written as the pieces are moved (analysis mode: going back and playing another move makes
   a variation, "Удалить ход" removes the last move), the game is saved after every move, headers
@@ -51,6 +67,17 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - Optional CAPTCHA (Cloudflare Turnstile / hCaptcha) for Supabase sign-in, off by default
     (`VITE_CAPTCHA_PROVIDER`, `VITE_CAPTCHA_SITE_KEY`).
   - The coach's overview is read page by page (PostgREST returns at most 1000 rows per request).
+
+### Changed
+- Design review fixes: every dialog has «×» and keeps the keyboard focus inside (and returns it);
+  «Загрузить книгу» can be closed on a phone; deleting a record shows «Вернуть»; the coach's puzzles
+  cannot be deleted from a student's set; fields are 16 px and tap targets 44 px on touch screens;
+  dark-theme contrast (text on blue / green / amber uses ink tokens), a darker amber in the light
+  theme; placeholders and e-mail / password fields styled; empty status lines hidden; the evaluation
+  bar is hidden while the engine is off; puzzles show their status instead of half-moves; «Сбросить
+  прогресс» is red and apart from «Закрыть»; «Назначить набор» does not tick every student by default;
+  the cyrillic-ext fonts (Kazakh letters) are in the offline cache.
+- The coach UI moved from the «Аккаунт» dialog to «Ученики»; the cloud copy to «Профиль → Данные».
 
 ## [0.2.0] - 2026-11-15
 
