@@ -381,3 +381,178 @@ test('online lesson: the solution of a puzzle is hidden for everyone until the c
   expect(cErr).toEqual([]); expect(sErr).toEqual([]);
   await coach.context.close(); await student.context.close();
 });
+
+// ---------------------------------------------------------------- the coach leads puzzle solving
+// Bug from the coach (2026-11-22): after «Решать» on both sides the boards differed, and a student
+// who solved the puzzle went on to the next one while the coach stayed on it. Now the solving mode
+// comes from the coach; the student has no puzzle buttons during the lesson.
+const P2 = 'r5k1/5ppp/8/8/8/8/3R1PPP/3R2K1 w - - 0 1'; // 1. Rd8+ Rxd8 2. Rxd8#
+async function addCoachSet(page) {
+  await page.evaluate((fen) => {
+    const S = window.__app.S;
+    const book = { id: 'set-L', name: 'Набор на урок', created: Date.now(), items: [
+      { id: 'L1', type: 'puzzle', title: 'Урок 1. Мат в два', startFen: fen, text: '1. Rd8+ Rxd8 2. Rxd8# 1-0', plies: 3, result: '1-0' },
+      { id: 'L2', type: 'puzzle', title: 'Урок 2. Мат в один', startFen: '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1', text: '1. Rd8# 1-0', plies: 1, result: '1-0' }
+    ] };
+    S.books.push(book); S.book = book;
+    window.__app.loadItem(book, book.items[0]);
+  }, P2);
+}
+const PUZZLE_ACTS = '#banner [data-act="resetsolve"], #banner [data-act="hint"], #banner [data-act="solution"], #banner [data-act="analyse"], #banner [data-act="nextpuzzle"], #banner [data-act="skip"]';
+const boardOf = (page) => page.evaluate(() => { const S = window.__app.S; return { fen: S.cur.fen, mode: S.mode, done: !!(S.solve && S.solve.done), title: S.item && S.item.title }; });
+// what the student's own progress looks like (spaced repetition): it must not change in a lesson
+const statsOf = (page) => page.evaluate(() => JSON.stringify(window.__app.S.books.filter((b) => b.name !== 'Уроки').map((b) => b.items.map((i) => [i.id, i.stat || null, !!i.solved]))));
+
+async function puzzleLesson(browser, R, ctxOpts) {
+  const mk = async (cfg) => {
+    const context = await browser.newContext(ctxOpts || {});
+    const page = await context.newPage();
+    await context.exposeBinding('__relayPost', (_s, msg) => R.relay(page, msg));
+    await page.addInitScript((c) => {
+      const subs = [];
+      window.__relayDeliver = (m) => subs.slice().forEach((cb) => cb(m));
+      window.__tetradLiveTest = Object.assign(c, { bus: { post: (m) => { window.__relayPost(m); }, subscribe: (cb) => { subs.push(cb); return () => subs.splice(subs.indexOf(cb), 1); } } });
+    }, cfg);
+    return { context, page };
+  };
+  const coach = await mk({ role: 'coach', profile: { display_name: 'Тренер' }, students: [{ id: 's1', nick: 'Петя', bound_at: 'x' }] });
+  const student = await mk({ role: 'student', profile: { nick: 'Петя', student_id: 's1' } });
+  R.pages.push(coach.page, student.page);
+  return { coach, student };
+}
+
+test('online lesson: puzzle solving is led by the coach; the student follows and has no puzzle buttons', async ({ browser }) => {
+  const R = makeRelay();
+  const { coach, student } = await puzzleLesson(browser, R);
+  const C = coach.page, St = student.page;
+  const cErr = await openApp(C), sErr = await openApp(St);
+
+  // the coach opens a set of puzzles (outside the lesson it opens for solving) and starts the lesson
+  await addCoachSet(C);
+  await expect(C.locator('#banner [data-act="hint"]')).toBeVisible();
+  // the student had an own puzzle open (solving mode with its buttons) before joining
+  await openItem(St, 'Задача 1');
+  await expect(St.locator('#banner [data-act="hint"]')).toBeVisible();
+  const statsBefore = await statsOf(St);
+  await tap(C, '#btn-live');
+  await C.locator('#lv-go').click();
+  await St.evaluate((id) => { window.__tetradLiveTest.offer = { lesson_id: id, coach_name: 'Тренер' }; return window.__tetradLiveTest.poll(); }, LESSON);
+  await St.locator('[data-live="join"]').click();
+  await expect(C.locator('#livebar')).toContainText('В уроке: Петя');
+  await expect(St.locator('#itemtitle')).toContainText('Урок 1');
+
+  // the lesson starts in free analysis on both sides; the student has no puzzle buttons at all
+  await expect(C.locator('#banner [data-act="resetsolve"]')).toBeVisible();
+  await expect(St.locator('#banner')).toContainText('Решать её начнёт тренер');
+  await expect(St.locator(PUZZLE_ACTS)).toHaveCount(0);
+  await expect(St.locator('#banner button')).toHaveCount(0);
+  expect(await boardOf(St)).toEqual(await boardOf(C));
+
+  // «Тренер и ученики»; the coach presses «Решать»: the student's board goes into solving too
+  await C.locator('[data-live="unlock"]').click();
+  await expect(St.locator('#livebar')).toContainText('Можно ходить вместе с тренером');
+  await C.locator('#banner [data-act="resetsolve"]').click();
+  await expect(St.locator('#banner')).toContainText('Белые начинают');
+  await expect(St.locator('#banner')).toContainText('Задачу ведёт тренер');
+  await expect(St.locator('#banner button')).toHaveCount(0);
+  await expect.poll(() => boardOf(St)).toEqual(await boardOf(C));
+  expect((await boardOf(St)).mode).toBe('solve');
+
+  // a hint from the coach appears on the student's board
+  await C.locator('#banner [data-act="hint"]').click();
+  await expect(St.locator('#board svg .hl-hint')).toHaveCount(1);
+  await C.locator('#banner [data-act="hint"]').click();
+  await expect(St.locator('#board svg .arrow.hint')).toHaveCount(1);
+  expect(await St.evaluate(() => window.__app.S.hint)).toEqual({ from: 'd2', to: 'd8' });
+
+  // the student tries a wrong move: the coach's app counts it for everyone
+  await move(St, 'h2', 'h3');
+  await expect(C.locator('#banner')).toContainText('Ошибок: 1');
+  await expect(St.locator('#banner')).toContainText('Ошибок: 1');
+  await C.screenshot({ path: 'test-results/lesson-coach-solving.png' });
+  await St.screenshot({ path: 'test-results/lesson-student-solving.png' });
+
+  // the right move: the coach's board plays it and the reply; the student's board follows
+  await move(St, 'd2', 'd8');
+  await expect.poll(() => C.evaluate(() => window.__app.S.cur.san)).toBe('Rxd8');
+  await expect.poll(() => boardOf(St)).toEqual(await boardOf(C));
+  await move(St, 'd1', 'd8');
+  await expect(C.locator('#banner')).toContainText('Задача решена');
+  await expect(St.locator('#banner')).toContainText('Следующую задачу откроет тренер');
+  await expect(St.locator('#banner button')).toHaveCount(0);
+  // the student's board does not go on by itself
+  await St.waitForTimeout(1500);
+  const solved = await boardOf(C);
+  expect(await boardOf(St)).toEqual(solved);
+  expect(solved).toMatchObject({ mode: 'solve', done: true, title: 'Урок 1. Мат в два' });
+  expect(await St.evaluate(() => window.__app.S.item.id)).toBe('live');
+  // neither keys nor clicks on hidden actions change anything on the student's side
+  for (const k of ['ArrowLeft', 'Home', 'ArrowRight', 'End']) await St.keyboard.press(k);
+  await St.evaluate(() => { const b = document.createElement('button'); b.setAttribute('data-act', 'nextpuzzle'); document.getElementById('banner').appendChild(b); b.click(); b.remove(); });
+  expect(await boardOf(St)).toEqual(solved);
+  await expect(St.locator('#livebar')).toContainText('Идёт урок');
+  await C.screenshot({ path: 'test-results/lesson-coach-solved.png' });
+  await St.screenshot({ path: 'test-results/lesson-student-solved.png' });
+
+  // «Ещё раз» by the coach: both boards back to the start, solving again
+  await C.locator('#banner [data-act="resetsolve"]').click();
+  await expect(St.locator('#banner')).toContainText('Белые начинают');
+  await expect.poll(() => boardOf(St)).toEqual({ fen: P2, mode: 'solve', done: false, title: 'Урок 1. Мат в два' });
+  expect(await boardOf(C)).toEqual(await boardOf(St));
+  await expect(St.locator('#moves .mv')).toHaveCount(0);
+
+  // the coach solves it alone and presses «Следующая задача»: the same puzzle and position on both
+  await move(C, 'd2', 'd8');
+  await expect.poll(() => C.evaluate(() => window.__app.S.cur.san)).toBe('Rxd8');
+  await move(C, 'd1', 'd8');
+  await expect(St.locator('#banner')).toContainText('Задача решена');
+  await C.locator('#banner [data-act="nextpuzzle"]').click();
+  await expect(St.locator('#itemtitle')).toContainText('Урок 2');
+  await expect(St.locator('#banner')).toContainText('Белые начинают');
+  await expect.poll(() => boardOf(St)).toEqual(await boardOf(C));
+  expect((await boardOf(C)).mode).toBe('solve');
+
+  // the lesson did not touch anyone's spaced repetition
+  expect(await C.evaluate(() => window.__app.S.books.find((b) => b.id === 'set-L').items.map((i) => i.stat || null))).toEqual([null, null]);
+  expect(await statsOf(St)).toBe(statsBefore);
+
+  // the coach shows the solution to everyone (the copy saved for the student gets it), then the
+  // student leaves: the buttons are back (the saved copy opens for solving, as outside the lesson)
+  await C.locator('[data-live="hide"]').click();
+  await expect(St.locator('#livebar')).not.toContainText('Решение скрыто');
+  await St.locator('[data-live="leave"]').click();
+  await expect(St.locator('#livebar')).toContainText('Присоединиться');
+  await expect(St.locator('#banner [data-act="hint"]')).toBeVisible();
+  await expect(St.locator('#banner [data-act="solution"]')).toBeVisible();
+  expect(await St.evaluate(() => window.__app.S.solve && window.__app.S.solve.live)).toBeFalsy();
+  expect(cErr).toEqual([]); expect(sErr).toEqual([]);
+  await coach.context.close(); await student.context.close();
+});
+
+test('phone 375x812: puzzle lesson — the student sees the coach\'s solving, without puzzle buttons', async ({ browser }) => {
+  const R = makeRelay();
+  const phone = { viewport: { width: 375, height: 812 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark' };
+  const { coach, student } = await puzzleLesson(browser, R, phone);
+  const C = coach.page, St = student.page;
+  const cErr = await openApp(C), sErr = await openApp(St);
+  await addCoachSet(C);
+  await tap(C, '#btn-live');
+  await C.locator('#lv-go').click();
+  await St.evaluate((id) => { window.__tetradLiveTest.offer = { lesson_id: id, coach_name: 'Тренер' }; return window.__tetradLiveTest.poll(); }, LESSON);
+  await St.locator('[data-live="join"]').click();
+  await expect(C.locator('#livebar')).toContainText('В уроке: Петя');
+  await expect(St.locator('#itemtitle')).toContainText('Урок 1');
+  await C.locator('#banner [data-act="resetsolve"]').click();
+  await expect(St.locator('#banner')).toContainText('Задачу ведёт тренер');
+  await C.locator('#banner [data-act="hint"]').click();
+  await expect(St.locator('#board svg .hl-hint')).toHaveCount(1);
+  await expect(St.locator(PUZZLE_ACTS)).toHaveCount(0);
+  await expect(St.locator('#banner')).toBeVisible();
+  expect(await St.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  expect(await C.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  expect(await boardOf(St)).toEqual(await boardOf(C));
+  await C.screenshot({ path: 'test-results/lesson-phone-coach.png' });
+  await St.screenshot({ path: 'test-results/lesson-phone-student.png' });
+  expect(cErr).toEqual([]); expect(sErr).toEqual([]);
+  await coach.context.close(); await student.context.close();
+});
