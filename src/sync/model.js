@@ -196,7 +196,8 @@ export function gameToRow(item, now) {
   if (!item || !item.shared || !UUID_RE.test(String(item.cloudId || ''))) return null;
   var h = item.headers || {};
   var color = item.color === 'b' ? 'b' : 'w';
-  var opp = item.opponent != null ? item.opponent : (color === 'w' ? h.Black : h.White);
+  // the opponent is the other side of the headers (the student may fix it later in «Заголовки»)
+  var opp = color === 'w' ? h.Black : h.White;
   var m = /^(\d{4})\.(\d{2})\.(\d{2})$/.exec(String(h.Date || ''));
   var text = String(item.text || '');
   if (text.length > GAME_LIMITS.movetext) return null; // the server refuses it too; never cut moves silently

@@ -17,7 +17,7 @@ const FEN = '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1';
 
 function sharedGame(over) {
   const it = newGameItem({ id: 'i1', now: NOW, headers: studentHeaders({ me: 'Тимур', opponent: 'Айдана', event: 'Первенство клуба, 3 тур', color: 'b', date: '2026.11.23' }) });
-  return Object.assign(it, { shared: true, color: 'b', cloudId: ID, opponent: 'Айдана', text: '1. e4 e5 2. Nf3' }, over || {});
+  return Object.assign(it, { shared: true, color: 'b', cloudId: ID, text: '1. e4 e5 2. Nf3' }, over || {});
 }
 
 describe('a student records a game', () => {
@@ -37,6 +37,10 @@ describe('a student records a game', () => {
     expect(gameToRow(sharedGame({ cloudId: 'i1' }))).toBe(null);
     expect(gameToRow(sharedGame({ text: 'x'.repeat(GAME_LIMITS.movetext + 1) }))).toBe(null);
     expect(gameDeleteRow(sharedGame())).toMatchObject({ id: ID, deleted: true });
+    // the opponent follows «Заголовки» (the student may correct the name later)
+    const fixed = sharedGame(); fixed.headers.White = 'Айдана Б.';
+    expect(gameToRow(fixed).opponent).toBe('Айдана Б.');
+    expect(gameToRow(sharedGame({ color: 'w', headers: { White: 'Тимур', Black: '?', Event: '', Date: '????.??.??', Result: '1-0' } }))).toMatchObject({ opponent: '', result: '1-0', played_on: null, color: 'w' });
     expect(gameDeleteRow({ cloudId: 'nope' })).toBe(null);
   });
 });

@@ -60,7 +60,7 @@ export function createRecordDialog(ctx) {
         var p = nav.profile() || {};
         var hd = studentHeaders({ me: p.nick || '', opponent: host.querySelector('#rh-opp').value, event: host.querySelector('#rh-event').value, color: color, date: host.querySelector('#rh-date').value });
         item = newGameItem({ id: uid('i'), now: now, headers: hd });
-        item.shared = true; item.color = color; item.cloudId = newUuid(); item.opponent = host.querySelector('#rh-opp').value.trim().slice(0, 60);
+        item.shared = true; item.color = color; item.cloudId = newUuid();
       } else {
         item = newGameItem({ id: uid('i'), now: now, fen: here && here.checked ? S.cur.fen : undefined, headers: read(host) });
       }
