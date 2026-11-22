@@ -3,16 +3,19 @@
 // Every value that can come from a book, PGN, backup file or the cloud is escaped or normalized:
 // ids and names via esc(), the item type is reduced to 'puzzle' | 'game', counts to numbers.
 import { esc } from './util.js';
-import { statLabel } from '../srs/srs.js';
+import { puzzleStatus } from './tasks.js';
 
 export function itemType(it) { return it && it.type === 'puzzle' ? 'puzzle' : 'game'; }
 function num(v) { var n = Number(v); return isFinite(n) && n > 0 ? Math.floor(n) : 0; }
 
-export function booksHTML(books, currentId, delArm) {
-  if (!books.length) return '<p class="empty-note">Пока нет книг. Нажмите «Загрузить книгу».</p>';
+// opts.sharedName: name of the local book whose games the coach sees (a student's «Мои партии»)
+export function booksHTML(books, currentId, delArm, opts) {
+  var shared = opts && opts.sharedName;
+  if (!books.length) return '<p class="empty-note">Пока нет книг. Нажмите «Добавить».</p>';
   return books.map(function (b) {
     var on = currentId === b.id, armed = delArm === b.id, id = esc(b.id);
-    return '<div class="book' + (on ? ' on' : '') + '"><button class="book-main" data-book="' + id + '"><span class="bk-name">' + esc(b.name) + '</span><span class="bk-n">' + num((b.items || []).length) + '</span></button>' +
+    var tag = shared && b.name === shared && !b.remote ? ' <span class="bk-tag">видит тренер</span>' : '';
+    return '<div class="book' + (on ? ' on' : '') + '"><button class="book-main" data-book="' + id + '"><span class="bk-name">' + esc(b.name) + tag + '</span><span class="bk-n">' + num((b.items || []).length) + '</span></button>' +
       '<button class="icon-btn' + (armed ? ' danger' : '') + '" data-delbook="' + id + '" title="Удалить книгу" aria-label="Удалить книгу">' + (armed ? 'Удалить?' : '×') + '</button></div>';
   }).join('');
 }
@@ -28,8 +31,11 @@ export function filterItems(items, filter, q) {
 
 // list: already filtered items; currentId: id of the open item; q: search text (sections are hidden while searching)
 // opts.noEdit: no "edit moves" button (a coach's set where the solution is hidden)
+// opts.noDelete: no "×" (a coach's set: the student cannot delete the coach's puzzles)
+// opts.now: time for «повторить сегодня»
 export function itemsHTML(list, currentId, q, opts) {
-  var noEdit = !!(opts && opts.noEdit);
+  opts = opts || {};
+  var noEdit = !!opts.noEdit, noDelete = !!opts.noDelete, now = opts.now || Date.now();
   if (!list.length) return '<p class="empty-note">Ничего не найдено.</p>';
   var searching = !!String(q || '').trim(), lastSec = null;
   return list.map(function (it) {
@@ -39,8 +45,9 @@ export function itemsHTML(list, currentId, q, opts) {
     return head + '<div class="item' + (on ? ' on' : '') + '" data-item="' + id + '">' +
       '<span class="tag ' + type + '">' + (type === 'puzzle' ? 'З' : 'П') + '</span>' +
       '<button class="it-main" data-open="' + id + '"><span class="it-title">' + esc(it.title) + '</span>' +
-      '<span class="it-meta">' + num(it.plies) + ' п/х' + (it.err ? ' · <b class="warn">ошибка разбора</b>' : '') + statLabel(it) + '</span></button>' +
+      '<span class="it-meta">' + (type === 'puzzle' ? 'Задача · ' + puzzleStatus(it, now) : num(it.plies) + ' п/х') + (it.err ? ' · <b class="warn">ошибка разбора</b>' : '') +
+      (it.shared ? ' · <span class="bk-tag">видит тренер</span>' : '') + '</span></button>' +
       (noEdit ? '' : '<button class="icon-btn" data-edit="' + id + '" title="Править текст ходов" aria-label="Править">✎</button>') +
-      '<button class="icon-btn" data-delitem="' + id + '" title="Удалить" aria-label="Удалить">×</button></div>';
+      (noDelete ? '' : '<button class="icon-btn" data-delitem="' + id + '" title="Удалить" aria-label="Удалить «' + esc(it.title) + '»">×</button>') + '</div>';
   }).join('');
 }

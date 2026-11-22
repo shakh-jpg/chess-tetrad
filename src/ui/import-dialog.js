@@ -9,6 +9,7 @@ import { Store } from '../storage/store.js';
 import { fileToText } from '../pdf-import/files.js';
 import { countLabel } from './plural.js';
 import { itemType } from './library.js';
+import { nav } from './shell.js';
 
 export function createImportDialog(ctx) {
   var loadItem = ctx.loadItem, renderAll = ctx.renderAll, renderPane = ctx.renderPane, renderLibrary = ctx.renderLibrary;
@@ -48,15 +49,19 @@ export function createImportDialog(ctx) {
 
   // ================= импорт книги =================
 
-  function openImport() {
-    var m = openModal('<h3>Загрузить книгу</h3>' +
+  // opts.paste: opens with «Вставьте текст» unfolded («Добавить → Вставить текст или PGN»)
+  function openImport(opts) {
+    var paste = !!(opts && opts.paste);
+    var m = openModal('<h3>' + (paste ? 'Вставить текст или PGN' : 'Загрузить книгу') + '</h3>' +
       '<div id="imp-body">' +
-      '<label class="drop" id="drop"><input id="imp-file" type="file" multiple accept=".pdf,.djvu,.djv,.epub,.docx,.fb2,.txt,.pgn,.html,.htm,.md" hidden>' +
+      '<label class="drop" id="drop"><input id="imp-file" class="vh-input" type="file" multiple accept=".pdf,.djvu,.djv,.epub,.docx,.fb2,.txt,.pgn,.html,.htm,.md">' +
       '<strong>Перетащите файл сюда или нажмите для выбора</strong><span>PDF, EPUB, DOCX, FB2, TXT, PGN. Партии ищутся по записи ходов, задачи — по позиции в виде FEN.</span></label>' +
-      '<details class="paste"><summary>Или вставьте текст</summary><textarea id="imp-text" rows="7" placeholder="1. e4 e5 2. Кf3 Кc6 …" spellcheck="false"></textarea><button class="btn" id="imp-go-text">Разобрать текст</button></details>' +
-      '<p class="hint-note">Сканы (PDF без текстового слоя и DjVu) можно распознать: после выбора файла появится кнопка «Распознать скан». Отдельную диаграмму можно перевести кнопкой «Диаграмма».</p>' +
+      '<details class="paste"' + (paste ? ' open' : '') + '><summary>Или вставьте текст</summary><textarea id="imp-text" rows="7" placeholder="1. e4 e5 2. Кf3 Кc6 …" spellcheck="false" aria-label="Текст партии, PGN или FEN"></textarea><button class="btn" id="imp-go-text">Разобрать текст</button></details>' +
+      '<p class="hint-note">Сканы (PDF без текстового слоя и DjVu) можно распознать: после выбора файла появится кнопка «Распознать скан». Отдельную диаграмму можно перевести: «Добавить → По фото диаграммы».</p>' +
       '<p class="hint-note rights-note">Загружайте только книги, которыми вы вправе пользоваться. Файл читается только на этом устройстве и никуда не отправляется.</p>' +
+      '<div class="modal-act"><button class="btn" data-close>Закрыть</button></div>' +
       '</div>', 'wide');
+    if (paste) { var ta0 = $('#imp-text', m.el); if (ta0) ta0.focus(); }
     var body = $('#imp-body', m.el), drop = $('#drop', m.el);
     function run(files, pasted) {
       body.innerHTML = '<div class="progress"><div class="pbar"><i id="pfill"></i></div><p id="ptxt">Читаю файл…</p></div>';
@@ -145,6 +150,8 @@ export function createImportDialog(ctx) {
       var book = { id: uid('b'), name: $('#rv-name', m.el).value.trim() || name, created: Date.now(), items: chosen.map(function (it) { it.id = uid('i'); return it; }) };
       S.books.push(book); Store.put(JSON.parse(JSON.stringify(book)));
       S.book = book; m.close(); toast('Добавлено: ' + countLabel(chosen.length, 'запись', 'записи', 'записей')); renderAll();
+      // the new book is in «Тетрадь» (on a phone: its «Библиотека» pane)
+      if (nav.section() !== 'tetrad') nav.go('tetrad');
       if (window.innerWidth < 900) { S.pane = 'lib'; renderPane(); }
     });
   }

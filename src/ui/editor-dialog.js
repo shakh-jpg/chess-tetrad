@@ -102,7 +102,7 @@ export function createEditorDialog(ctx) {
       if (!book) { book = { id: uid('b'), name: 'Мои позиции', created: Date.now(), items: [] }; S.books.push(book); }
       var item = { id: uid('i'), type: 'puzzle', title: title, startFen: fen, text: '', plies: 0, result: '' };
       book.items.push(item); Store.put(JSON.parse(JSON.stringify(book)));
-      m.close(); S.filter = 'all'; loadItem(book, item);
+      m.close(); S.filter = 'all'; loadItem(book, item); if (ctx.showBoard) ctx.showBoard();
     });
     m.onclose = function () { ctx.setActiveEditor(null); if (!E.closing) Live.setup({ open: false }); };
     ctx.setActiveEditor({

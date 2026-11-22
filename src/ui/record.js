@@ -82,6 +82,18 @@ export function newGameItem(o) {
 }
 
 /**
+ * Headers of a game a student records: «Соперник», «Турнир или где играли», «Я играл белыми / чёрными».
+ * The student's own name is the nick from the account («Я» if it is unknown).
+ * @param {{me?: string, opponent?: string, event?: string, color?: string, date?: string}} o
+ * @returns {Partial<GameHeaders>}
+ */
+export function studentHeaders(o) {
+  var me = clip(o.me, 60) || 'Я', opp = clip(o.opponent, 60) || '?';
+  var white = o.color === 'b' ? opp : me, black = o.color === 'b' ? me : opp;
+  return { White: white, Black: black, Event: clip(o.event, 80), Date: clip(o.date, 10), Result: '*' };
+}
+
+/**
  * Applies edited headers to an item (title and result follow the headers).
  * @param {any} item @param {Partial<GameHeaders>} h @param {number} now
  */

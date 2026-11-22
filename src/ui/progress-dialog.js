@@ -38,9 +38,9 @@ export function createProgressDialog(ctx) {
     var m = openModal('<h3>Прогресс</h3>' + (tot ? '<div class="pg-sum"><div><b>' + clean + '</b><span>решено сразу</span></div><div><b>' + help + '</b><span>с ошибками или подсказкой</span></div><div><b>' + fail + '</b><span>не решено</span></div><div><b>' + none + '</b><span>ещё не пробовали</span></div></div>' +
       '<p class="hint-note">Занимались сегодня: ' + countLabel(log[dayKey(Date.now())] || 0, 'задача', 'задачи', 'задач') + '. Дней подряд: ' + streak + '. Прогресс хранится в этом браузере и попадает в копию библиотеки.</p>' +
       '<div class="pg-list">' + rows.join('') + '</div>' : '<p class="empty-note">Пока нет задач. Загрузите книгу с задачами, и здесь появится ваш прогресс.</p>') +
-      '<div class="modal-act"><button class="btn" id="pg-reset">Сбросить прогресс</button><button class="btn" data-close>Закрыть</button><button class="btn primary" id="pg-rep"' + (due.length ? '' : ' disabled') + '>Повторить (' + due.length + ')</button></div>');
+      '<div class="modal-act"><button class="btn danger pg-reset" id="pg-reset">Сбросить прогресс</button><button class="btn" data-close>Закрыть</button><button class="btn primary" id="pg-rep"' + (due.length ? '' : ' disabled') + '>Повторить (' + due.length + ')</button></div>');
     $('#pg-rep', m.el).addEventListener('click', function () {
-      S.repQ = due.map(function (x) { return { b: x.b, i: x.i }; }); m.close(); nextPuzzle();
+      S.repQ = due.map(function (x) { return { b: x.b, i: x.i }; }); m.close(); nextPuzzle(); if (ctx.showBoard) ctx.showBoard();
     });
     $('#pg-reset', m.el).addEventListener('click', function () {
       if (!confirm('Стереть результаты всех задач?')) return;

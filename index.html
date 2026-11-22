@@ -17,92 +17,145 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 </head>
 <body>
-<div id="app">
+<div id="app" data-role="local" data-section="tetrad">
   <header class="top">
+    <button class="btn sec-back" id="sec-back" hidden aria-label="Назад"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
     <div class="brand">Шахматная тетрадь</div>
-    <button class="btn" id="btn-menu" aria-expanded="false" aria-controls="top-actions" aria-label="Меню">☰ Меню</button>
-    <div class="top-actions" id="top-actions">
-      <button class="btn" id="btn-install" hidden>Установить</button>
-      <button class="btn primary" id="btn-import">Загрузить книгу</button>
-      <button class="btn" id="btn-newgame">Новая партия</button>
-      <button class="btn" id="btn-diagram">Диаграмма</button>
-      <button class="btn" id="btn-setup">Расставить позицию</button>
-      <button class="btn" id="btn-live" hidden>Урок</button>
-      <button class="btn" id="btn-account" hidden>Аккаунт</button>
-      <button class="btn" id="btn-progress">Прогресс</button>
-      <button class="btn" id="btn-data">Данные</button>
-      <button class="btn" id="btn-theme" aria-label="Сменить тему">Тема</button>
-    </div>
-    <nav class="tabs" aria-label="Разделы">
-      <button class="tab" data-pane="lib" aria-selected="false">Библиотека</button>
-      <button class="tab" data-pane="board" aria-selected="true">Доска</button>
-      <button class="tab" data-pane="notes" aria-selected="false">Ходы</button>
+    <h1 class="sec-h" id="sec-title">Тетрадь</h1>
+    <nav class="secnav" id="secnav" aria-label="Разделы">
+      <a class="secnav-i" data-sec="tasks" href="#/tasks" hidden><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg><span>Задания</span></a>
+      <a class="secnav-i" data-sec="tetrad" href="#/tetrad"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2z"/><path d="M8 7h8"/></svg><span>Тетрадь</span></a>
+      <a class="secnav-i" data-sec="add" href="#/add"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg><span>Добавить</span></a>
+      <a class="secnav-i" data-sec="students" href="#/students" hidden><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2 .7 3.2 2.5 3.5 5.2"/></svg><span>Ученики</span></a>
+      <a class="secnav-i" data-sec="profile" href="#/profile"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.2-6 8-6s7 2 8 6"/></svg><span>Профиль</span></a>
     </nav>
+    <span class="role-chip" id="role-chip" hidden></span>
+    <a class="btn primary top-new" id="btn-newgame" href="#/new">+ Новая партия</a>
   </header>
 
   <div class="ban livebar" id="livebar" hidden></div>
 
-  <main class="layout" id="layout" data-pane="board">
-    <aside class="pane lib" id="pane-lib">
-      <div class="lib-head"><h2>Библиотека</h2><button class="btn primary" data-act="newgame">Новая партия</button></div>
-      <div class="books" id="books"></div>
-      <div class="filters">
-        <button class="chip on" data-f="all">Все</button>
-        <button class="chip" data-f="game">Партии</button>
-        <button class="chip" data-f="puzzle">Задачи</button>
-        <input id="q" type="search" placeholder="Поиск по названию" aria-label="Поиск по названию">
-      </div>
-      <div class="items" id="items"></div>
-    </aside>
+  <!-- Тетрадь: books, board, moves, engine -->
+  <section class="sec sec-tetrad" id="sec-tetrad" aria-labelledby="sec-title">
+    <div class="tabs" role="tablist" aria-label="Части тетради">
+      <button class="tab" role="tab" data-pane="lib" aria-selected="false" aria-controls="pane-lib">Библиотека</button>
+      <button class="tab" role="tab" data-pane="board" aria-selected="true" aria-controls="pane-board">Доска</button>
+      <button class="tab" role="tab" data-pane="notes" aria-selected="false" aria-controls="pane-notes">Ходы</button>
+    </div>
 
-    <section class="pane stage" id="pane-board">
-      <div class="stage-head"><h2 id="itemtitle"></h2><p id="itemsub"></p></div>
-      <div id="banner"></div>
-      <div class="board-row">
-        <div class="evalbar" id="evalbar" aria-hidden="true"><i id="evalfill"></i></div>
-        <div class="board-wrap" id="boardwrap"><div id="board"></div></div>
-      </div>
-      <div class="turnline" id="turnline" aria-live="polite"></div>
-      <div class="controls">
-        <button class="btn" data-nav="first" aria-label="В начало">⏮</button>
-        <button class="btn" data-nav="prev" aria-label="Назад">◀</button>
-        <button class="btn" data-nav="next" aria-label="Вперёд">▶</button>
-        <button class="btn" data-nav="last" aria-label="В конец">⏭</button>
-        <button class="btn" data-act="flip">Перевернуть</button>
-        <button class="btn" id="btn-draw" aria-pressed="false" title="Рисовать стрелки и отмечать клетки. Правая кнопка мыши делает то же всегда.">Рисовать</button>
-        <button class="btn" data-act="cleardraw">Стереть</button>
-        <select id="notation" aria-label="Запись ходов">
-          <option value="fig">Фигурки ♘f3</option>
-          <option value="ru">Буквы Кf3</option>
-          <option value="en">English Nf3</option>
-        </select>
-      </div>
-      <div class="rec-bar" id="recbar" hidden>
-        <button class="btn" data-nav="prev" aria-label="Ход назад">◀ Назад</button>
-        <button class="btn" data-act="delmove" title="Удалить текущий ход и всё после него">Удалить ход</button>
-        <button class="btn" data-act="headers">Заголовки</button>
-      </div>
-    </section>
+    <main class="layout" id="layout" data-pane="board">
+      <aside class="pane lib" id="pane-lib">
+        <div class="lib-head"><h2>Библиотека</h2><a class="btn primary" data-act="newgame" href="#/new">+ Новая партия</a></div>
+        <p class="hint-note lib-shared" id="lib-shared" hidden>Свои партии и уроки. Записанные партии сами уходят тренеру.</p>
+        <div id="due-strip"></div>
+        <div class="books" id="books"></div>
+        <div class="filters">
+          <button class="chip on" data-f="all">Все</button>
+          <button class="chip" data-f="game">Партии</button>
+          <button class="chip" data-f="puzzle">Задачи</button>
+          <input id="q" type="search" placeholder="Поиск по названию" aria-label="Поиск по названию">
+        </div>
+        <div class="items" id="items"></div>
+      </aside>
 
-    <aside class="pane notes" id="pane-notes">
-      <div class="sec-head"><h3>Ходы</h3>
-        <div class="tools" id="movetools">
-          <button class="btn" data-act="promote">Сделать основным</button>
-          <button class="btn" data-act="delmove">Удалить ход</button>
+      <section class="pane stage" id="pane-board">
+        <div class="stage-head"><h2 id="itemtitle"></h2><p id="itemsub"></p></div>
+        <div id="banner"></div>
+        <div class="board-row">
+          <div class="evalbar" id="evalbar" aria-hidden="true"><i id="evalfill"></i></div>
+          <div class="board-wrap" id="boardwrap"><div id="board"></div></div>
         </div>
-      </div>
-      <div class="moves" id="moves" aria-label="Список ходов"></div>
-      <div class="cm-panel" id="cmpanel" hidden>
-        <div class="nagrow" id="nagrow" role="group" aria-label="Оценка хода">
-          <button class="btn nagb" data-nag="!" title="Хороший ход">!</button><button class="btn nagb" data-nag="!!" title="Отличный ход">!!</button><button class="btn nagb" data-nag="!?" title="Интересный ход">!?</button><button class="btn nagb" data-nag="?!" title="Сомнительный ход">?!</button><button class="btn nagb" data-nag="?" title="Ошибка">?</button><button class="btn nagb" data-nag="??" title="Грубая ошибка">??</button>
+        <div class="turnline" id="turnline" aria-live="polite"></div>
+        <div class="controls">
+          <button class="btn" data-nav="first" aria-label="В начало">⏮&#xFE0E;</button>
+          <button class="btn" data-nav="prev" aria-label="Назад">◀&#xFE0E;</button>
+          <button class="btn" data-nav="next" aria-label="Вперёд">▶&#xFE0E;</button>
+          <button class="btn" data-nav="last" aria-label="В конец">⏭&#xFE0E;</button>
+          <button class="btn" data-act="flip">Перевернуть</button>
+          <button class="btn" id="btn-draw" aria-pressed="false" title="Рисовать стрелки и отмечать клетки. Правая кнопка мыши делает то же всегда.">Рисовать</button>
+          <button class="btn" data-act="cleardraw">Стереть</button>
+          <select id="notation" aria-label="Запись ходов">
+            <option value="fig">Фигурки ♘f3</option>
+            <option value="ru">Буквы Кf3</option>
+            <option value="en">English Nf3</option>
+          </select>
         </div>
-        <textarea id="cmtext" rows="3" placeholder="Комментарий к ходу (виден ученику на уроке)" aria-label="Комментарий к ходу"></textarea>
+        <div class="rec-bar" id="recbar" hidden>
+          <button class="btn" data-nav="prev" aria-label="Ход назад">◀&#xFE0E; Назад</button>
+          <button class="btn" data-act="delmove" title="Удалить текущий ход и всё после него">Удалить ход</button>
+          <button class="btn" data-act="headers">Заголовки</button>
+        </div>
+      </section>
+
+      <aside class="pane notes" id="pane-notes">
+        <div class="sec-head"><h3>Ходы</h3>
+          <div class="tools" id="movetools">
+            <button class="btn" data-act="promote">Сделать основным</button>
+            <button class="btn" data-act="delmove">Удалить ход</button>
+          </div>
+        </div>
+        <div class="moves" id="moves" aria-label="Список ходов"></div>
+        <div class="cm-panel" id="cmpanel" hidden>
+          <div class="nagrow" id="nagrow" role="group" aria-label="Оценка хода">
+            <button class="btn nagb" data-nag="!" title="Хороший ход" aria-label="Хороший ход">!</button><button class="btn nagb" data-nag="!!" title="Отличный ход" aria-label="Отличный ход">!!</button><button class="btn nagb" data-nag="!?" title="Интересный ход" aria-label="Интересный ход">!?</button><button class="btn nagb" data-nag="?!" title="Сомнительный ход" aria-label="Сомнительный ход">?!</button><button class="btn nagb" data-nag="?" title="Ошибка" aria-label="Ошибка">?</button><button class="btn nagb" data-nag="??" title="Грубая ошибка" aria-label="Грубая ошибка">??</button>
+          </div>
+          <textarea id="cmtext" rows="3" placeholder="Комментарий к ходу (виден ученику на уроке)" aria-label="Комментарий к ходу"></textarea>
+        </div>
+        <div class="tools"><button class="btn" data-act="copyfen">Скопировать FEN</button></div>
+        <div class="sec-head"><h3>Движок</h3><button class="btn" id="engine-toggle" aria-pressed="false">Включить</button></div>
+        <div class="engine" id="engine"></div>
+      </aside>
+    </main>
+  </section>
+
+  <!-- Задания (student) -->
+  <section class="sec sec-page" id="sec-tasks" hidden aria-labelledby="sec-title">
+    <div class="page" id="tasks-body"></div>
+  </section>
+
+  <!-- Добавить (coach / no account) -->
+  <section class="sec sec-page" id="sec-add" hidden aria-labelledby="sec-title">
+    <div class="page">
+      <h2 class="page-h">Добавить материал</h2>
+      <p class="hint-note page-lead">Откуда взять материал?</p>
+      <div class="add-grid">
+        <button class="add-card" id="btn-import"><span class="add-n" aria-hidden="true">1</span><span class="add-t"><b>Загрузить книгу</b><span>PDF, DjVu, EPUB, DOCX, FB2, PGN. Сканы тоже.</span></span></button>
+        <button class="add-card" id="btn-diagram"><span class="add-n" aria-hidden="true">2</span><span class="add-t"><b>По фото диаграммы</b><span>Картинка доски из книги или скриншот — позиция распознается.</span></span></button>
+        <button class="add-card" id="btn-setup"><span class="add-n" aria-hidden="true">3</span><span class="add-t"><b>Расставить позицию</b><span>Поставьте фигуры вручную.</span></span></button>
+        <button class="add-card" id="btn-paste"><span class="add-n" aria-hidden="true">4</span><span class="add-t"><b>Вставить текст или PGN</b><span>Скопированная партия или FEN.</span></span></button>
       </div>
-      <div class="tools"><button class="btn" data-act="copyfen">Скопировать FEN</button></div>
-      <div class="sec-head"><h3>Движок</h3><button class="btn" id="engine-toggle" aria-pressed="false">Включить</button></div>
-      <div class="engine" id="engine"></div>
-    </aside>
-  </main>
+      <a class="btn add-new" href="#/new">+ Новая партия (записать ходы)</a>
+    </div>
+  </section>
+
+  <!-- Ученики (coach) -->
+  <section class="sec sec-page" id="sec-students" hidden aria-labelledby="sec-title">
+    <div class="page page-wide">
+      <button class="btn live-start" id="btn-live" hidden>Начать онлайн-урок</button>
+      <div id="students-body"></div>
+    </div>
+  </section>
+
+  <!-- Профиль -->
+  <section class="sec sec-page" id="sec-profile" hidden aria-labelledby="sec-title">
+    <div class="page">
+      <div id="pf-tiles"></div>
+      <div class="pf-list">
+        <button class="pf-row" id="btn-account" hidden><span><b>Аккаунт</b><span id="pf-account-sub">Вход тренера или ученика, облако</span></span></button>
+        <div class="pf-row pf-static" id="pf-nocloud" hidden><span><b>Аккаунт</b><span>Облако не подключено: всё хранится на этом устройстве.</span></span></div>
+        <button class="pf-row" id="btn-progress"><span><b>Мой прогресс</b><span>Решённые задачи и повторение</span></span></button>
+        <button class="pf-row" id="btn-data"><span><b>Данные</b><span id="pf-data-sub">Копия библиотеки, PGN, эталоны распознавания</span></span></button>
+        <button class="pf-row" id="btn-theme" aria-label="Тема: сменить светлую или тёмную"><span><b>Тема</b><span id="pf-theme-sub">Светлая / тёмная</span></span></button>
+        <a class="pf-row" id="btn-rules" href="./rules.html" target="_blank" rel="noopener"><span><b>Правила и данные</b><span>Что хранится и где</span></span></a>
+        <button class="pf-row" id="btn-install" hidden><span><b>Установить</b><span>Значок на экране, работает без интернета</span></span></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Новая партия: its own screen -->
+  <section class="sec sec-page" id="sec-new" hidden aria-labelledby="sec-title">
+    <div class="page page-narrow" id="newgame-body"></div>
+  </section>
 </div>
 <div id="modal-root"></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>

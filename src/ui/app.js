@@ -27,10 +27,14 @@ import { saveJob, getImages } from '../scan/scan-store.js';
 import { scanBookName, scanItemsFrom, mergeScanItems } from '../scan/to-items.js';
 import { ensureBook } from './record.js';
 import { resultLabel } from './record.js';
-import { pliesLabel } from './plural.js';
+import { pliesLabel, plural, countLabel } from './plural.js';
 import { booksHTML, itemsHTML, filterItems } from './library.js';
 import { movesHTML } from './moves-view.js';
-import { solutionLocked } from '../sync/model.js';
+import { solutionLocked, isRemoteBook } from '../sync/model.js';
+import { nav } from './shell.js';
+import { dueQueue, tasksHTML, dueStripHTML } from './tasks.js';
+import { streak as srsStreak } from '../srs/srs.js';
+import { RECORD_BOOK } from './record.js';
 
   var activeEditor = null;
 
@@ -59,6 +63,8 @@ import { solutionLocked } from '../sync/model.js';
       S.item.plies = Core.mainLine(S.root).length;
       // recorded games are written at once (closing the tab right after a move must not lose it)
       if (S.item.id !== 'live' && S.book) { if (S.item.recorded) Store.put(JSON.parse(JSON.stringify(S.book))); else Store.save(S.book); }
+      // a student's own recorded game goes to the coach (sync/sync.js, table student_games)
+      if (S.item.shared && gamesHook) { try { gamesHook(S.item); } catch (e) { /* the cloud must not break saving */ } }
     }
   }
   function persist() { saveItem(); Live.treeChanged(); }
@@ -237,7 +243,7 @@ import { solutionLocked } from '../sync/model.js';
     else if (g.in_draw()) st = 'Ничья.';
     else st = 'Ход ' + turn + (g.in_check() ? ' · шах' : '');
     $('#turnline').textContent = st;
-    var eb2 = $('#evalbar'); if (eb2) eb2.classList.toggle('flip', S.flipped);
+    var eb2 = $('#evalbar'); if (eb2) { eb2.classList.toggle('flip', S.flipped); eb2.classList.toggle('off', !S.engineOn); } // no bar without the engine (it looked like a hint)
     host.classList.toggle('drawing', !!S.drawMode);
   }
   function lastMoveOf(node) {
@@ -296,12 +302,52 @@ import { solutionLocked } from '../sync/model.js';
   // ================= отрисовка: библиотека =================
   // markup: ui/library.js (escaped, testable)
   function renderLibrary() {
-    $('#books').innerHTML = booksHTML(S.books, S.book && S.book.id, S.delArm);
+    var student = nav.role() === 'student';
+    $('#books').innerHTML = booksHTML(S.books, S.book && S.book.id, S.delArm, { sharedName: student ? RECORD_BOOK : '' });
+    var ls = $('#lib-shared'); if (ls) ls.hidden = !student;
+    var ds = $('#due-strip'); if (ds) ds.innerHTML = dueStripHTML(dueQueue(S.books, Date.now()).length);
     var ih = $('#items'), book = S.book;
     $$('.chip').forEach(function (c) { c.classList.toggle('on', c.getAttribute('data-f') === S.filter); });
     if (!book) { ih.innerHTML = ''; return; }
     // the coach's set without "allow the solution": no "edit moves" button (it would show the solution)
-    ih.innerHTML = itemsHTML(filterItems(book.items, S.filter, S.q), S.item && S.item.id, S.q, { noEdit: solutionLocked(book, { type: 'puzzle' }) });
+    // the coach's puzzles cannot be deleted from the student's set (design review, P1)
+    ih.innerHTML = itemsHTML(filterItems(book.items, S.filter, S.q), S.item && S.item.id, S.q, { noEdit: solutionLocked(book, { type: 'puzzle' }), noDelete: isRemoteBook(book), now: Date.now() });
+  }
+
+  // ================= «Задания» (student) =================
+  function renderTasks() {
+    var host = $('#tasks-body'); if (!host || nav.section() !== 'tasks') return;
+    host.innerHTML = tasksHTML({ books: S.books, now: Date.now(), streak: srsStreak(lsGet('st.log', {}), Date.now()) });
+  }
+  // «Профиль»: the student sees the own numbers on top (as in the prototype)
+  function renderProfile() {
+    var host = $('#pf-tiles'); if (!host) return;
+    if (nav.role() !== 'student') { host.innerHTML = ''; return; }
+    var solved = 0;
+    S.books.forEach(function (b) { b.items.forEach(function (it) { if (it.type === 'puzzle' && (it.solved || (it.stat && it.stat.ok))) solved++; }); });
+    var days = srsStreak(lsGet('st.log', {}), Date.now());
+    host.innerHTML = '<div class="pf-tiles cv-tiles"><div class="cv-tile"><b>' + solved + '</b><span>' + esc(plural(solved, 'задача решена', 'задачи решено', 'задач решено')) + '</span></div>' +
+      '<div class="cv-tile"><b>' + esc(countLabel(days, 'день', 'дня', 'дней')) + '</b><span>подряд</span></div></div>';
+  }
+  // the board is in «Тетрадь»; on a phone its «Доска» pane
+  function showBoard() {
+    if (nav.section() !== 'tetrad') nav.go('tetrad');
+    if (window.innerWidth < 900 && S.pane !== 'board') { S.pane = 'board'; renderPane(); }
+  }
+  function startRepeat() {
+    var due = dueQueue(S.books, Date.now());
+    if (!due.length) { toast('Сейчас повторять нечего.'); return; }
+    S.repQ = due.map(function (x) { return { b: x.b, i: x.i }; });
+    nextPuzzle(); showBoard();
+  }
+  function openSet(id) {
+    var book = S.books.filter(function (b) { return b.id === id; })[0];
+    if (!book) return;
+    S.book = book; S.filter = 'all'; S.q = '';
+    var list = book.items.filter(function (i) { return i.type === 'puzzle'; });
+    var it = list.filter(function (i) { return !i.solved && !(i.stat && i.stat.n); })[0] || list.filter(function (i) { return i.stat && i.stat.res === 'fail'; })[0] || list[0] || book.items[0];
+    if (it) loadItem(book, it); else renderAll();
+    showBoard();
   }
 
   // ================= движок (оценка: engine/uci.js) =================
@@ -378,7 +424,7 @@ import { solutionLocked } from '../sync/model.js';
     $$('.tab').forEach(function (t) { t.setAttribute('aria-selected', t.getAttribute('data-pane') === S.pane ? 'true' : 'false'); });
   }
   function renderAll() {
-    renderLibrary(); renderStage(); renderBoard(); renderMoves(); renderCm(); renderNavState(); renderEngine(); renderPane();
+    renderLibrary(); renderStage(); renderBoard(); renderMoves(); renderCm(); renderNavState(); renderEngine(); renderPane(); renderTasks();
     var ns = $('#notation'); if (ns && ns.value !== S.notation) ns.value = S.notation;
   }
 
@@ -439,7 +485,8 @@ import { solutionLocked } from '../sync/model.js';
     getDl: function () { return Dl; }, live: function () { return Live; },
     solutionHidden: function () { return solutionLocked(S.book, { type: 'puzzle' }); },
     setActiveEditor: function (v) { activeEditor = v; },
-    openScan: function (file) { return scanDialog.open(file); }
+    openScan: function (file) { return scanDialog.open(file); },
+    showBoard: function () { showBoard(); }
   };
   // scanned books (ui/scan-dialog.js); page processing is plugged in by scan/process.js
   var scanDialog = createScanDialog({ processPage: processScanPage, onResults: onScanResults });
@@ -464,7 +511,7 @@ import { solutionLocked } from '../sync/model.js';
         return getImages(fp, result.id).then(function (im) { return im ? referenceFromScan(result, im.board, prof, fp + ':' + result.id) : null; })
           .then(function (ref) { return ref ? Refs.add(ref) : 0; });
       },
-      onClose: function () { if (touched) { S.book = touched; S.filter = 'all'; } renderAll(); }
+      onClose: function () { if (touched) { S.book = touched; S.filter = 'all'; if (nav.section() !== 'tetrad') nav.go('tetrad'); } renderAll(); }
     });
   });
   var openProgress = createProgressDialog(dialogCtx).openProgress;
@@ -565,12 +612,8 @@ import { solutionLocked } from '../sync/model.js';
       }
       if ((a = e.target.closest('[data-open]'))) { var it = S.book.items.filter(function (x) { return x.id === a.getAttribute('data-open'); })[0]; if (it) loadItem(S.book, it); return; }
       if ((a = e.target.closest('[data-edit]'))) { var it2 = S.book.items.filter(function (x) { return x.id === a.getAttribute('data-edit'); })[0]; if (it2) editItem(S.book, it2); return; }
-      if ((a = e.target.closest('[data-delitem]'))) {
-        var iid = a.getAttribute('data-delitem');
-        S.book.items = S.book.items.filter(function (x) { return x.id !== iid; });
-        if (S.item && S.item.id === iid) { S.item = null; S.root = Core.makeRoot(); S.cur = S.root; }
-        Store.save(S.book); renderAll(); return;
-      }
+      if ((a = e.target.closest('[data-delitem]'))) { deleteItem(a.getAttribute('data-delitem')); return; }
+      if ((a = e.target.closest('[data-act="repeat"]'))) { startRepeat(); return; }
       if ((a = e.target.closest('[data-f]'))) { S.filter = a.getAttribute('data-f'); renderLibrary(); return; }
       if ((a = e.target.closest('[data-nag]'))) { setNag(a.getAttribute('data-nag')); return; }
       if (e.target.closest('#btn-draw')) { S.drawMode = !S.drawMode; var bd = $('#btn-draw'); bd.setAttribute('aria-pressed', String(S.drawMode)); renderBoard(); return; }
@@ -584,7 +627,6 @@ import { solutionLocked } from '../sync/model.js';
         else if (act === 'delmove') deleteFromHere(); else if (act === 'promote') promoteVariation();
         else if (act === 'copyfen') copyText(S.cur.fen, 'FEN скопирован');
         else if (act === 'cleardraw') clearDraw();
-        else if (act === 'newgame') recordDialog.openNewGame();
         else if (act === 'headers') recordDialog.openHeaders();
         return;
       }
@@ -593,18 +635,49 @@ import { solutionLocked } from '../sync/model.js';
     $('#q').addEventListener('input', function (e) { S.q = e.target.value; renderLibrary(); });
     $('#notation').addEventListener('change', function (e) { S.notation = e.target.value; lsSet('st.notation', S.notation); renderAll(); });
     $$('.tab').forEach(function (t) { t.addEventListener('click', function () { S.pane = t.getAttribute('data-pane'); renderPane(); }); });
-    $('#btn-import').addEventListener('click', openImport);
-    $('#btn-newgame').addEventListener('click', function () { recordDialog.openNewGame(); });
+    $('#btn-import').addEventListener('click', function () { openImport(); });
+    $('#btn-paste').addEventListener('click', function () { openImport({ paste: true }); });
     $('#btn-diagram').addEventListener('click', function () { openDiagram(); });
     $('#btn-setup').addEventListener('click', function () { openEditor(); });
     $('#btn-data').addEventListener('click', openData);
     $('#btn-progress').addEventListener('click', openProgress);
     $('#cmtext').addEventListener('input', onCmInput);
     $('#btn-theme').addEventListener('click', function () {
-      var root = document.documentElement, dark = root.getAttribute('data-theme') === 'dark' || (!root.getAttribute('data-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
-      root.setAttribute('data-theme', dark ? 'light' : 'dark'); lsSet('st.theme', dark ? 'light' : 'dark');
+      var dark = isDark();
+      document.documentElement.setAttribute('data-theme', dark ? 'light' : 'dark'); lsSet('st.theme', dark ? 'light' : 'dark');
+      themeLabel();
+    });
+    $('#tasks-body').addEventListener('click', function (e) {
+      var a;
+      if (e.target.closest('#tk-repeat')) { startRepeat(); return; }
+      if ((a = e.target.closest('[data-set]'))) openSet(a.getAttribute('data-set'));
     });
     bindBoard();
+  }
+  function isDark() {
+    var root = document.documentElement;
+    return root.getAttribute('data-theme') === 'dark' || (!root.getAttribute('data-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  }
+  function themeLabel() { var el = $('#pf-theme-sub'); if (el) el.textContent = 'Сейчас ' + (isDark() ? 'тёмная' : 'светлая') + '. Нажмите, чтобы сменить.'; }
+  // «×» at an item: removed at once, «Вернуть» in the toast brings it back (design review, P1)
+  function deleteItem(iid) {
+    var book = S.book; if (!book || isRemoteBook(book)) return;
+    var idx = -1; book.items.forEach(function (x, k) { if (x.id === iid) idx = k; });
+    if (idx < 0) return;
+    var it = book.items[idx], wasOpen = S.item && S.item.id === iid;
+    book.items = book.items.filter(function (x) { return x !== it; });
+    if (wasOpen) { S.item = null; S.root = Core.makeRoot(); S.cur = S.root; }
+    Store.save(book);
+    if (it.shared && gamesHook) { try { gamesHook(it, true); } catch (e) { /* offline */ } }
+    renderAll();
+    toast('Удалено: «' + it.title + '»', '', { label: 'Вернуть', run: function () {
+      if (book.items.indexOf(it) >= 0) return;
+      var pos = Math.min(idx, book.items.length);
+      book.items = book.items.slice(0, pos).concat([it], book.items.slice(pos));
+      Store.save(book);
+      if (it.shared && gamesHook) { try { gamesHook(it); } catch (e) { /* offline */ } }
+      if (wasOpen && S.book === book) loadItem(book, it, true); else renderAll();
+    } });
   }
   function nextPuzzle() {
     while (S.repQ && S.repQ.length) {
@@ -626,7 +699,8 @@ import { solutionLocked } from '../sync/model.js';
     scheduleEngine: scheduleEngine, stopEngineRun: stopEngineRun,
     drawPayload: drawPayload, applyDraw: applyDraw,
     getActiveEditor: function () { return activeEditor; },
-    setDl: function (d) { Dl = d; }
+    setDl: function (d) { Dl = d; },
+    showBoard: function () { showBoard(); }
   });
 
   // ================= запуск =================
@@ -660,6 +734,12 @@ import { solutionLocked } from '../sync/model.js';
     if (!Store.persistent) toast('Хранилище браузера недоступно: книги сохранятся только до закрытия страницы.', 'warn');
     window.__app = { S: S, loadItem: loadItem };
     Live.init();
+    themeLabel();
+    nav.onShow('tasks', function () { renderTasks(); });
+    nav.onShow('profile', function () { renderProfile(); });
+    nav.onShow('tetrad', function () { renderLibrary(); });
+    nav.onShow('new', function () { recordDialog.render($('#newgame-body')); });
+    nav.onRole(function () { renderLibrary(); });
   }
 
 // Resolves when the library has been loaded from storage.
@@ -676,10 +756,14 @@ export function setLiveCloud(cloud) { Live.setCloud(cloud); }
 // Stage 4: hook for the cloud sync (called after a puzzle result is recorded locally).
 var progressHook = null;
 export function setProgressHook(fn) { progressHook = fn; }
+// Student's recorded games -> the coach: gamesHook(item, deleted)
+var gamesHook = null;
+export function setGamesHook(fn) { gamesHook = fn; }
 
 // What the account/sync UI needs from the app.
 export function appContext() {
   return { S: S, Store: Store, toast: toast, openModal: openModal, renderAll: renderAll, esc: esc, lsGet: lsGet, lsSet: lsSet,
+    openItem: function (book, item) { S.book = book; S.filter = 'all'; loadItem(book, item); showBoard(); },
     exportBackup: function () { return dataDialog.exportBackup(); },
     saveFile: function (name, text, mime) { return dataDialog.saveFile(name, text, mime); } };
 }

@@ -125,6 +125,7 @@ export function createLive(ctx) {
     session = createLessonSession({ role: 'c', transport: backend.transport(id), S: S, me: { k: 'coach', n: p.display_name || 'Тренер' }, coachName: p.display_name || 'Тренер', hooks: hooks(true) });
     await session.start();
     ctx.renderAll(); bar();
+    if (ctx.showBoard) ctx.showBoard(); // the lesson is led on the board («Тетрадь»)
   }
   function openStart() {
     var m = openModal('<h3>Онлайн-урок</h3><div id="lv-body"><p class="hint-note">Загружаю учеников…</p></div>' +
@@ -132,7 +133,7 @@ export function createLive(ctx) {
     var body = m.el.querySelector('#lv-body'), go = m.el.querySelector('#lv-go');
     backend.listStudents().then(function (list) {
       list = list || [];
-      if (!list.length) { body.innerHTML = '<p class="status warn">Учеников пока нет. Добавьте их в «Аккаунт → Добавить ученика».</p>'; return; }
+      if (!list.length) { body.innerHTML = '<p class="status warn">Учеников пока нет. Добавьте их в разделе «Ученики» → «+ Добавить ученика».</p>'; return; }
       body.innerHTML = '<p class="hint-note">Кого позвать на урок? Им придёт приглашение в приложении. Ученики увидят вашу доску: ходы, варианты, стрелки и ваши комментарии. Текст книг не отправляется.</p>' +
         '<div class="lv-pick">' + list.map(function (s) {
           return '<label class="chk"><input type="checkbox" data-s="' + esc(s.id) + '"' + (s.bound_at !== null ? ' checked' : '') + '> ' + esc(s.nick) + (s.bound_at ? '' : ' <span class="hint-note">(ещё не вошёл)</span>') + '</label>';
@@ -166,6 +167,7 @@ export function createLive(ctx) {
     session = createLessonSession({ role: 's', transport: backend.transport(offer.lesson_id), S: S, me: { k: 's' + Math.random().toString(36).slice(2, 10), n: p.nick || 'Ученик' }, coachName: offer.coach_name || '', hooks: hooks(false) });
     await session.start();
     bar();
+    if (ctx.showBoard) ctx.showBoard(); // the coach's board is in «Тетрадь»
   }
   async function poll() {
     if (!backend || polling) return;
@@ -202,8 +204,8 @@ export function createLive(ctx) {
     if (!el || !btn) return;
     var r = role(), html = '';
     btn.hidden = !(r === 'coach' && inited);
-    btn.textContent = coachIn() ? 'Закончить урок' : 'Начать урок';
-    btn.classList.toggle('primary', !coachIn());
+    btn.textContent = coachIn() ? 'Закончить урок' : 'Начать онлайн-урок';
+    btn.classList.toggle('on', coachIn());
     if (coachIn()) {
       var s = session.state, kids = names(s.members, 's');
       var net = s.status === 'denied' ? ' Нет доступа к каналу урока: проверьте настройки облака.' : s.status !== 'online' ? ' Нет связи, переподключаюсь…' : '';
