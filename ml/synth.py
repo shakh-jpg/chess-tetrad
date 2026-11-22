@@ -539,12 +539,18 @@ def make_board(seed):
     return cells, labels, look
 
 
+def _set_photo(on):
+    global PHOTO
+    PHOTO = on
+
+
 def make_dataset(n_boards, seed, keep_empty=0.35, workers=4, progress=True):
     """X uint8 (N, 48, 48), y int64 (N,), look per sample ('book'/'app'/'photo' as 0/1/2)."""
     seeds = [seed * 1_000_003 + i for i in range(n_boards)]
     if workers > 1:
         from multiprocessing import Pool
-        with Pool(workers) as pool:
+        # worker processes start fresh on Windows (spawn): pass the PHOTO flag explicitly
+        with Pool(workers, initializer=_set_photo, initargs=(PHOTO,)) as pool:
             out = []
             for i, r in enumerate(pool.imap(make_board, seeds, chunksize=8)):
                 out.append(r)
