@@ -94,6 +94,13 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (with «Тренер и ученики») is an attempt checked on the coach's board. Lesson solving is not
   recorded in anyone's spaced repetition. «Следующая задача» in the lesson opens the next puzzle for
   solving.
+- Online lesson: the coach's arrows and marked squares (right mouse button or «Рисовать») reach the
+  students reliably: drawn, removed or erased with «Стереть» — the students' boards change at once
+  (strokes in quick succession go as one small message). The drawing belongs to its move, as on the
+  coach's board, and comes with the board to a student who joins late or reconnects. It is also shown
+  with «Решение: скрыто» (only squares travel, never moves of the solution). A student's «Стереть» no
+  longer wipes the coach's drawing from the student's own board. Incoming drawings are checked: real
+  squares only, no zero-length arrows or repeats, at most 30 arrows and 64 marks.
 
 ## [0.2.0] - 2026-11-15
 
