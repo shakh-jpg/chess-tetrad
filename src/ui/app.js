@@ -9,6 +9,7 @@ import { Refs } from '../recognition/refs.js';
 import { Store } from '../storage/store.js';
 import { fenToMap, kingSq } from '../board/position.js';
 import { PIECE, boardSVG, sqFromEvent, svgPoint, ensurePieceSprite, pieceIcon } from '../board/svg.js';
+import { currentDraw, toggleDraw, clearDraw as clearDrawOf, drawPayload as drawPayloadOf, applyDraw as applyDrawOf } from '../board/draw.js';
 import { newStat, applyResult, bumpLog } from '../srs/srs.js';
 import { createLive } from '../live/live.js';
 import { sampleBook } from './sample-book.js';
@@ -257,9 +258,10 @@ import { RECORD_BOOK } from './record.js';
     }
     if (S.hint && S.hint.to) arrows.push({ from: S.hint.from, to: S.hint.to, cls: 'hint' });
     var marks = [];
-    if (S.draw && S.draw.node === S.cur) {
-      S.draw.arrows.forEach(function (a) { arrows.push({ from: a.from, to: a.to, cls: 'draw' }); });
-      marks = S.draw.marks.slice();
+    var dr = currentDraw(S);
+    if (dr) {
+      dr.arrows.forEach(function (a) { arrows.push({ from: a.from, to: a.to, cls: 'draw' }); });
+      marks = dr.marks.slice();
     }
     if (S.dw && S.dw.to && S.dw.to !== S.dw.from) arrows.push({ from: S.dw.from, to: S.dw.to, cls: 'draw prev' });
     var check = g.in_check() ? kingSq(pieces, g.turn()) : null;
@@ -486,33 +488,21 @@ import { RECORD_BOOK } from './record.js';
   }
 
   // ================= рисование на доске =================
-  function ensureDraw() { if (!S.draw || S.draw.node !== S.cur) S.draw = { node: S.cur, arrows: [], marks: [] }; return S.draw; }
+  // one drawing, attached to the move it was drawn on (board/draw.js); the coach's goes to the students
   function finishDraw(e, host) {
     var d = S.dw; S.dw = null; if (!d) return;
     var svg = $('svg', host), to = svg ? sqFromEvent(svg, e, S.flipped) : null;
-    if (to) {
-      var dr = ensureDraw();
-      if (to === d.from) { var mi = dr.marks.indexOf(to); if (mi >= 0) dr.marks.splice(mi, 1); else dr.marks.push(to); }
-      else {
-        var ai = -1; dr.arrows.forEach(function (a, i) { if (a.from === d.from && a.to === to) ai = i; });
-        if (ai >= 0) dr.arrows.splice(ai, 1); else if (dr.arrows.length < 30) dr.arrows.push({ from: d.from, to: to });
-      }
-      Live.drawChanged();
-    }
+    if (to && toggleDraw(S, d.from, to)) Live.drawChanged();
     renderBoard();
   }
-  function clearDraw() { if (S.draw && S.draw.node === S.cur && (S.draw.arrows.length || S.draw.marks.length)) { S.draw = null; Live.drawChanged(); } renderBoard(); }
-  function drawPayload() {
-    if (!(S.draw && S.draw.node === S.cur) || !(S.draw.arrows.length || S.draw.marks.length)) return undefined;
-    return { a: S.draw.arrows.map(function (x) { return x.from + x.to; }), m: S.draw.marks.slice() };
+  function clearDraw() {
+    // a student in the lesson sees the coach's drawing: only the coach erases it
+    if (Live.editBlocked()) { if (currentDraw(S)) toast('На уроке рисует только тренер.'); return; }
+    if (clearDrawOf(S)) Live.drawChanged();
+    renderBoard();
   }
-  function applyDraw(dw) {
-    var SQ = /^[a-h][1-8]$/;
-    if (!dw || typeof dw !== 'object') { S.draw = null; return; }
-    var a = (Array.isArray(dw.a) ? dw.a : []).slice(0, 30).filter(function (x) { return typeof x === 'string' && SQ.test(x.slice(0, 2)) && SQ.test(x.slice(2)) && x.length === 4; }).map(function (x) { return { from: x.slice(0, 2), to: x.slice(2) }; });
-    var m = (Array.isArray(dw.m) ? dw.m : []).slice(0, 30).filter(function (x) { return typeof x === 'string' && SQ.test(x); });
-    S.draw = (a.length || m.length) ? { node: S.cur, arrows: a, marks: m } : null;
-  }
+  function drawPayload() { return drawPayloadOf(S); }
+  function applyDraw(dw) { applyDrawOf(S, dw); }
 
   // ================= диалоги (ui/*-dialog.js) =================
   var Dl = null;

@@ -326,7 +326,8 @@ export function createLive(ctx) {
     setup: function () { /* the position editor is not mirrored; a saved position opens as a new record and is sent */ },
     treeChanged: function () { if (coachIn()) { session.treeChanged(); storeSoon(); } },
     curChanged: function () { if (session) session.curChanged(); },
-    drawChanged: function () { if (coachIn()) session.curChanged(); },
+    // the coach's arrows and marks go to the students; a student's own drawing stays on the student's screen
+    drawChanged: function () { if (coachIn()) session.drawChanged(); },
     flipChanged: function () { if (coachIn()) session.flipChanged(); },
     // before the app replaces the board with another record: the lesson keeps the old one
     // (the student: the live board is kept, then itemLoaded() takes the student out of the lesson)

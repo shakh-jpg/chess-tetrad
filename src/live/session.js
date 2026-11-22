@@ -3,8 +3,9 @@
 // tested in Node with the in-memory transport (tests/live.test.js).
 //
 // Coach -> students ('c' channel): state (everything, only when someone (re)connects or a new
-//   record is opened), mv (one move: tiny), tree (other edits: movetext), cur (current move,
-//   arrows), mode (who moves, engine, board side), end. Every message that carries the current
+//   record is opened), mv (one move: tiny), tree (other edits: movetext), cur (current move and
+//   the coach's arrows / marked squares on it: 'dw'; every message with the current move carries
+//   'dw', so a student who joins late or reconnects gets the drawing with the board), mode (who moves, engine, board side), end. Every message that carries the current
 //   move also carries 'sv': the coach's puzzle-solving state (null: free analysis), so a student's
 //   board is in the same mode as the coach's: «Решать», hints, «Ещё раз», «Показать решение» are
 //   the coach's buttons only, students follow them.
@@ -24,6 +25,8 @@ import * as P from './protocol.js';
  *          solveMove(san) -> false if the attempt cannot be taken now;
  *   student: applySolve(sv|null) -> puts the board into (or out of) the coach's solving mode
  */
+var CUR_MS = 60, DRAW_MS = 120;
+
 export function createLessonSession(o) {
   var S = o.S, T = o.transport, H = o.hooks, isCoach = o.role === 'c';
   var st = {
@@ -129,17 +132,27 @@ export function createLessonSession(o) {
       T.sendCoach('tree', { d: st.doc.id, rev: st.rev, mt: mt, cur: P.nodePath(S.cur), dw: draw(), sv: sv() });
     }
   }
+  // the current move (with its drawing and the solving state) goes out after a short pause: quick
+  // navigation or several strokes in a row make one message
+  function sendCur() {
+    curTimer = null;
+    if (!st.open || !st.doc) return;
+    if (st.hide) hiddenSync(); else T.sendCoach('cur', { d: st.doc.id, rev: st.rev, path: P.nodePath(S.cur), dw: draw(), sv: sv() });
+  }
+  function scheduleCur(ms) { clearTimeout(curTimer); curTimer = setTimeout(sendCur, ms); }
   function curChanged() {
     if (!st.open || applying || !st.doc) return;
-    if (isCoach) {
-      clearTimeout(curTimer);
-      curTimer = setTimeout(function () {
-        if (!st.open || !st.doc) return;
-        if (st.hide) hiddenSync(); else T.sendCoach('cur', { d: st.doc.id, rev: st.rev, path: P.nodePath(S.cur), dw: draw(), sv: sv() });
-      }, 60);
-    } else if (st.synced && !st.lock) {
+    if (isCoach) scheduleCur(CUR_MS);
+    else if (st.synced && !st.lock) {
       T.sendStudent('go', { d: st.doc.id, rev: st.rev, at: P.nodePath(S.cur) });
     }
+  }
+  // coach: an arrow or a mark drawn or removed, «Стереть». The drawing belongs to the current move
+  // and travels in the 'cur' message (only squares: never moves of a hidden solution). A student's
+  // own drawing is never sent: for a student this does nothing (and live.js calls it for the coach only).
+  function drawChanged() {
+    if (!isCoach || !st.open || !st.doc) return;
+    scheduleCur(DRAW_MS);
   }
   function sendMode() { if (isCoach && st.open) T.sendCoach('mode', { lock: st.lock, eng: st.eng, flip: !!S.flipped }); }
   function onStudent(evt, payload) {
@@ -284,7 +297,7 @@ export function createLessonSession(o) {
         onCoach: onCoach, onStudent: onStudent, onPresence: onPresence, onStatus: onStatus });
       if (isCoach) docChanged();
     },
-    docChanged: docChanged, treeChanged: treeChanged, curChanged: curChanged,
+    docChanged: docChanged, treeChanged: treeChanged, curChanged: curChanged, drawChanged: drawChanged,
     itemLeaving: function () { if (st.open) snapshotDoc(); },
     setMode: function (m) {
       if (!isCoach) return;
