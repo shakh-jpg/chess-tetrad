@@ -7,6 +7,13 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- «Диаграмма» from a phone photo: the board is found by itself (the largest 8×8 board, not the
+  previews of other boards; the field without the frame and coordinates; perspective straightened).
+  The grid is drawn over the picture, 4 corner handles (44 px) can be dragged, with a magnifier;
+  a frame drawn by hand snaps to the cells. On a phone: «Сфотографировать» (camera) and a tip how
+  to shoot. A square without the contrast of a piece (wood texture, glare, moire) is read as empty.
+- `ml/synth.py`: photo look behind the `PHOTO` flag (`train.py --photo`). The model trained with it
+  (v3) was not better on real boards, so the app keeps SquareNet v1.
 - Sections from the approved prototype: «Тетрадь», «Добавить», «Ученики», «Профиль» for a coach;
   «Задания», «Тетрадь», «Профиль» for a student (no coach tools); without an account — no «Ученики»
   tab (its address explains how to connect the cloud). Tabs on top on a computer, a bottom bar with
