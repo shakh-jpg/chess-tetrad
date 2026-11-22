@@ -39,6 +39,7 @@
     "src/scan/scan-store.js",
     "src/scan/moves.js",
     "src/scan/cnn-post.js",
+    "src/scan/photo-board.js",
     "src/recognition/refs.js",
     "src/recognition/cnn.js",
     "src/types/assets.d.ts"

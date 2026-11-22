@@ -5,6 +5,7 @@ import { Recog } from '../recognition/recog.js';
 import { mapToFen } from '../board/position.js';
 import { Chess } from '../core/chess.js';
 import { cnnClassify } from '../recognition/cnn.js';
+import { grayOf, warpGray, squaresOfWarp } from './photo-board.js';
 import { squareFromProbs, blendWithSamples, confFromMargin, unit, detectFlip, squareName, LOW_MARGIN } from './cnn-post.js';
 
 /** Copies a rectangle of grayscale pixels to a canvas (the recognizer works on canvases). */
@@ -301,12 +302,25 @@ export function canvasSquares(src, rect) {
  * 'b' Black at the bottom, 'auto' decided from the pawns (cnn-post.js detectFlip; White at the
  * bottom when unsure). Network first, the old classifier when it is unavailable.
  * @param {{old?: any[], nn?: any[]}|null} samples of the chosen book
+ * @param {[number, number][]} [quad] corners of the field on src (a photo): TL, TR, BR, BL; then rect is ignored
  * @returns {Promise<{squares: any[], flipped: boolean, autoFlipped: boolean, cnn: boolean, grays: Object<string, Uint8Array>}>}
  *   grays: the 48x48 squares by square name (kept as recognition references when the coach confirms)
  */
-export async function recognizePicture(src, rect, orient, samples) {
+export async function recognizePicture(src, rect, orient, samples, quad) {
+  if (quad) {
+    // a photo: the field as 4 corners, straightened (scan/photo-board.js)
+    var cv = /** @type {any} */ (src), w = cv.width, h = cv.height;
+    var id = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h);
+    var board = warpGray(grayOf(id), quad, S * 8);
+    var flat = grayToCanvas({ width: S * 8, height: S * 8, gray: board }, { x: 0, y: 0, w: S * 8, h: S * 8 });
+    return recognizeCut(squaresOfWarp(board, S), flat, { x: 0, y: 0, w: S * 8, h: S * 8 }, orient, samples);
+  }
+  return recognizeCut(canvasSquares(src, rect), src, rect, orient, samples);
+}
+
+/** The squares of a cut board -> pieces (network first, the old classifier on src/rect as fallback). */
+async function recognizeCut(squares, src, rect, orient, samples) {
   var t0 = now(), s = samples || {}, flip = orient === 'b', auto = orient === 'auto' || !orient;
-  var squares = canvasSquares(src, rect);
   var rs = await recognizeSquaresCnn(squares, s.nn || null, flip);
   var out, cnn = !!rs;
   if (rs) out = rs.squares;
