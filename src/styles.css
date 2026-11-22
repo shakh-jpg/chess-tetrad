@@ -551,3 +551,10 @@ a.btn { text-decoration: none; color: inherit; }
   /* the card stays in view while the list scrolls */
   .st-cardcol { position: sticky; top: 0; max-height: calc(100dvh - 90px); overflow: auto; }
 }
+@media (max-width: 767px) {
+  /* on a phone the toast is on top: it must not cover the recording buttons or the bottom bar */
+  .toast { top: calc(10px + env(safe-area-inset-top, 0px)); bottom: auto; transform: translate(-50%, -20px); }
+  .toast.show { transform: translate(-50%, 0); }
+}
+.stage-head p, .hint-note, .page-lead { text-wrap: pretty; }
+.explain p { text-wrap: pretty; }
