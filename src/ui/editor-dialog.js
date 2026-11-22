@@ -9,6 +9,7 @@ import { Store } from '../storage/store.js';
 import { Samples } from '../recognition/samples.js';
 import { Refs, makeRef, unsureSquares } from '../recognition/refs.js';
 import { recognizePicture } from '../scan/recognize.js';
+import { createBoardPicker } from './board-picker.js';
 import { fenToMap, mapToFen } from '../board/position.js';
 import { boardSVG, sqFromEvent, pieceIcon } from '../board/svg.js';
 import { openPdf } from '../pdf-import/files.js';
@@ -124,8 +125,10 @@ export function createEditorDialog(ctx) {
   // ================= диаграмма из книги → позиция =================
   function openDiagram() {
     var m = openModal('<h3>Диаграмма из книги</h3>' +
-      '<p class="hint-note">Загрузите картинку или PDF, затем обведите на странице только доску 8×8 без рамки и подписей. Распознавание приблизительное, результат всегда можно поправить.</p>' +
+      '<p class="hint-note">Загрузите картинку, фото или PDF. На фото и скриншоте доска находится сама: проверьте, что сетка легла на клетки, при необходимости перетащите углы. На странице PDF обведите только доску 8×8 без рамки и подписей. Распознавание приблизительное, результат всегда можно поправить.</p>' +
+      '<p class="hint-note" id="dg-cam-tip" hidden>Как снимать: держите телефон ровно над экраном или книгой, доска целиком в кадре и занимает его почти весь, без бликов и тени от телефона.</p>' +
       '<div class="dg-bar"><label class="btn"><input id="dg-file" type="file" accept="image/*,.pdf" hidden>Выбрать файл</label>' +
+      '<label class="btn" id="dg-cam-l" hidden><input id="dg-cam" type="file" accept="image/*" capture="environment" hidden>Сфотографировать</label>' +
       '<span class="dg-pg" id="dg-pg" hidden><button class="btn" id="dg-prev">‹</button> <span id="dg-pgn"></span> <button class="btn" id="dg-next">›</button></span>' +
       '<label class="fld">Внизу<select id="dg-orient"><option value="auto">определить сама</option><option value="w">белые</option><option value="b">чёрные (доска повёрнута)</option></select></label></div>' +
       '<div class="dg-bar"><label class="fld grow">Набор образцов (книга)<input id="dg-prof" list="dg-profs" type="text" placeholder="Например: Завлечение" autocomplete="off"></label>' +
@@ -134,7 +137,7 @@ export function createEditorDialog(ctx) {
       '<div class="dg-stage" id="dg-stage"><p class="empty-note">Файл не выбран. Можно вставить картинку из буфера обмена (Ctrl+V).</p></div>' +
       '<div id="dg-status" class="status"></div>' +
       '<div class="modal-act"><button class="btn" data-close>Отмена</button><button class="btn primary" id="dg-go" disabled>Распознать</button></div>', 'wide');
-    var D = { src: null, rect: null, pdf: null, page: 1, sc: 1 };
+    var D = { src: null, pdf: null, page: 1, sc: 1, picker: null };
     var profIn = $('#dg-prof', m.el), profInfo = $('#dg-prof-info', m.el), profReset = $('#dg-prof-reset', m.el);
     profIn.value = Samples.last || (Samples.names()[0] || '');
     function profUpd() {
@@ -145,40 +148,34 @@ export function createEditorDialog(ctx) {
     profIn.addEventListener('input', profUpd); profUpd();
     profReset.addEventListener('click', function () { var n = profIn.value.trim(); if (n && confirm('Удалить все образцы набора «' + n + '»?')) { Samples.reset(n); profUpd(); } });
     var stage = $('#dg-stage', m.el), status = $('#dg-status', m.el);
-    function show(canvasOrImg, w, h) {
-      D.src = canvasOrImg; D.rect = null; $('#dg-go', m.el).disabled = true;
-      stage.innerHTML = '<div class="dg-wrap" id="dg-wrap"><canvas id="dg-cv"></canvas><div class="dg-sel" id="dg-sel" hidden></div></div>';
-      var cv = $('#dg-cv', m.el); cv.width = w; cv.height = h; cv.getContext('2d').drawImage(canvasOrImg, 0, 0, w, h);
+    function show(canvasOrImg, w, h, isPdf) {
+      D.src = canvasOrImg; $('#dg-go', m.el).disabled = true;
+      var cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').drawImage(canvasOrImg, 0, 0, w, h);
       D.w = w; D.h = h; D.cv = cv;
-      var wrap = $('#dg-wrap', m.el), sel = $('#dg-sel', m.el), start = null;
-      wrap.addEventListener('pointerdown', function (e) { var r = cv.getBoundingClientRect(); start = { x: e.clientX - r.left, y: e.clientY - r.top }; wrap.setPointerCapture(e.pointerId); sel.hidden = false; upd(e); });
-      wrap.addEventListener('pointermove', function (e) { if (start) upd(e); });
-      wrap.addEventListener('pointerup', function (e) { if (!start) return; upd(e); start = null; finish(); });
-      function upd(e) {
-        var r = cv.getBoundingClientRect(), x = Math.max(0, Math.min(r.width, e.clientX - r.left)), y = Math.max(0, Math.min(r.height, e.clientY - r.top));
-        var dx = x - start.x, dy = y - start.y, side = Math.max(Math.abs(dx), Math.abs(dy));
-        var x0 = dx < 0 ? start.x - side : start.x, y0 = dy < 0 ? start.y - side : start.y;
-        x0 = Math.max(0, x0); y0 = Math.max(0, y0);
-        sel.style.left = x0 + 'px'; sel.style.top = y0 + 'px'; sel.style.width = side + 'px'; sel.style.height = side + 'px';
-        D.rect = { x: x0 / r.width * D.w, y: y0 / r.height * D.h, w: side / r.width * D.w, h: side / r.height * D.h };
-      }
-      function finish() { var ok = D.rect && D.rect.w > 40; $('#dg-go', m.el).disabled = !ok; status.className = 'status'; status.textContent = ok ? 'Область выбрана. Сетка 8×8 должна совпадать с клетками. Если нет, обведите заново.' : 'Область слишком мала.'; }
-      // A (nearly) square picture is usually just the board (a screenshot from a phone app):
-      // select it whole, so on a phone it is enough to press «Распознать».
-      if (Math.abs(w / h - 1) < 0.06) {
-        var s = Math.min(w, h);
-        D.rect = { x: 0, y: 0, w: s, h: s };
-        sel.hidden = false; sel.style.left = '0px'; sel.style.top = '0px';
-        sel.style.width = (s / w * 100) + '%'; sel.style.height = (s / h * 100) + '%';
-        finish();
-        status.textContent = 'Похоже, на картинке только доска — она выбрана целиком. Если это не так, обведите доску заново.';
-      }
+      D.picker = createBoardPicker(stage, cv, {
+        photo: !isPdf,
+        onChange: function (msg, ok) { $('#dg-go', m.el).disabled = !ok; status.className = 'status'; status.textContent = msg; }
+      });
+      if (isPdf) return;
+      var square = Math.abs(w / h - 1) < 0.06;
+      status.className = 'status'; status.textContent = 'Ищу доску на картинке…';
+      // let the dialog paint first: the search takes up to a second on a phone
+      setTimeout(function () {
+        var found;
+        try { found = D.picker.autoFind(); } catch (e) { found = false; }
+        var q = found && D.picker.state.quad;
+        // A (nearly) square picture that is all board (a screenshot from a phone app): the whole
+        // picture, as before, so on a phone it is enough to press «Распознать».
+        if (square && (!q || polyArea(q) > 0.85 * Math.min(w, h) * Math.min(w, h))) D.picker.selectAll();
+        else if (!found) { status.className = 'status'; status.textContent = 'Доска не найдена. Обведите её мышью или пальцем, затем при необходимости перетащите углы.'; }
+      }, 30);
     }
+    function polyArea(q) { var a = 0; for (var i = 0; i < 4; i++) { var p = q[i], r = q[(i + 1) % 4]; a += p[0] * r[1] - r[0] * p[1]; } return Math.abs(a) / 2; }
     async function renderPdf() {
       var page = await D.pdf.getPage(D.page), vp = page.getViewport({ scale: 2 });
       var cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
       await page.render({ canvas: cv, canvasContext: cv.getContext('2d'), viewport: vp }).promise;
-      show(cv, cv.width, cv.height); $('#dg-pgn', m.el).textContent = D.page + ' / ' + D.pdf.numPages;
+      show(cv, cv.width, cv.height, true); $('#dg-pgn', m.el).textContent = D.page + ' / ' + D.pdf.numPages;
     }
     async function loadFile(f) {
       status.className = 'status'; status.textContent = 'Загружаю…';
@@ -187,16 +184,20 @@ export function createEditorDialog(ctx) {
           D.pdf = await openPdf(await f.arrayBuffer()); D.page = 1;
           $('#dg-pg', m.el).hidden = false; await renderPdf();
         } else {
-          $('#dg-pg', m.el).hidden = true;
+          $('#dg-pg', m.el).hidden = true; D.pdf = null;
           var url = URL.createObjectURL(f), img = new Image();
           await new Promise(function (res, rej) { img.onload = res; img.onerror = rej; img.src = url; });
           var sc = Math.min(1, 1600 / Math.max(img.width, img.height));
           show(img, Math.round(img.width * sc), Math.round(img.height * sc));
         }
-        if (!D.rect) status.textContent = 'Обведите доску мышью или пальцем.';
+        if (D.pdf) status.textContent = 'Обведите доску мышью или пальцем.';
       } catch (e) { status.className = 'status bad'; status.textContent = e.message || 'Не удалось открыть файл.'; }
     }
     $('#dg-file', m.el).addEventListener('change', function (e) { if (e.target.files[0]) loadFile(e.target.files[0]); });
+    // phones: a separate «Сфотографировать» button (camera) and a tip how to take the photo
+    var coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    $('#dg-cam-l', m.el).hidden = !coarse; $('#dg-cam-tip', m.el).hidden = !coarse;
+    $('#dg-cam', m.el).addEventListener('change', function (e) { if (e.target.files[0]) loadFile(e.target.files[0]); });
     var onPaste = function (e) { var items = (e.clipboardData && e.clipboardData.files) || []; if (items.length && /^image\//.test(items[0].type)) loadFile(items[0]); };
     document.addEventListener('paste', onPaste); m.onclose = function () { document.removeEventListener('paste', onPaste); };
     $('#dg-prev', m.el).addEventListener('click', function () { if (D.pdf && D.page > 1) { D.page--; renderPdf(); } });
@@ -206,7 +207,9 @@ export function createEditorDialog(ctx) {
       try {
         if (document.fonts && document.fonts.load) { try { await document.fonts.load('48px "Noto Sans Symbols 2"', '♚'); } catch (e) {} }
         var prof = profIn.value.trim();
-        var rd = await recognizePicture(D.cv, D.rect, $('#dg-orient', m.el).value, prof ? { old: Samples.list(prof), nn: Samples.nnList(prof) } : null);
+        var P = D.picker.state;
+        // a plain hand frame keeps the old cut; a found, snapped or moved board is straightened
+        var rd = await recognizePicture(D.cv, P.rect, $('#dg-orient', m.el).value, prof ? { old: Samples.list(prof), nn: Samples.nnList(prof) } : null, P.rect ? undefined : P.quad);
         var res = rd.squares, cells = {}, low = {};
         if (rd.autoFlipped) toast('Похоже, доска повёрнута (чёрные внизу) — позиция развёрнута. Если это не так, выберите «Внизу: белые».');
         res.forEach(function (r) { if (r.p) { cells[r.sq] = r.p; if (r.conf < 0.1) low[r.sq] = 1; } });

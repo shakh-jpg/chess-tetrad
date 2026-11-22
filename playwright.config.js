@@ -22,8 +22,8 @@ export default defineConfig({
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'], ...(process.env.CI ? {} : { channel: 'msedge' }) }, testIgnore: /screenshots/ },
     { name: 'screenshots', use: { ...(process.env.CI ? {} : { channel: 'msedge' }) }, testMatch: /screenshots/ },
-    // Safari's engine; the main flows, the lesson and the phone layout (scan import is Chromium-only)
-    { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: /(app|live|record|coach|sections)\.spec/ }
+    // Safari's engine; the main flows, the lesson, the phone layout and a photo in «Диаграмма» (scan import is Chromium-only)
+    { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: /(app|live|record|coach|sections|diagram-photo)\.spec/ }
   ],
   webServer: {
     // serves dist/ on loopback only
