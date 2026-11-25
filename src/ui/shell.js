@@ -8,6 +8,9 @@ import { lsGet, lsSet } from './util.js';
 var ROLE_KEY = 'st.role'; // last known role (a student offline still gets the student's sections)
 var state = { role: 'local', profile: null, route: { section: 'tetrad' }, prev: null };
 var hooks = {}, roleHooks = [], titleOverride = '';
+// «Играть»: while a game is on, leaving the section asks first. guard(section) -> true: go on;
+// false: the guard has shown its warning and calls nav.go(section, id, { force: true }) if confirmed.
+var guard = null, leaveHook = null;
 var bound = false;
 
 function $(s) { return document.querySelector(s); }
@@ -44,6 +47,8 @@ function apply() {
     try { history.replaceState(history.state, '', location.pathname + location.search + toHash(r)); } catch (e) { /* file:// or sandbox */ }
   }
   var changed = toHash(r) !== toHash(state.route);
+  // the browser's «Назад» cannot be asked first: the section is told (it warns, the game goes on)
+  if (changed && leaveHook && state.route.section !== r.section) { try { leaveHook(state.route.section, r.section); } catch (e) { /* must not break navigation */ } }
   state.prev = state.route;
   state.route = r;
   render();
@@ -76,6 +81,7 @@ export var nav = {
   },
   // go('students', 's1') / go('tetrad', null, { replace: true })
   go: function (section, id, opts) {
+    if (guard && !(opts && opts.force) && section !== state.route.section && !guard(section, id)) return;
     var h = toHash({ section: section, id: id || undefined });
     if (location.hash === h && toHash(state.route) === h) { apply(); return; }
     try {
@@ -97,6 +103,8 @@ export var nav = {
     nav.go(r.section === 'students' ? 'students' : 'tetrad', null, { replace: true });
   },
   setTitle: function (t) { titleOverride = t || ''; setTitle(); },
+  setGuard: function (fn) { guard = fn || null; },
+  onLeave: function (fn) { leaveHook = fn || null; },
   refresh: apply
 };
 

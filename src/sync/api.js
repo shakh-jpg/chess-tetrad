@@ -37,6 +37,9 @@ function pageAll(client, table, cols, orders) {
   });
 }
 
+// the students' games in the coach's overview (without the moves)
+var GAME_COLS = 'id, student_id, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at';
+
 export function createApi(client, opts) {
   opts = opts || {};
   var redirectTo = opts.redirectTo || null;
@@ -114,7 +117,7 @@ export function createApi(client, opts) {
         page('progress', 'student_id, item_id, n, ok, clean, fail, box, res, due_at, last_at', ['student_id', 'item_id']),
         fetchAll(function (a, b) { return client.from('attempts').select('id, student_id, item_id, result, mistakes, hints, seconds, at').gte('at', sinceIso).order('at').order('id').range(a, b); }),
         // the students' games without the moves (they are read when the coach opens a game)
-        page('student_games', 'id, student_id, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at', ['created_at', 'id'])
+        page('student_games', GAME_COLS + ', source, engine_level', ['created_at', 'id'])
       ]);
       var missing = [];
       // older clouds: consent_at (20261122000002), has_password (20261116000001), allow_solution (20261118000001)
@@ -128,13 +131,18 @@ export function createApi(client, opts) {
       if (r[5].error) { if (isMissing(r[5].error, 'attempts')) missing.push('attempts'); else unwrap(r[5]); }
       else attempts = r[5].data || [];
       var games = [];
+      // source / engine_level come with the «Играть» migration (20261126000001)
+      if (r[6].error && /source|engine_level/.test(r[6].error.message || '')) { missing.push('play'); r[6] = await page('student_games', GAME_COLS, ['created_at', 'id']); }
       if (r[6].error) { if (isMissing(r[6].error, 'student_games')) missing.push('games'); else unwrap(r[6]); }
       else games = r[6].data || [];
       return { students: unwrap(r[0]), sets: unwrap(r[1]), assignments: unwrap(r[2]), items: unwrap(r[3]), progress: unwrap(r[4]), attempts: attempts, games: games, missing: missing };
     },
     // One student's game with the moves (RLS: the coach of this student, or the student).
     studentGame: async function (id) {
-      return unwrap(await client.from('student_games').select('id, student_id, start_fen, movetext, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at').eq('id', id).single());
+      var cols = 'id, student_id, start_fen, movetext, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at';
+      var r = await client.from('student_games').select(cols + ', source, engine_level').eq('id', id).single();
+      if (r.error && /source|engine_level/.test(r.error.message || '')) r = await client.from('student_games').select(cols).eq('id', id).single();
+      return unwrap(r);
     },
     // The coach marks a game as gone through (or not). Returns { ok, reviewed_at } / { ok: false, error }.
     markGameReviewed: function (id, reviewed) { return rpc('mark_game_reviewed', { p_id: id, p_reviewed: reviewed !== false }); },
@@ -145,7 +153,7 @@ export function createApi(client, opts) {
       var page = function (table, cols, orders) { return pageAll(client, table, cols, orders); };
       var optional = async function (table, cols, fallbackCols, orders) {
         var r = await page(table, cols, orders);
-        if (r.error && fallbackCols && /consent_at|has_password|allow_solution/.test(r.error.message || '')) r = await page(table, fallbackCols, orders);
+        if (r.error && fallbackCols && /consent_at|has_password|allow_solution|source|engine_level/.test(r.error.message || '')) r = await page(table, fallbackCols, orders);
         if (r.error && isMissing(r.error, table)) return [];
         return unwrap(r);
       };
@@ -158,7 +166,8 @@ export function createApi(client, opts) {
         page('progress', 'student_id, item_id, n, ok, clean, fail, box, last_at, due_at, res, updated_at', ['student_id', 'item_id']),
         optional('attempts', 'id, student_id, item_id, result, mistakes, hints, seconds, at', null, ['at', 'id']),
         optional('lessons', 'id, students, status, started_at, ended_at', null, ['started_at', 'id']),
-        optional('student_games', 'id, student_id, start_fen, movetext, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at', null, ['created_at', 'id'])
+        optional('student_games', 'id, student_id, start_fen, movetext, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at, source, engine_level',
+          'id, student_id, start_fen, movetext, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at', ['created_at', 'id'])
       ]);
       var coach = unwrap(r[0]);
       return { coach: (coach && coach[0]) || {}, students: r[1], sets: r[2], items: unwrap(r[3]), assignments: unwrap(r[4]), progress: unwrap(r[5]), attempts: r[6], lessons: r[7], games: r[8] };

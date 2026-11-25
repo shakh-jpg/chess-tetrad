@@ -100,18 +100,27 @@ function resultText(r) { return r === '1/2-1/2' ? '½-½' : r === '1-0' || r ===
 
 // «Партии ученика» in the student's card. games: rows of student_games (newest first, no moves).
 // opts: { missing: the cloud has no table yet, nick, now, offline }
+// Where the game was played («Играть» adds 'engine', 'coach', 'room'; recorded games are 'otb').
+export function sourceLabel(g) {
+  var s = g && g.source;
+  if (s === 'engine') return 'с движком' + (g.engine_level >= 1 && g.engine_level <= 8 ? ', уровень ' + Math.round(g.engine_level) : '');
+  if (s === 'coach') return 'с тренером';
+  if (s === 'room') return 'игровой зал';
+  return '';
+}
+
 export function studentGamesHTML(games, opts) {
   opts = opts || {};
   var fresh = (games || []).filter(function (g) { return !g.reviewed_at; }).length;
   var html = '<section class="cv-games" id="cv-games"><div class="cv-games-head"><h4>Партии ученика</h4>' +
     (fresh ? '<span class="badge">' + esc(countLabel(fresh, 'новая', 'новые', 'новых')) + '</span>' : '') + '</div>';
   if (opts.missing) return html + '<p class="hint-note">Партии учеников появятся после обновления облака (инструкция: «Обновление: партии учеников»).</p></section>';
-  if (!games || !games.length) return html + '<p class="empty-note">Партий пока нет. Ученик записывает их сам: «Тетрадь → + Новая партия».</p></section>';
+  if (!games || !games.length) return html + '<p class="empty-note">Партий пока нет. Сюда приходят партии, которые ученик записал сам («Тетрадь → + Новая партия»), и сыгранные в «Играть»: с движком, с вами и в игровом зале.</p></section>';
   var me = String(opts.nick || 'Ученик');
   return html + '<div class="sg-list">' + games.map(function (g) {
     var opp = String(g.opponent || '?'), white = g.color === 'b' ? opp : me, black = g.color === 'b' ? me : opp;
     var when = dayWord(g.played_on ? Date.parse(g.played_on + 'T12:00:00') : Date.parse(g.created_at || ''), opts.now);
-    var sub = [g.event || '', when, g.reviewed_at ? 'разобрана' : 'не разобрана'].filter(Boolean).join(' · ');
+    var sub = [sourceLabel(g), g.event || '', when, g.reviewed_at ? 'разобрана' : 'не разобрана'].filter(Boolean).join(' · ');
     var id = esc(g.id);
     return '<div class="sg-row' + (g.reviewed_at ? '' : ' new') + '"><button class="sg-open" data-game="' + id + '"><b>' + esc(white + ' — ' + black + ', ' + resultText(g.result)) + '</b><span>' + esc(sub) + '</span></button>' +
       '<button class="btn sg-rev" data-review="' + id + '" aria-pressed="' + (g.reviewed_at ? 'true' : 'false') + '"' + (opts.offline ? ' disabled' : '') + '>' + (g.reviewed_at ? 'Разобрана ✓' : 'Отметить: разобрана') + '</button></div>';

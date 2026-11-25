@@ -7,9 +7,9 @@ import { openApp, goSection, tap, fakeCloud, openItem } from './helpers.js';
 const PHONE = { viewport: { width: 375, height: 812 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 const visibleTabs = (page) => page.locator('.secnav-i:visible');
 
-test('no account, computer: three tabs on top, addresses, browser «Назад» and «Вперёд»', async ({ page }) => {
+test('no account, computer: four tabs on top, addresses, browser «Назад» and «Вперёд»', async ({ page }) => {
   const errors = await openApp(page);
-  await expect(visibleTabs(page)).toHaveText(['Тетрадь', 'Добавить', 'Профиль']);
+  await expect(visibleTabs(page)).toHaveText(['Тетрадь', 'Добавить', 'Играть', 'Профиль']);
   await expect(page.locator('#sec-tetrad')).toBeVisible();
   await expect(page.locator('.secnav-i[data-sec="tetrad"]')).toHaveAttribute('aria-current', 'page');
   const nav = await page.locator('#secnav').boundingBox();
@@ -155,10 +155,10 @@ test('deleting a record: «Вернуть» in the toast brings it back', async 
   expect(errors).toEqual([]);
 });
 
-test('student: three sections, «Задания» first, no coach tools even by address', async ({ page }) => {
+test('student: four sections, «Задания» first, no coach tools even by address', async ({ page }) => {
   await fakeCloud(page, 'student');
   const errors = await openApp(page);
-  await expect(visibleTabs(page)).toHaveText(['Задания', 'Тетрадь', 'Профиль']);
+  await expect(visibleTabs(page)).toHaveText(['Задания', 'Тетрадь', 'Играть', 'Профиль']);
   await expect(page.locator('#sec-tasks')).toBeVisible();
   await expect(page.locator('#tasks-body')).toContainText('Наборы от тренера');
   await expect(page.locator('#sec-add')).toBeHidden();
@@ -205,7 +205,7 @@ test('student on a phone: «Повторить N задач» opens the board; t
 test('coach, computer: four tabs; a student card by address; the list stays beside it', async ({ page }) => {
   await fakeCloud(page, 'coach');
   const errors = await openApp(page);
-  await expect(visibleTabs(page)).toHaveText(['Тетрадь', 'Добавить', 'Ученики', 'Профиль']);
+  await expect(visibleTabs(page)).toHaveText(['Тетрадь', 'Добавить', 'Играть', 'Ученики', 'Профиль']);
   await page.evaluate(() => { location.hash = '#/students/s2'; });
   await expect(page.locator('#students-body .cv-head h4')).toHaveText('Алия');
   await expect(page.locator('.acc-row[data-sid="s2"]')).toHaveAttribute('aria-current', 'true');

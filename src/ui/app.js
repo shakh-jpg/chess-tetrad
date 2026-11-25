@@ -36,6 +36,8 @@ import { nav } from './shell.js';
 import { dueQueue, tasksHTML, dueStripHTML } from './tasks.js';
 import { streak as srsStreak } from '../srs/srs.js';
 import { RECORD_BOOK } from './record.js';
+import { playLocked, onPlayLock } from '../play/lock.js';
+import { createPlay } from '../play/play.js';
 
   var activeEditor = null;
 
@@ -332,8 +334,8 @@ import { RECORD_BOOK } from './record.js';
     var lock = S.mode === 'solve' && S.solve && !S.solve.done;
     var lb = Live.blocked();
     ['first', 'prev', 'next', 'last'].forEach(function (a) { var el = $('[data-nav="' + a + '"]'); if (el) el.disabled = lock || lb; });
-    var sl = Live.editBlocked(), engNo = Live.engineBlocked();
-    var eb = $('#engine-toggle'); if (eb) { eb.hidden = eb.disabled = engNo; eb.classList.toggle('dim', lock || engNo); eb.title = engNo ? 'Тренер выключил движок на время урока' : (lock ? 'Движок недоступен, пока вы решаете задачу' : ''); eb.setAttribute('aria-pressed', S.engineOn ? 'true' : 'false'); eb.classList.toggle('on', S.engineOn); eb.textContent = S.engineOn ? 'Выключить' : 'Включить'; }
+    var sl = Live.editBlocked(), playing = playLocked(), engNo = Live.engineBlocked() || playing;
+    var eb = $('#engine-toggle'); if (eb) { eb.hidden = eb.disabled = engNo; eb.classList.toggle('dim', lock || engNo); eb.title = playing ? 'Идёт партия: движок выключен до её конца' : engNo ? 'Тренер выключил движок на время урока' : (lock ? 'Движок недоступен, пока вы решаете задачу' : ''); eb.setAttribute('aria-pressed', S.engineOn ? 'true' : 'false'); eb.classList.toggle('on', S.engineOn); eb.textContent = S.engineOn ? 'Выключить' : 'Включить'; }
     var tools = $('#movetools'); if (tools) { tools.hidden = lock || sl; $$('button', tools).forEach(function (x) { x.disabled = sl; }); }
     var rec = $('#recbar'); if (rec) { rec.hidden = !(S.item && S.item.recorded) || sl; $$('button', rec).forEach(function (x) { x.disabled = sl; }); }
     studentLessonUI(sl);
@@ -422,7 +424,7 @@ import { RECORD_BOOK } from './record.js';
     var host = $('#engine'), bar = $('#evalfill');
     if (!host) return;
     var lines = Object.keys(S.engineLines).sort().map(function (k) { return S.engineLines[k]; });
-    if (!S.engineOn) { host.innerHTML = '<p class="empty-note">' + (Live.engineBlocked() ? 'Тренер выключил движок на время урока.' : 'Движок выключен. Он показывает оценку позиции и лучшие продолжения.') + '</p>'; if (bar) bar.style.height = '50%'; return; }
+    if (!S.engineOn) { host.innerHTML = '<p class="empty-note">' + (Live.engineBlocked() ? 'Тренер выключил движок на время урока.' : playLocked() ? 'Идёт партия в «Играть»: движок выключен до её конца.' : 'Движок выключен. Он показывает оценку позиции и лучшие продолжения.') + '</p>'; if (bar) bar.style.height = '50%'; return; }
     var status = S.engineKind === 'stockfish' ? STOCKFISH_NAME : S.engineKind === 'fallback' ? 'Встроенный простой движок (слабее Stockfish)' : S.engineKind === 'none' ? 'Движок не удалось запустить' : 'Запуск движка…';
     var html = '<div class="eng-status">' + esc(status) + (lines[0] ? ' · глубина ' + lines[0].depth : '') + '</div>';
     var addPv = !Live.editBlocked(); // a student in the lesson does not add lines to the coach's game
@@ -436,6 +438,7 @@ import { RECORD_BOOK } from './record.js';
   }
   function stopEngineRun() { try { Engine.stop(); } catch (e) {} S.engineLines = {}; }
   function scheduleEngine() {
+    if (S.engineOn && playLocked()) { S.engineOn = false; stopEngineRun(); renderNavState(); }
     if (!S.engineOn) { renderEngine(); return; }
     if (S.mode === 'solve' && S.solve && !S.solve.done) return;
     S.engineLines = {}; renderEngine(); renderBoard();
@@ -453,6 +456,7 @@ import { RECORD_BOOK } from './record.js';
   function toggleEngine() {
     if (!S.engineOn && S.mode === 'solve' && S.solve && !S.solve.done) { toast(Live.controlsBlocked() ? 'Движок недоступен, пока идёт решение задачи.' : lockedNow() ? 'Движок откроется, когда задача будет решена.' : 'Движок недоступен, пока вы решаете задачу. Нажмите «Показать решение» или «Свободный анализ».'); return; }
     if (!S.engineOn && Live.engineBlocked()) { toast('Тренер выключил движок на время урока.'); return; }
+    if (!S.engineOn && playLocked()) { toast('Идёт партия в «Играть»: движок и анализ выключены до её конца.'); return; }
     S.engineOn = !S.engineOn;
     if (S.engineOn) {
       S.engineKind = Engine.kind; renderEngine();
@@ -762,6 +766,13 @@ import { RECORD_BOOK } from './record.js';
     showBoard: function () { showBoard(); }
   });
 
+  // ================= «Играть»: play/play.js =================
+  var Play = createPlay({
+    S: S, Store: Store, toast: toast, openModal: openModal, renderAll: renderAll,
+    onGame: function (item) { if (gamesHook) gamesHook(item); },
+    openItem: function (book, item) { S.book = book; S.filter = 'all'; loadItem(book, item); showBoard(); }
+  });
+
   // ================= запуск =================
   async function init() {
     var th = lsGet('st.theme', null); if (th) document.documentElement.setAttribute('data-theme', th);
@@ -792,7 +803,13 @@ import { RECORD_BOOK } from './record.js';
     if (item) loadItem(book, item, true); else renderAll();
     if (!Store.persistent) toast('Хранилище браузера недоступно: книги сохранятся только до закрытия страницы.', 'warn');
     window.__app = { S: S, loadItem: loadItem };
+    // «Играть»: a game is on (this tab or another): the analysis engine goes off and stays off
+    onPlayLock(function (on) {
+      if (on && S.engineOn) { S.engineOn = false; stopEngineRun(); }
+      renderEngine(); renderBoard(); renderNavState();
+    });
     Live.init();
+    Play.init();
     themeLabel();
     nav.onShow('tasks', function () { renderTasks(); });
     nav.onShow('profile', function () { renderProfile(); });
@@ -820,7 +837,7 @@ export function start() {
 }
 
 // Stage 5: the online lesson uses the cloud account (role, API, Realtime client).
-export function setLiveCloud(cloud) { Live.setCloud(cloud); }
+export function setLiveCloud(cloud) { Live.setCloud(cloud); Play.setCloud(cloud); }
 
 // Stage 4: hook for the cloud sync (called after a puzzle result is recorded locally).
 var progressHook = null;

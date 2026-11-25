@@ -22,6 +22,7 @@ import { countLabel } from './plural.js';
 import { ensureBook } from './record.js';
 import { setCloudCopy } from './data-dialog.js';
 import { nav } from './shell.js';
+import { playHooks } from '../play/play.js';
 
 export var STUDENT_GAMES_BOOK = 'Партии учеников';
 var RULES_URL = './rules.html'; // template page (public/rules.html), the coach edits the text
@@ -374,7 +375,7 @@ export function initAccount(ctx) {
     var games = gamesOf(data, sid).slice().sort(function (a, b) { return Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a.updated_at || a.created_at || 0); });
     el.innerHTML = studentDetailHTML(s, {
       noAttempts: noAttempts, noBack: true,
-      headActions: '<div class="seg wrap cv-acts"><button class="btn primary" id="cv-assign"' + off + '>Назначить набор</button><button class="btn" id="cv-report">Отчёт для родителей</button></div>',
+      headActions: '<div class="seg wrap cv-acts"><button class="btn primary" id="cv-assign"' + off + '>Назначить набор</button><button class="btn" id="cv-report">Отчёт для родителей</button><button class="btn" id="cv-play"' + off + '>Вызвать на партию</button></div>',
       afterTiles: studentGamesHTML(games, { missing: missing.indexOf('games') >= 0, nick: s.nick, now: Date.now(), offline: got.offline })
     }) +
       '<div class="cv-foot"><button class="btn" id="cv-code"' + off + '>Код и пароль для входа</button>' +
@@ -385,6 +386,8 @@ export function initAccount(ctx) {
       renderParentReport(panel, s, { coachName: ((sync && sync.state.profile) || {}).display_name || '', noAttempts: noAttempts, toast: ctx.toast, appUrl: location.origin + location.pathname });
       panel.scrollIntoView({ block: 'nearest' });
     });
+    // «Играть»: the challenge form with this student chosen
+    el.querySelector('#cv-play').addEventListener('click', function () { if (playHooks.challenge) playHooks.challenge(sid); });
     el.querySelector('#cv-assign').addEventListener('click', function () { renderAssign(panel, data, { only: sid }, function () { panel.innerHTML = ''; reload(); }); panel.scrollIntoView({ block: 'nearest' }); });
     el.querySelector('#cv-code').addEventListener('click', function () {
       panel.innerHTML = '<div class="acc-card"><h4>Вход ученика «' + esc(s.nick) + '»</h4>' +

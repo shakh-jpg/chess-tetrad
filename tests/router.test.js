@@ -3,10 +3,13 @@ import { describe, it, expect } from 'vitest';
 import { parseHash, toHash, resolve, tabsFor, allowed, defaultSection, tabOf, titleOf } from '../src/ui/router.js';
 
 describe('sections by role', () => {
-  it('coach: 4 tabs; student: 3 tabs without coach tools; no account: 3 tabs', () => {
-    expect(tabsFor('coach')).toEqual(['tetrad', 'add', 'students', 'profile']);
-    expect(tabsFor('student')).toEqual(['tasks', 'tetrad', 'profile']);
-    expect(tabsFor('local')).toEqual(['tetrad', 'add', 'profile']);
+  it('coach: 5 tabs; student: 4 tabs without coach tools; no account: 4 tabs («Играть» with the engine)', () => {
+    expect(tabsFor('coach')).toEqual(['tetrad', 'add', 'play', 'students', 'profile']);
+    expect(tabsFor('student')).toEqual(['tasks', 'tetrad', 'play', 'profile']);
+    expect(tabsFor('local')).toEqual(['tetrad', 'add', 'play', 'profile']);
+    for (const r of ['coach', 'student', 'local']) expect(allowed(r, 'play')).toBe(true);
+    expect(parseHash('#/play')).toEqual({ section: 'play' });
+    expect(titleOf({ section: 'play' })).toBe('Играть');
   });
   it('the student opens «Задания» first, everybody else «Тетрадь»', () => {
     expect(defaultSection('student')).toBe('tasks');

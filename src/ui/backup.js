@@ -43,7 +43,8 @@ export function sanitizeItem(it) {
   // recorded games (ui/record.js): PGN headers and origin
   if (it.headers && typeof it.headers === 'object') { out.headers = normalizeHeaders(it.headers, Date.now()); out.result = out.headers.Result; }
   if (it.recorded === true) out.recorded = true;
-  if (it.source === 'record' || it.source === 'live') out.source = it.source;
+  if (['record', 'live', 'engine', 'coach', 'room'].indexOf(it.source) >= 0) out.source = it.source; // «Играть»: engine / coach / room
+  if (it.source === 'engine' && typeof it.engineLevel === 'number') out.engineLevel = int(it.engineLevel, 1, 8);
   if (typeof it.created === 'number') out.created = int(it.created, 0, 1e15);
   return out;
 }

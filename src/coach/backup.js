@@ -16,7 +16,7 @@ var F = {
   progress: ['student_id', 'item_id', 'n', 'ok', 'clean', 'fail', 'box', 'last_at', 'due_at', 'res', 'updated_at'],
   attempt: ['id', 'student_id', 'item_id', 'result', 'mistakes', 'hints', 'seconds', 'at'],
   lesson: ['id', 'students', 'status', 'started_at', 'ended_at'],
-  game: ['id', 'student_id', 'start_fen', 'movetext', 'opponent', 'event', 'result', 'color', 'played_on', 'created_at', 'updated_at', 'reviewed_at']
+  game: ['id', 'student_id', 'start_fen', 'movetext', 'opponent', 'event', 'result', 'color', 'played_on', 'created_at', 'updated_at', 'reviewed_at', 'source', 'engine_level']
 };
 
 /** @param {any} o @param {string[]} keys */
@@ -108,7 +108,8 @@ export function parseCloudBackup(text) {
       return { id: id(g && g.id), student_id: id(g && g.student_id), start_fen: str(g && g.start_fen, 100), movetext: str(g && g.movetext, 20000),
         opponent: str(g && g.opponent, 60), event: str(g && g.event, 80), result: g && ['*', '1-0', '0-1', '1/2-1/2'].indexOf(g.result) >= 0 ? g.result : '*',
         color: g && g.color === 'b' ? 'b' : 'w', played_on: g && typeof g.played_on === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(g.played_on) ? g.played_on : null,
-        created_at: date(g && g.created_at), updated_at: date(g && g.updated_at), reviewed_at: date(g && g.reviewed_at) };
+        created_at: date(g && g.created_at), updated_at: date(g && g.updated_at), reviewed_at: date(g && g.reviewed_at),
+        source: g && ['engine', 'coach', 'room'].indexOf(g.source) >= 0 ? g.source : 'otb', engine_level: g && g.source === 'engine' && g.engine_level != null ? num(g.engine_level, 1, 8) : null };
     }).filter(function (g) { return g.id && g.student_id; })
   }, Date.parse(o.created) || Date.now());
   b.created = date(o.created) || b.created;

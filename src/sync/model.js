@@ -205,13 +205,26 @@ export function gameToRow(item, now) {
     id: String(item.cloudId).toLowerCase(), start_fen: String(item.startFen || Core.START).slice(0, 100), movetext: text,
     opponent: clip(opp === '?' ? '' : opp, GAME_LIMITS.opponent), event: clip(h.Event, GAME_LIMITS.event),
     result: RESULTS.indexOf(h.Result) >= 0 ? h.Result : '*', color: color,
-    played_on: m ? m[1] + '-' + m[2] + '-' + m[3] : null, updated_at: now || Date.now()
+    played_on: m ? m[1] + '-' + m[2] + '-' + m[3] : null, updated_at: now || Date.now(),
+    // «Играть → С движком»: the engine level goes with the game (a cloud without the 20261126 migration ignores both)
+    source: item.source === 'engine' ? 'engine' : 'otb',
+    engine_level: item.source === 'engine' && item.engineLevel >= 1 && item.engineLevel <= 8 ? Math.round(item.engineLevel) : null
   };
 }
 
 /** The game was deleted on the student's device. @param {any} item */
 export function gameDeleteRow(item) {
   return item && UUID_RE.test(String(item.cloudId || '')) ? { id: String(item.cloudId).toLowerCase(), deleted: true, updated_at: Date.now() } : null;
+}
+
+/**
+ * Where a student's game comes from: 'otb' (recorded over the board), 'engine', 'coach' (against the
+ * coach in «Играть»), 'room' (the coach's playing hall). Older clouds have no column: 'otb'.
+ * @param {any} row
+ */
+export function gameSource(row) {
+  var s = row && row.source;
+  return s === 'engine' || s === 'coach' || s === 'room' ? s : 'otb';
 }
 
 /**
@@ -234,6 +247,6 @@ export function gameRowToItem(row, nick) {
     id: 'sg-' + row.id, type: 'game', title: white + ' — ' + black + (event ? ' · ' + event : '') + (d ? ' · ' + d[3] + '.' + d[2] + '.' + d[1] : ''),
     startFen: fen, text: text, plies: Core.mainLine(r.root).length, result: res, err: null, warn: 0,
     headers: { White: white, Black: black, Event: event, Date: date, Result: res },
-    fromStudent: { gameId: row.id, cloudText: text }
+    fromStudent: { gameId: row.id, cloudText: text, source: gameSource(row) }
   };
 }

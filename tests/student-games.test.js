@@ -1,7 +1,7 @@
 // A student's recorded games go to the coach (table student_games): mapping, queue, sync, backup,
 // the coach's card; plus «Задания» (due queue, sets) and the library labels. Names are invented.
 import { describe, it, expect } from 'vitest';
-import { gameToRow, gameDeleteRow, gameRowToItem, GAME_LIMITS } from '../src/sync/model.js';
+import { gameToRow, gameDeleteRow, gameRowToItem, gameSource, GAME_LIMITS } from '../src/sync/model.js';
 import { studentHeaders, newGameItem } from '../src/ui/record.js';
 import { createQueue } from '../src/sync/queue.js';
 import { createSync } from '../src/sync/sync.js';
@@ -29,7 +29,7 @@ describe('a student records a game', () => {
   it('the row for the cloud has only what the coach needs (no names of the student)', () => {
     const row = gameToRow(sharedGame(), NOW);
     expect(row).toEqual({ id: ID, start_fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', movetext: '1. e4 e5 2. Nf3',
-      opponent: 'Айдана', event: 'Первенство клуба, 3 тур', result: '*', color: 'b', played_on: '2026-11-23', updated_at: NOW });
+      opponent: 'Айдана', event: 'Первенство клуба, 3 тур', result: '*', color: 'b', played_on: '2026-11-23', updated_at: NOW, source: 'otb', engine_level: null });
     expect(JSON.stringify(row)).not.toContain('Тимур');
   });
   it('not shared, without a cloud id or too long: nothing is sent (moves are never cut silently)', () => {
@@ -43,6 +43,11 @@ describe('a student records a game', () => {
     expect(gameToRow(sharedGame({ color: 'w', headers: { White: 'Тимур', Black: '?', Event: '', Date: '????.??.??', Result: '1-0' } }))).toMatchObject({ opponent: '', result: '1-0', played_on: null, color: 'w' });
     expect(gameDeleteRow({ cloudId: 'nope' })).toBe(null);
   });
+  it('a game against the engine carries its level («Играть»); a bad level is dropped', () => {
+    expect(gameToRow(sharedGame({ source: 'engine', engineLevel: 3 }), NOW)).toMatchObject({ source: 'engine', engine_level: 3 });
+    expect(gameToRow(sharedGame({ source: 'engine', engineLevel: 42 }), NOW)).toMatchObject({ source: 'engine', engine_level: null });
+    expect(gameToRow(sharedGame({ source: 'live', engineLevel: 3 }), NOW)).toMatchObject({ source: 'otb', engine_level: null });
+  });
 });
 
 describe('the coach opens a student game', () => {
@@ -50,7 +55,10 @@ describe('the coach opens a student game', () => {
     const it = gameRowToItem({ id: ID, start_fen: 'junk', movetext: '1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7#', opponent: '<b>Айдана</b>', event: 'Клуб', result: '1-0', color: 'w', played_on: '2026-11-23' }, 'Тимур');
     expect(it).toMatchObject({ id: 'sg-' + ID, type: 'game', plies: 7, result: '1-0', headers: { White: 'Тимур', Black: '<b>Айдана</b>', Event: 'Клуб', Date: '2026.11.23', Result: '1-0' } });
     expect(it.startFen).toMatch(/^rnbqkbnr/); // an invalid start position falls back to the initial one
-    expect(it.fromStudent).toEqual({ gameId: ID, cloudText: it.text });
+    expect(it.fromStudent).toEqual({ gameId: ID, cloudText: it.text, source: 'otb' });
+    expect(gameRowToItem({ id: ID, source: 'room' }, 'x').fromStudent.source).toBe('room');
+    expect(gameSource({ source: 'evil' })).toBe('otb');
+    expect(gameSource({ source: 'engine' })).toBe('engine');
     expect(gameRowToItem({ id: 'not-a-uuid' }, 'x')).toBe(null);
     expect(gameRowToItem({ id: ID, result: 'evil', color: 'b' }, '').headers).toMatchObject({ White: '?', Black: 'Ученик', Result: '*', Date: '????.??.??' });
   });
@@ -146,6 +154,16 @@ describe('API and the cloud copy', () => {
     const d = await api.coachOverview();
     expect(d.games).toEqual([{ id: ID, student_id: 's1' }]);
     expect(seen[0]).not.toContain('movetext');
+    expect(seen[0]).toContain('source, engine_level');
+    // a cloud before the «Играть» migration: no source column -> read without it
+    const noSrc = [];
+    const mid = createApi(fakeClient({ student_games: (q) => {
+      const cols = q.ops.find((o) => o[0] === 'select')[1]; noSrc.push(cols);
+      return /source/.test(cols) ? { data: null, error: { message: 'column student_games.source does not exist', code: '42703' } } : { data: [{ id: ID, student_id: 's1' }], error: null };
+    } }, []));
+    const m = await mid.coachOverview();
+    expect(m.games).toEqual([{ id: ID, student_id: 's1' }]);
+    expect(m.missing).toContain('play');
     const old = createApi(fakeClient({ student_games: { data: null, error: { message: "Could not find the table 'public.student_games' in the schema cache", code: 'PGRST205' } } }, []));
     const o = await old.coachOverview();
     expect(o.missing).toContain('games');

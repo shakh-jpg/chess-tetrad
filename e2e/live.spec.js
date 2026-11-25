@@ -47,8 +47,8 @@ test('online lesson: coach leads, student follows, moves when allowed, lesson sa
   const C = coach.page, St = student.page;
 
   // sections follow the role: the coach has «Ученики», the student «Задания» and no coach tools
-  await expect(C.locator('.secnav-i:visible')).toHaveText(['Тетрадь', 'Добавить', 'Ученики', 'Профиль']);
-  await expect(St.locator('.secnav-i:visible')).toHaveText(['Задания', 'Тетрадь', 'Профиль']);
+  await expect(C.locator('.secnav-i:visible')).toHaveText(['Тетрадь', 'Добавить', 'Играть', 'Ученики', 'Профиль']);
+  await expect(St.locator('.secnav-i:visible')).toHaveText(['Задания', 'Тетрадь', 'Играть', 'Профиль']);
   await expect(St.locator('#sec-tasks')).toBeVisible();
 
   // the coach opens a book game and starts the lesson for Petya («Ученики → Начать онлайн-урок»)

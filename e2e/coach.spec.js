@@ -182,7 +182,7 @@ test('coach on a phone (375×812): bottom bar, list -> card -> back, nothing is 
   await fakeCloud(page, 'coach');
   const errors = await openApp(page);
   const tabs = page.locator('.secnav-i:visible');
-  await expect(tabs).toHaveText(['Тетрадь', 'Добавить', 'Ученики', 'Профиль']);
+  await expect(tabs).toHaveText(['Тетрадь', 'Добавить', 'Играть', 'Ученики', 'Профиль']);
   const body = await openStudents(page);
   await expect(page.locator('#sec-title')).toHaveText('Ученики');
   await expect(body.locator('.cv-group')).toBeVisible();
