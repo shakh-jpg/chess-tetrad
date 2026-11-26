@@ -24,7 +24,7 @@ export default [
     }
   },
   { files: ['src/engine/fallback-worker.js'], languageOptions: { globals: { ...globals.worker } } },
-  { files: ['scripts/sw-template.js'], languageOptions: { sourceType: 'script', globals: { ...globals.serviceworker, __ASSETS__: 'readonly' } } },
+  { files: ['scripts/sw-template.js'], languageOptions: { sourceType: 'script', globals: { ...globals.serviceworker, __ASSETS__: 'readonly', __RUNTIME_FILES__: 'readonly' } } },
   { files: ['scripts/**/*.mjs', 'vite.config.js', 'eslint.config.js', 'playwright.config.js'], languageOptions: { globals: { ...globals.node } } },
   { files: ['tests/**/*.js', 'e2e/**/*.js'], languageOptions: { globals: { ...globals.node, ...globals.browser } } }
 ];

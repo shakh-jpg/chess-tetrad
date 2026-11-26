@@ -62,3 +62,55 @@ describe('SVG pieces', () => {
     expect(pieceIcon('wQ')).toContain('#pc-wQ');
   });
 });
+
+// internal audit 2026-11-26: files cached on first use (OCR, pdf.js decoders) were kept in one cache
+// forever: after an update of pdf.js or OCR the old copies with the same names were still served
+describe('service worker: the runtime cache follows the build', async () => {
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const vm = await import('node:vm');
+  const { buildServiceWorker } = await import('../scripts/pwa-plugin.mjs');
+  const tpl = new URL('../scripts/sw-template.js', import.meta.url);
+  function dist(files) {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'tetrad-sw-'));
+    for (const [f, c] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), c); }
+    buildServiceWorker(d, tpl);
+    return fs.readFileSync(path.join(d, 'sw.js'), 'utf8');
+  }
+  const base = { 'index.html': '<!doctype html>', 'assets/index-a1.js': 'app', 'assets/ort-b2.wasm': 'ort', 'ocr/worker.min.js': 'ocr v7', 'pdfjs/wasm/openjpeg.wasm': 'jpx v6' };
+  const runtimeName = (sw) => /var RUNTIME = '([^']+)'/.exec(sw)[1];
+
+  it('a new OCR or pdf.js file gets a new runtime cache; a new hashed chunk does not', () => {
+    const a = runtimeName(dist(base));
+    expect(a).toMatch(/^tetrad-runtime-[0-9a-f]{12}$/);
+    expect(runtimeName(dist({ ...base, 'assets/ort-c3.wasm': 'ort 2' }))).toBe(a);
+    expect(runtimeName(dist({ ...base, 'ocr/worker.min.js': 'ocr v8' }))).not.toBe(a);
+  });
+
+  it('activation drops older runtime caches and files of older builds', async () => {
+    const sw = dist(base);
+    const store = new Map();
+    const cacheOf = (name) => {
+      if (!store.has(name)) store.set(name, new Map());
+      const m = store.get(name);
+      return { keys: async () => [...m.keys()].map((url) => ({ url })), delete: async (r) => m.delete(r.url), put: async (r, v) => m.set(r.url, v) };
+    };
+    const scope = 'https://example.org/app/';
+    const old = cacheOf('tetrad-runtime'); await old.put({ url: scope + 'ocr/worker.min.js' }, 'ocr v6');
+    const cur = cacheOf(runtimeName(sw));
+    await cur.put({ url: scope + 'ocr/worker.min.js' }, 'ocr v7');
+    await cur.put({ url: scope + 'assets/ort-OLD.wasm' }, 'old chunk');
+    const handlers = {};
+    const self = {
+      addEventListener: (t, f) => { handlers[t] = f; }, registration: { scope }, location: { origin: 'https://example.org' },
+      clients: { claim: async () => {} }, skipWaiting: () => {}
+    };
+    const caches = { keys: async () => [...store.keys()], delete: async (k) => store.delete(k), open: async (k) => cacheOf(k) };
+    vm.runInNewContext(sw, { self, caches, URL, Request: function (u) { return { url: u }; }, fetch: () => Promise.reject(new Error('offline')) });
+    let done;
+    handlers.activate({ waitUntil: (p) => { done = p; } });
+    await done;
+    expect([...store.keys()]).toEqual([runtimeName(sw)]);
+    expect([...store.get(runtimeName(sw)).keys()]).toEqual([scope + 'ocr/worker.min.js']);
+  });
+});

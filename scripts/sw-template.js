@@ -6,7 +6,10 @@
  * other same-origin GET requests are cached at runtime. Nothing cross-origin is cached. */
 var VERSION = '__VERSION__';
 var PRECACHE = 'tetrad-precache-' + VERSION;
-var RUNTIME = 'tetrad-runtime';
+// files cached on first use: a cache per version of the files whose names do not change with the
+// content (ocr/, pdfjs/wasm/), so an update of pdf.js or OCR is never mixed with an old copy
+var RUNTIME = 'tetrad-runtime-__RUNTIME_VERSION__';
+var RUNTIME_FILES = __RUNTIME_FILES__;
 var ASSETS = __ASSETS__;
 
 self.addEventListener('install', function (event) {
@@ -17,10 +20,23 @@ self.addEventListener('install', function (event) {
 
 self.addEventListener('activate', function (event) {
   event.waitUntil(caches.keys().then(function (keys) {
-    return Promise.all(keys.filter(function (k) { return k.indexOf('tetrad-precache-') === 0 && k !== PRECACHE; })
-      .map(function (k) { return caches.delete(k); }));
-  }).then(function () { return self.clients.claim(); }));
+    // older precaches and older runtime caches (also the unversioned 'tetrad-runtime' of earlier builds)
+    return Promise.all(keys.filter(function (k) {
+      return (k.indexOf('tetrad-precache-') === 0 && k !== PRECACHE) || (k.indexOf('tetrad-runtime') === 0 && k !== RUNTIME);
+    }).map(function (k) { return caches.delete(k); }));
+  }).then(pruneRuntime).then(function () { return self.clients.claim(); }));
 });
+
+// files of older builds (chunks with other hashes) leave the runtime cache
+function pruneRuntime() {
+  var known = {};
+  RUNTIME_FILES.forEach(function (f) { known[new URL(f, self.registration.scope).pathname] = true; });
+  return caches.open(RUNTIME).then(function (c) {
+    return c.keys().then(function (reqs) {
+      return Promise.all(reqs.filter(function (r) { return !known[new URL(r.url).pathname]; }).map(function (r) { return c.delete(r); }));
+    });
+  });
+}
 
 self.addEventListener('message', function (event) {
   if (event.data === 'skipWaiting') self.skipWaiting();

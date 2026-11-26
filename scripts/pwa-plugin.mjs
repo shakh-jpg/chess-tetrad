@@ -36,8 +36,22 @@ function walk(dir, base) {
   return out;
 }
 
+// Files cached on first use (not precached): their names and a version of the ones whose names do
+// not change with the content (ocr/, pdfjs/wasm/: copied from node_modules as they are). The worker
+// keeps them in 'tetrad-runtime-<that version>': a new pdf.js or OCR gets a new cache instead of the
+// old copy served forever; files of older builds are dropped from it (see sw-template.js, activate).
+export function runtimeInfo(distDir, all, precached) {
+  var pre = {};
+  precached.forEach(function (f) { pre[f] = true; });
+  var files = all.filter(function (f) { return !pre[f] && f !== 'sw.js' && !f.endsWith('.map'); }).sort();
+  var hash = crypto.createHash('sha256');
+  files.forEach(function (f) { if (f.indexOf('assets/') !== 0) { hash.update(f); hash.update(fs.readFileSync(path.join(distDir, f))); } });
+  return { files: files, version: hash.digest('hex').slice(0, 12) };
+}
 export function buildServiceWorker(distDir, templatePath) {
-  var files = selectPrecache(walk(distDir, distDir));
+  var all = walk(distDir, distDir);
+  var files = selectPrecache(all);
+  var rt = runtimeInfo(distDir, all, files);
   var hash = crypto.createHash('sha256');
   hash.update(fs.readFileSync(templatePath)); // a change of the worker logic also bumps the version
   files.forEach(function (f) { hash.update(f); hash.update(fs.readFileSync(path.join(distDir, f))); });
@@ -45,10 +59,12 @@ export function buildServiceWorker(distDir, templatePath) {
   var assets = ['./'].concat(files.map(function (f) { return './' + f; }));
   var sw = fs.readFileSync(templatePath, 'utf8')
     .replace('__VERSION__', version)
-    .replace('__ASSETS__', JSON.stringify(assets, null, 1));
+    .replace('__ASSETS__', JSON.stringify(assets, null, 1))
+    .replace('__RUNTIME_VERSION__', rt.version)
+    .replace('__RUNTIME_FILES__', JSON.stringify(rt.files.map(function (f) { return './' + f; })));
   fs.writeFileSync(path.join(distDir, 'sw.js'), sw);
   var bytes = files.reduce(function (n, f) { return n + fs.statSync(path.join(distDir, f)).size; }, 0);
-  return { version: version, count: files.length, bytes: bytes };
+  return { version: version, count: files.length, bytes: bytes, runtimeVersion: rt.version, runtimeCount: rt.files.length };
 }
 
 export default function pwaPlugin() {
