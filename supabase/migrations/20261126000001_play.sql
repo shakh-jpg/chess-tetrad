@@ -169,6 +169,8 @@ create table if not exists public.play_games (
   check ((kind = 'coach' and (white_sid is null) <> (black_sid is null))
       or (kind = 'room' and white_sid is not null and black_sid is not null and white_sid <> black_sid))
 );
+-- board number in the hall (1, 2, …): the order the coach set the pairs
+alter table public.play_games add column if not exists board smallint;
 create index if not exists play_games_coach_idx on public.play_games (coach_id, status, created_at);
 create index if not exists play_games_white_idx on public.play_games (white_sid, status);
 create index if not exists play_games_black_idx on public.play_games (black_sid, status);
@@ -267,12 +269,18 @@ begin
   end loop;
 end $$;
 
--- Ends a live game (once) and stores it for the students.
+-- Ends a live game (once) and stores it for the students. The clock of the side to move stops at
+-- the time it really had (never below zero), so a finished game shows the final clocks.
 create or replace function public._play_finish(p_game uuid, p_result text, p_reason text) returns boolean
 language plpgsql volatile security definer set search_path = '' as $$
+declare v_used bigint;
 begin
-  update public.play_games set status = 'over', result = p_result, reason = p_reason, ended_at = now(), draw_offer = null
-   where id = p_game and status = 'live';
+  select public._play_ms(now()) - public._play_ms(g.last_move_at) into v_used from public.play_games g where g.id = p_game;
+  update public.play_games g set status = 'over', result = p_result, reason = p_reason, ended_at = now(), draw_offer = null,
+         white_ms = case when g.base_s > 0 and cardinality(g.moves) % 2 = 0 then greatest(0, g.white_ms - coalesce(v_used, 0)) else g.white_ms end,
+         black_ms = case when g.base_s > 0 and cardinality(g.moves) % 2 = 1 then greatest(0, g.black_ms - coalesce(v_used, 0)) else g.black_ms end,
+         last_move_at = now()
+   where g.id = p_game and g.status = 'live';
   if not found then return false; end if;
   perform public._play_store(p_game);
   return true;
@@ -371,6 +379,7 @@ declare
   v_b uuid;
   v_games jsonb := '[]'::jsonb;
   v_gid uuid;
+  v_board smallint := 0;
 begin
   if not public.is_coach() then return jsonb_build_object('ok', false, 'error', 'not_a_coach'); end if;
   if not public._play_tc_ok(p_base, p_inc) then return jsonb_build_object('ok', false, 'error', 'bad_time'); end if;
@@ -399,10 +408,10 @@ begin
           case when p_bye is null then null when p_bye_mode = 'engine' then 'engine' else 'rest' end)
   returning id into v_hall;
   for v_pair in select x from jsonb_array_elements(p_pairs) as t(x) loop
-    v_w := (v_pair ->> 'w')::uuid; v_b := (v_pair ->> 'b')::uuid;
-    insert into public.play_games (coach_id, hall_id, kind, white_sid, black_sid, status, base_s, inc_s, started_at, last_move_at, white_ms, black_ms)
+    v_w := (v_pair ->> 'w')::uuid; v_b := (v_pair ->> 'b')::uuid; v_board := v_board + 1;
+    insert into public.play_games (coach_id, hall_id, kind, white_sid, black_sid, status, base_s, inc_s, started_at, last_move_at, white_ms, black_ms, board)
     values (auth.uid(), v_hall, 'room', v_w, v_b, 'live', p_base, p_inc, now(), now(),
-            case when p_base > 0 then p_base * 1000 end, case when p_base > 0 then p_base * 1000 end)
+            case when p_base > 0 then p_base * 1000 end, case when p_base > 0 then p_base * 1000 end, v_board)
     returning id into v_gid;
     v_games := v_games || jsonb_build_object('id', v_gid, 'w', v_w, 'b', v_b);
   end loop;
@@ -574,7 +583,7 @@ begin
           'games', coalesce((select jsonb_agg(jsonb_build_object('id', g.id, 'white_name', public._play_name(g.white_sid, g.coach_id), 'black_name', public._play_name(g.black_sid, g.coach_id),
                 'white_sid', g.white_sid, 'black_sid', g.black_sid,
                 'status', g.status, 'live', public._play_open(g.status, g.started_at), 'result', g.result, 'reason', g.reason, 'ply', cardinality(g.moves), 'fen', g.fen,
-                'last', g.moves[cardinality(g.moves)], 'white_ms', g.white_ms, 'black_ms', g.black_ms, 'last_move_ms', public._play_ms(g.last_move_at), 'draw_offer', g.draw_offer) order by g.created_at, g.id)
+                'last', g.moves[cardinality(g.moves)], 'white_ms', g.white_ms, 'black_ms', g.black_ms, 'last_move_ms', public._play_ms(g.last_move_at), 'draw_offer', g.draw_offer, 'board', g.board) order by g.board, g.created_at, g.id)
               from public.play_games g where g.hall_id = h.id), '[]'::jsonb)) order by h.created_at desc)
         from public.play_halls h where h.coach_id = auth.uid() and h.created_at > now() - interval '12 hours'), '[]'::jsonb));
 end $$;

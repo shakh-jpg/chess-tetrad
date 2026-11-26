@@ -273,7 +273,8 @@ describe('play: the hall', () => {
     await age(g2, 301000);
     expect(await mv(U.d, g2, 1, FOOL[1])).toEqual({ ok: false, error: 'flag' });
     const g = await rpc(U.coach, 'play_get', { p_game: g2 });
-    expect(g).toMatchObject({ status: 'over', result: '1-0', reason: 'flag' });
+    expect(g).toMatchObject({ status: 'over', result: '1-0', reason: 'flag', black_ms: 0 });
+    expect(g.white_ms).toBeGreaterThan(290000); // white's clock stood while black thought
     expect(await rpc(U.c, 'play_flag', { p_game: g2 })).toEqual({ ok: true, ended: false });
   });
   it('both students of each pair got the game in student_games («room»); the coach sees them', async () => {
