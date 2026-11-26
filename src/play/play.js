@@ -575,7 +575,7 @@ export function createPlay(ctx) {
   function hallHTML() {
     var h = hallOf(hallId);
     if (!h) return '<h2 class="page-h">Игровой зал</h2><button class="btn" data-hv="home">← Назад</button><p class="hint-note">Зал не найден или закончился больше 12 часов назад.</p>';
-    return '<div class="hall-head"><button class="btn" data-hv="home">← Назад</button><h2 class="page-h">' + esc(h.title || 'Игровой зал') + '</h2><span class="hint-note">' + esc(tcLabel(h.base_s, h.inc_s)) + ' · пар: ' + h.games.length +
+    return '<div class="hall-head"><button class="btn" data-hv="home">← Назад</button><h2 class="page-h hall-title">' + esc(h.title || 'Игровой зал') + '</h2><span class="hint-note">' + esc(tcLabel(h.base_s, h.inc_s)) + ' · пар: ' + h.games.length +
       (h.bye ? ' · без пары: ' + esc(h.bye.name) + (h.bye.mode === 'engine' ? ' (играет с движком)' : ' (отдыхает)') : '') + '</span></div>' +
       '<p class="hint-note" id="hall-sum">' + hallSummaryHTML() + '</p>' +
       '<div class="hall-grid">' + h.games.map(function (g) { return '<button class="hall-card" data-watch="' + esc(g.id) + '" aria-label="Открыть партию">' + hallCardInner(g.id) + '</button>'; }).join('') + '</div>' +

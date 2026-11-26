@@ -649,3 +649,4 @@ a.btn { text-decoration: none; color: inherit; }
 #play-body > .btn, .play-card > .btn { align-self: flex-start; min-height: 44px; }
 :root[data-theme="dark"] .gm-dot.b { border-color: var(--muted); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .gm-dot.b { border-color: var(--muted); } }
+.hall-title { display: block !important; font-size: 20px; }
