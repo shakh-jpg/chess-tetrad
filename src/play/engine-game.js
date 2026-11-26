@@ -84,7 +84,12 @@ export function createEngineGame(o) {
     },
     resign: function () { if (st.live) finish(resignResult(st.myColor), 'resign'); },
     tick: tick,
-    stop: function () { stopped = true; gen++; if (o.bot && o.bot.stop) o.bot.stop(); },
+    // the game is closed (a new game, the home screen): its engine worker is ended too, otherwise
+    // every game would leave one more Stockfish worker (and its memory) running until the page closes
+    stop: function () {
+      stopped = true; gen++;
+      if (o.bot && o.bot.terminate) o.bot.terminate(); else if (o.bot && o.bot.stop) o.bot.stop();
+    },
     view: function () {
       return {
         kind: 'engine', id: st.id, myColor: st.myColor, level: st.level, startFen: st.startFen, ucis: st.ucis, sans: st.sans,
