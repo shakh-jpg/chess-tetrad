@@ -74,7 +74,8 @@ export function createStore(deps) {
   }
   // Resolve to true on success, false on failure (onError has been called).
   function put(b) { if (!noCache || useMem || !db) mem[b.id] = b; return write('save', function (os) { os.put(b); }); }
-  function del(id) { delete mem[id]; return write('delete', function (os) { os.delete(id); }); }
+  // a save of this book that is still waiting must not bring it back after the delete
+  function del(id) { clearTimeout(timers[id]); delete timers[id]; delete mem[id]; return write('delete', function (os) { os.delete(id); }); }
   function save(b) {
     clearTimeout(timers[b.id]);
     timers[b.id] = setTimeout(function () { put(JSON.parse(JSON.stringify(b))); }, 350);
