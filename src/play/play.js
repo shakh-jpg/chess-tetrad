@@ -154,7 +154,7 @@ export function createPlay(ctx) {
   function currentGame() { return screen === 'watch' ? watch[watchId] : game; }
 
   function gameHTML(v, watching) {
-    return '<div class="pg">' +
+    return '<div class="gm">' +
       '<div class="gm-main">' +
       '<div class="gm-player" id="gm-top"></div>' +
       '<div class="board-wrap gm-wrap" id="gm-wrap"></div>' +
@@ -205,7 +205,7 @@ export function createPlay(ctx) {
         '<button class="gm-mv' + (ply === i + 1 ? ' cur' : '') + '" data-ply="' + (i + 1) + '">' + esc(fmt(v.sans[i])) + '</button>' +
         (v.sans[i + 1] ? '<button class="gm-mv' + (ply === i + 2 ? ' cur' : '') + '" data-ply="' + (i + 2) + '">' + esc(fmt(v.sans[i + 1])) + '</button>' : '');
     }
-    return out || '<span class="hint-note">Ходов пока нет.</span>';
+    return out || '<span class="hint-note gm-none">Ходов пока нет.</span>';
   }
 
   function ensureBoard(watching) {
@@ -671,7 +671,12 @@ export function createPlay(ctx) {
     if (r === 'student') return gameLive() ? 30000 : 10000;
     return 30000;
   }
-  function lockNow() { setPlayLock(gameLive()); lastLock = Date.now(); }
+  // only the tab that plays sets and releases the mark (another tab of the app must not release it)
+  var ownLock = false;
+  function lockNow() {
+    lastLock = Date.now();
+    if (gameLive()) { setPlayLock(true); ownLock = true; } else if (ownLock) { setPlayLock(false); ownLock = false; }
+  }
   function tick() {
     if (game) game.tick();
     Object.keys(watch).forEach(function (k) { watch[k].tick(); });
@@ -682,7 +687,7 @@ export function createPlay(ctx) {
         ['w', 'b'].forEach(function (s) { var el = document.querySelector('[data-hclock="' + id + ':' + s + '"]'); if (el) el.textContent = fmtClock(s === 'w' ? v.clock.w : v.clock.b); });
       });
     } else if (game && gameLive()) bar();
-    if (Date.now() - lastLock > 5000 || (!gameLive() && lastLock)) lockNow();
+    if (Date.now() - lastLock > 5000 || (!gameLive() && ownLock)) lockNow();
     if (document.visibilityState === 'visible' && Date.now() - lastPoll > pollDelay()) poll();
   }
 

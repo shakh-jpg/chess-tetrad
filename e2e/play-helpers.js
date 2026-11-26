@@ -97,7 +97,10 @@ export async function playWorld() {
 
 // a square of the play board (respects flipping)
 export async function playSquare(page, sq, flipped) {
-  const box = await page.locator('#gm-wrap .pb-board svg').boundingBox();
+  // the board is redrawn on every change of the game: read its box from a fresh element
+  const svg = page.locator('#gm-wrap .pb-board svg');
+  let box = null;
+  for (let i = 0; i < 50 && !box; i++) { await expect(svg).toBeVisible(); box = await svg.boundingBox().catch(() => null); }
   const f = 'abcdefgh'.indexOf(sq[0]), r = parseInt(sq[1], 10);
   const col = flipped ? 7 - f : f, row = flipped ? r - 1 : 8 - r;
   return { x: box.x + (col + 0.5) * box.width / 8, y: box.y + (row + 0.5) * box.height / 8 };

@@ -7,6 +7,17 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- «Играть» (new tab for everyone): against the bundled Stockfish (levels 1–8 via Skill Level, depth
+  and time limits; random moves on the two weakest levels; built-in search as a fallback), colour,
+  optional clock; the game survives a reload; a student's game goes to the coach (`source: engine`,
+  level). The coach challenges a student (colour, time control) and runs a playing hall (manual pairs,
+  bye: rest or engine, time controls 3+2 … 25+10 or no clock) and watches every board live.
+  Online games: server-side clock and flag (`play_move`, `play_flag`), draw offers, resignation,
+  reconnection, private Realtime channel `play:<id>` (`play_topic_ok`). Finished games are stored for
+  both sides and in `student_games` (`source: coach | room`). No evaluation, lines or hints during a
+  game; own arrows/marks stay local; the analysis engine of «Тетрадь» is off while a game is on (also
+  in other tabs); leaving a game asks first. Migration `20261126000001_play.sql` with PGlite tests;
+  docs «Обновление: Играть»; rules page updated.
 - «Диаграмма» from a phone photo: the board is found by itself (the largest 8×8 board, not the
   previews of other boards; the field without the frame and coordinates; perspective straightened).
   The grid is drawn over the picture, 4 corner handles (44 px) can be dragged, with a magnifier;

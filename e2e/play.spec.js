@@ -112,6 +112,7 @@ test.describe('online', () => {
   test.afterEach(async () => { await W.close(); });
 
   test('the coach challenges a student: the game over the server, draw offer declined, mate; saved on both sides and in the cloud', async ({ browser }) => {
+    test.setTimeout(180000);
     const C = await W.open(browser, 'coach');
     const S = await W.open(browser, 'a');
     const c = C.page, s = S.page;
@@ -184,6 +185,7 @@ test.describe('online', () => {
   });
 
   test('the playing hall: 4 students in 2 pairs — moves, draw by agreement, a reload, flag; a second hall with resignation; the coach watches and gets every game', async ({ browser }) => {
+    test.setTimeout(400000); // five browsers, two halls
     const C = await W.open(browser, 'coach');
     const A = await W.open(browser, 'a', { phone: true });
     const B = await W.open(browser, 'b');
@@ -235,9 +237,11 @@ test.describe('online', () => {
     await playMove(Cc.page, 'd2', 'd4');
     await expect(D.page.locator('#gm-moves .gm-mv')).toHaveText(['d4']);
     await D.page.reload();
+    await expect(D.page.locator('#app[data-role="student"]')).toBeAttached(); // signed in again
     await poll(D.page);
-    await D.page.locator('[data-pb="open"]').click();
+    // the page was on «Играть»: the running game opens by itself, as it was
     await expect(D.page.locator('#gm-moves .gm-mv')).toHaveText(['d4']);
+    await expect(D.page.locator('#gm-top')).toContainText('Ерлан');
     await playMove(D.page, 'd7', 'd5', true);
     await expect(Cc.page.locator('#gm-moves .gm-mv')).toHaveText(['d4', 'd5']);
     // white thinks too long: 3+2 runs out on the server's clock; the app notices at zero and the server decides
