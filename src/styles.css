@@ -645,3 +645,7 @@ a.btn { text-decoration: none; color: inherit; }
   .secnav-i span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 .gm-none { grid-column: 1 / -1; margin: 0; }
+#play-body[data-screen="hallsetup"] { max-width: 820px; }
+#play-body > .btn, .play-card > .btn { align-self: flex-start; min-height: 44px; }
+:root[data-theme="dark"] .gm-dot.b { border-color: var(--muted); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .gm-dot.b { border-color: var(--muted); } }
