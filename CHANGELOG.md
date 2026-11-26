@@ -118,6 +118,19 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with «Решение: скрыто» (only squares travel, never moves of the solution). A student's «Стереть» no
   longer wipes the coach's drawing from the student's own board. Incoming drawings are checked: real
   squares only, no zero-length arrows or repeats, at most 30 arrows and 64 marks.
+- Internal audit 2026-11-26 (report `reports/2026-11-26_internal_audit.md`): «Играть → С движком»
+  ends the engine worker of a closed game (every new game used to leave one more Stockfish running);
+  a double tap creates one student / assigns one set; in an online game a late answer of the server
+  no longer takes the player's move back; the coach's statistics count only puzzles of a set (as the
+  student sees it); the service worker keeps OCR and pdf.js decoder files per version and drops files
+  of older builds; a puzzle's header has no «полуход»; a deleted book does not come back from a
+  waiting save; the hall setup waits for the cloud and says when the students cannot be loaded; the
+  student's code is shown when the clipboard is not allowed.
+
+### Security
+- Content-Security-Policy in the built `index.html` (`<meta http-equiv>`, `scripts/csp-plugin.mjs`):
+  scripts only from the app (no inline scripts, no eval; WebAssembly allowed), connections only to the
+  app and its own Supabase project, no plugins, no foreign frames (CAPTCHA hosts only when it is on).
 
 ## [0.2.0] - 2026-11-15
 
