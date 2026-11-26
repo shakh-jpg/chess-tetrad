@@ -355,12 +355,16 @@ export function initAccount(ctx) {
     createBtn.addEventListener('click', async function () {
       var st2 = panel.querySelector('#acc-create-st');
       if (!consent.checked) { status(st2, 'bad', errorText('consent_required')); return; }
+      // one student per press: a second tap while the cloud answers must not create a twin
+      if (createBtn.getAttribute('aria-busy') === 'true') return;
+      createBtn.disabled = true; createBtn.setAttribute('aria-busy', 'true'); status(st2, '', 'Создаю…');
       try {
         var r = await api.createStudent(panel.querySelector('#acc-nick').value, consent.checked);
         if (!r.ok) { status(st2, 'bad', errorText(r.error)); return; }
         if (r.consentNotStored) ctx.toast('Облако ещё не обновлено (этап 6, шаг 2): дата согласия не сохранилась. После обновления отметьте её кнопкой «Отметить согласие».', 'warn');
         showCode(panel, r.nick, r.code, reload);
       } catch (e) { status(st2, 'bad', errMsg(e)); }
+      finally { createBtn.removeAttribute('aria-busy'); createBtn.disabled = !consent.checked; }
     });
     var nick = panel.querySelector('#acc-nick'); if (nick) nick.focus();
   }
@@ -510,13 +514,17 @@ export function initAccount(ctx) {
       var sids = Array.prototype.filter.call(panel.querySelectorAll('[data-s]'), function (c) { return c.checked; }).map(function (c) { return c.getAttribute('data-s'); });
       if (!items.length || !sids.length) { status(st, 'bad', 'Выберите задачи и хотя бы одного ученика.'); return; }
       var set = setFromBook(book, items, { title: panel.querySelector('#as-title').value, includeComments: panel.querySelector('#as-cm').checked, allowSolution: panel.querySelector('#as-sol').checked });
+      // one set per press: a second tap while it is being sent must not assign it twice
+      var go = this;
+      if (go.disabled) return;
+      go.disabled = true;
       status(st, '', 'Отправляю…');
       try {
         var sess = await api.session();
         await api.createSetAndAssign(sess.user.id, set, sids);
         ctx.toast('Назначено: ' + countLabel(items.length, 'запись', 'записи', 'записей') + ' · ' + countLabel(sids.length, 'ученик', 'ученика', 'учеников'));
         if (done) done();
-      } catch (e) { status(st, 'bad', /allow_solution/.test(String(e && e.message)) ? 'Показ решения ещё не включён в облаке (нужно обновление, см. инструкцию). Снимите галочку «Разрешить показ решения» или обновите облако.' : errMsg(e)); }
+      } catch (e) { go.disabled = false; status(st, 'bad', /allow_solution/.test(String(e && e.message)) ? 'Показ решения ещё не включён в облаке (нужно обновление, см. инструкцию). Снимите галочку «Разрешить показ решения» или обновите облако.' : errMsg(e)); }
     });
   }
 

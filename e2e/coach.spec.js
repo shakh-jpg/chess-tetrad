@@ -284,3 +284,35 @@ test('student: a recorded game goes to the coach; the screen says so; deleting i
   expect(errors).toEqual([]);
   expect(cerr).toEqual([]);
 });
+
+// internal audit 2026-11-26: a second tap while the cloud answers created a second student / a second set
+test('coach: a double tap creates one student and assigns one set', async ({ page }) => {
+  await fakeCloud(page, 'coach');
+  const cerr = consoleErrors(page);
+  const errors = await openApp(page);
+  await page.evaluate(() => {
+    const a = window.__tetradCloudTest.api, log = window.__cloudLog;
+    // a slow cloud (a phone on a weak network)
+    const slow = (f) => (...x) => new Promise((r) => setTimeout(() => r(f(...x)), 400));
+    a.createStudent = slow(a.createStudent);
+    a.createSetAndAssign = slow(async (coachId, set, sids) => { log.push(['assign', set.rows.length, sids]); return 'set-new'; });
+  });
+  const body = await openStudents(page);
+  await body.locator('#acc-add').click();
+  await body.locator('#acc-nick').fill('Новенький');
+  await body.locator('#acc-consent').check();
+  await body.locator('#acc-create').evaluate((b) => { b.click(); b.click(); });
+  await expect(body.locator('.acc-code')).toContainText('ABCD-EFGH-JKMN');
+  expect(await page.evaluate(() => window.__cloudLog.filter((x) => x[0] === 'createStudent').length)).toBe(1);
+  await body.locator('#acc-done').click();
+
+  // «Назначить набор» from the open book (the sample book), one student ticked in the card
+  await body.locator('.acc-row[data-sid="s1"]').click();
+  await body.locator('#cv-assign').click();
+  await body.locator('#as-puz').click();
+  await body.locator('#as-go').evaluate((b) => { b.click(); b.click(); });
+  await expect(page.locator('#toast')).toContainText('Назначено');
+  expect(await page.evaluate(() => window.__cloudLog.filter((x) => x[0] === 'assign').length)).toBe(1);
+  expect(errors).toEqual([]);
+  expect(cerr).toEqual([]);
+});
