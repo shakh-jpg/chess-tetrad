@@ -460,7 +460,8 @@ export function initAccount(ctx) {
       '<p class="hint-note">Передайте код ученику лично или в сообщении. Он одноразовый и действует 7 дней. Ученик: «Профиль → Аккаунт → Я ученик».</p>' +
       '<div class="seg wrap"><button class="btn" id="acc-copy">Скопировать</button><button class="btn primary" id="acc-done">Готово</button></div></div>';
     panel.querySelector('#acc-copy').addEventListener('click', function () {
-      try { navigator.clipboard.writeText(code).then(function () { ctx.toast('Код скопирован'); }); } catch (e) { ctx.toast(code); }
+      // no clipboard (permission, old browser): the code is shown in the toast to copy by hand
+      try { navigator.clipboard.writeText(code).then(function () { ctx.toast('Код скопирован'); }, function () { ctx.toast(code); }); } catch (e) { ctx.toast(code); }
     });
     panel.querySelector('#acc-done').addEventListener('click', function () { panel.innerHTML = ''; if (done) done(); });
   }
