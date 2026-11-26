@@ -305,7 +305,7 @@ import { createPlay } from '../play/play.js';
     $('#itemtitle').textContent = it ? it.title : 'Выберите партию или задачу';
     var sub = '';
     if (it) {
-      sub = (it.type === 'puzzle' ? 'Задача' : 'Партия') + (it.note ? ' · ' + it.note : '') + (it.plies ? ' · ' + pliesLabel(it.plies) : '') + (it.result && it.result !== '*' ? ' · ' + resultLabel(it.result) : '') + (it.section ? ' · ' + it.section : (S.book ? ' · ' + S.book.name : ''));
+      sub = (it.type === 'puzzle' ? 'Задача' : 'Партия') + (it.note ? ' · ' + it.note : '') + (it.plies && it.type !== 'puzzle' ? ' · ' + pliesLabel(it.plies) : '') /* a puzzle: no half-moves (children do not read them; design review #21) */ + (it.result && it.result !== '*' ? ' · ' + resultLabel(it.result) : '') + (it.section ? ' · ' + it.section : (S.book ? ' · ' + S.book.name : ''));
     } else sub = 'Загрузите книгу или откройте пример слева';
     $('#itemsub').textContent = sub;
 

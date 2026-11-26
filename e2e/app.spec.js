@@ -73,3 +73,14 @@ test('engine: the evaluation bar is neutral when off and shows White\'s edge at 
   await page.locator('#engine-toggle').click();
   await expect(bar).toHaveAttribute('style', /height: 50%/);
 });
+
+// internal audit 2026-11-26 (design review #21): a puzzle's header has no «1 полуход»; a game keeps it
+test('a puzzle header says «Задача» without half-moves; a game header keeps them', async ({ page }) => {
+  const errors = await openApp(page);
+  await openItem(page, 'Задача 2');
+  await expect(page.locator('#itemsub')).toContainText('Задача');
+  await expect(page.locator('#itemsub')).not.toContainText('полуход');
+  await openItem(page, 'Легаль');
+  await expect(page.locator('#itemsub')).toContainText('13 полуходов');
+  expect(errors).toEqual([]);
+});
