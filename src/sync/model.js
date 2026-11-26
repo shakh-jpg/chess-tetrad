@@ -159,7 +159,8 @@ export function solutionLocked(book, item) {
 export function summarize(data, now) {
   now = now || Date.now();
   var itemsBySet = {};
-  (data.items || []).forEach(function (i) { (itemsBySet[i.set_id] = itemsBySet[i.set_id] || []).push(i.id); });
+  // puzzles only: games in a set are not solved (the same rule as coach/stats.js and ui/tasks.js)
+  (data.items || []).forEach(function (i) { if (i.kind !== 'game') (itemsBySet[i.set_id] = itemsBySet[i.set_id] || []).push(i.id); });
   var prog = {};
   (data.progress || []).forEach(function (p) { prog[p.student_id + '|' + p.item_id] = p; });
   return (data.students || []).map(function (s) {

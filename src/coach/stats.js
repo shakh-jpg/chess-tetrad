@@ -83,6 +83,8 @@ export function studentStats(data, studentId, now, ix) {
     var set = ix.setById[a.set_id] || { id: a.set_id, title: 'Набор', source: '' };
     var row = { id: set.id, title: set.title, source: set.source || '', total: 0, solved: 0, clean: 0, failed: 0, due: 0, untouched: 0 };
     (ix.itemsBySet[a.set_id] || []).forEach(function (it) {
+      // games in a set are for reading, not for solving: only puzzles count (as on the student's side, ui/tasks.js)
+      if (it.kind === 'game') return;
       row.total++;
       var p = ix.prog[s.id + '|' + it.id];
       if (!p || !p.n) { row.untouched++; return; }
