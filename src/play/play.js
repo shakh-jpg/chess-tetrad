@@ -407,11 +407,16 @@ export function createPlay(ctx) {
     if (r === 'coach' && students === null && backend) loadStudents();
   }
   function loadStudents() {
-    students = []; studentsErr = null;
+    studentsErr = null;
     students = null;
-    backend.listStudents().then(function (l) { students = (l || []).filter(function (s) { return s && s.id; }); if (shown() && screen === 'home') renderHome(); })
-      .catch(function (e) { students = []; studentsErr = errText(e); if (shown() && screen === 'home') renderHome(); });
+    // the cloud is not connected yet (the first moments after the start): setCloud() loads them
+    if (!backend) return;
+    backend.listStudents().then(function (l) { students = (l || []).filter(function (s) { return s && s.id; }); afterStudents(); })
+      .catch(function (e) { students = []; studentsErr = errText(e); afterStudents(); });
   }
+
+  // the list arrived (or failed): the screen that waits for it is drawn again (the home screen, the hall setup)
+  function afterStudents() { if (shown() && (screen === 'home' || screen === 'hallsetup')) render(); }
 
   function onHomeClick(e) {
     var b;
@@ -467,6 +472,7 @@ export function createPlay(ctx) {
     var picked = pairsState ? pairsState.ids : [];
     var html = '<h2 class="page-h">Игровой зал</h2><button class="btn" data-hs="back">← Назад</button>';
     if (!students) return html + '<p class="hint-note">Загружаю учеников…</p>';
+    if (studentsErr) return html + '<p class="status bad">' + esc(studentsErr) + '</p>';
     if (!list.length) return html + '<p class="hint-note">Учеников пока нет. Добавьте их в разделе «Ученики».</p>';
     html += '<section class="play-card"><h3>1. Кто играет</h3><div class="pl-pick">' + list.map(function (s) {
       return '<label class="chk"><input type="checkbox" data-hs-s="' + esc(s.id) + '"' + (picked.indexOf(s.id) >= 0 || (!pairsState && s.bound_at) ? ' checked' : '') + '> ' + esc(s.nick) + (s.bound_at ? '' : ' <span class="hint-note">(ещё не вошёл)</span>') + '</label>';
@@ -753,7 +759,12 @@ export function createPlay(ctx) {
 
   return {
     init: init,
-    setCloud: function (cloud) { if (!backend && cloud) { backend = cloudPlayBackend(cloud); poll(); } },
+    setCloud: function (cloud) {
+      if (!backend && cloud) {
+        backend = cloudPlayBackend(cloud); poll();
+        if (role() === 'coach' && students === null && shown() && (screen === 'home' || screen === 'hallsetup')) { loadStudents(); render(); }
+      }
+    },
     _ticker: function () { return ticker; }
   };
 }

@@ -316,3 +316,14 @@ test('coach: a double tap creates one student and assigns one set', async ({ pag
   expect(errors).toEqual([]);
   expect(cerr).toEqual([]);
 });
+
+// internal audit 2026-11-26: «Собрать игровой зал» before the cloud of «Играть» was connected threw an error
+test('coach: the hall setup opened before the cloud is connected waits instead of failing', async ({ page }) => {
+  await fakeCloud(page, 'coach'); // the fake cloud has no «Играть» backend: the same as the first moments after the start
+  const errors = await openApp(page);
+  await goSection(page, 'play');
+  await page.locator('#pl-hall-new').click();
+  await expect(page.locator('#play-body')).toContainText('Загружаю учеников');
+  await page.waitForTimeout(300);
+  expect(errors).toEqual([]);
+});
