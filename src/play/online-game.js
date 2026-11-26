@@ -25,6 +25,9 @@ export function createOnlineGame(o) {
   var clock = o.clock || createServerClock(dev);
   var row = null, rep = null, chan = null, status = 'connecting', pending = null, closed = false;
   var flagAt = 0, refreshing = null, again = false, ended = false, opponentHere = false, illegal = false;
+  // grows with every change made here before the server copy is read again (a move sent, a move
+  // from the channel): a read started earlier must not overwrite it
+  var epoch = 0;
 
   function changed() { if (!closed && o.onChange) o.onChange(); }
   function turn() { return rep ? rep.g.turn() : 'w'; }
@@ -44,10 +47,14 @@ export function createOnlineGame(o) {
   // Reads the game from the server. Calls made while one is running are merged into one more read.
   function refresh() {
     if (refreshing) { again = true; return refreshing; }
-    var t0 = dev();
+    var t0 = dev(), at = epoch;
     refreshing = B.rpc('play_get', { p_game: id }).then(function (r) {
       clock.sample(r && r.now_ms, t0, dev());
-      if (!pending) load(r);
+      // an answer to a read that started before a move was made here (or while it was being sent)
+      // is older than what is shown: read once more instead of taking the move back
+      if (pending) return; // the move's own answer decides; a read is made after it if needed
+      if (at !== epoch) { again = true; return; }
+      load(r);
     }).catch(function () { /* offline: the next try */ }).then(function () {
       refreshing = null;
       changed();
@@ -68,6 +75,7 @@ export function createOnlineGame(o) {
       var mv = playUci(rep.g, m.uci);
       if (!mv) { refresh(); return; } // illegal: the server's copy decides what is shown
       row.moves.push(uciOf(mv)); rep.sans.push(mv.san); rep.fens.push(rep.g.fen()); rep.ucis.push(uciOf(mv));
+      epoch++;
       if (m.w != null) row.white_ms = m.w;
       if (m.b != null) row.black_ms = m.b;
       if (m.at != null) row.last_move_ms = m.at;
@@ -127,6 +135,7 @@ export function createOnlineGame(o) {
       if (!m) return false;
       var ply = row.moves.length, end = endCode(test.g);
       pending = { ply: ply, uci: uciOf(m), san: m.san };
+      epoch++;
       // shown at once; undone if the server refuses
       var before = rep;
       rep = test;
@@ -136,6 +145,7 @@ export function createOnlineGame(o) {
         var r = await B.rpc('play_move', { p_game: id, p_ply: ply, p_uci: pending.uci, p_san: m.san, p_fen: test.g.fen(), p_end: end });
         var t1 = dev();
         pending = null;
+        epoch++; // reads that started before this answer are older than the game now
         if (r && r.ok) {
           clock.sample(r.at_ms, t0, t1);
           row.moves.push(uciOf(m)); row.sans.push(m.san);
