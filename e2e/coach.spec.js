@@ -226,9 +226,9 @@ test('student: a finished attempt in a coach set is uploaded with mistakes and t
   await expect(page.locator('#itemtitle')).toHaveText('Задача 1');
   await expect(page.locator('#items [data-delitem]')).toHaveCount(0); // the coach's puzzles cannot be deleted
   await move(page, 'd1', 'd7'); // wrong
-  await expect(page.locator('.ban:not(#livebar)')).toContainText('Ошибок: 1');
+  await expect(page.locator('.ban:not(#livebar):not(#playbar)')).toContainText('Ошибок: 1');
   await move(page, 'd1', 'd8'); // mate
-  await expect(page.locator('.ban:not(#livebar)')).toContainText('решена');
+  await expect(page.locator('.ban:not(#livebar):not(#playbar)')).toContainText('решена');
   await expect.poll(() => page.evaluate(() => (window.__cloudLog.find((x) => x[0] === 'attempts') || [])[1] || null), { timeout: 10000 })
     .toMatchObject([{ item_id: 'a0', result: 'help', mistakes: 1, hints: 0 }]);
   const row = await page.evaluate(() => window.__cloudLog.find((x) => x[0] === 'attempts')[1][0]);
@@ -267,8 +267,8 @@ test('student: a recorded game goes to the coach; the screen says so; deleting i
   await move(page, 'e7', 'e5');
   await expect.poll(() => page.evaluate(() => { const g = window.__cloudLog.filter((x) => x[0] === 'games').pop(); return g ? g[1][0].movetext : null; }), { timeout: 15000 }).toBe('1. e4 e5');
   const sent = await page.evaluate(() => window.__cloudLog.filter((x) => x[0] === 'games').pop()[1][0]);
-  expect(Object.keys(sent).sort()).toEqual(['color', 'event', 'id', 'movetext', 'opponent', 'played_on', 'result', 'start_fen', 'updated_at']);
-  expect(sent).toMatchObject({ color: 'b', opponent: 'Айдана', event: 'Первенство клуба, 3 тур', result: '*' });
+  expect(Object.keys(sent).sort()).toEqual(['color', 'engine_level', 'event', 'id', 'movetext', 'opponent', 'played_on', 'result', 'source', 'start_fen', 'updated_at']);
+  expect(sent).toMatchObject({ color: 'b', opponent: 'Айдана', event: 'Первенство клуба, 3 тур', result: '*', source: 'otb', engine_level: null });
   expect(JSON.stringify(sent)).not.toContain('Тимур'); // the student's name is not sent
 
   // delete with «×»: removed and the cloud copy is deleted; «Вернуть» brings it back
