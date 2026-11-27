@@ -7,6 +7,13 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- The student can sign out («Профиль → Аккаунт → Выйти из аккаунта»): unsent results are sent first or
+  named; the coach's sets and the send queues leave the device; own books and games stay.
+- The coach's «Выйти» asks whether to delete the students' games on this device («Партии учеников»,
+  «Партии зала …»).
+- «Играть»: a new game while a game against the engine is on asks «Прервать текущую партию?».
+- «Новая партия»: «Мои фигуры: белые / чёрные» instead of «Я играл белыми / чёрными».
+- Removed the unused phone header menu (`src/ui/menu.js`) and its CSS.
 - «Играть» (new tab for everyone): against the bundled Stockfish (levels 1–8 via Skill Level, depth
   and time limits; random moves on the two weakest levels; built-in search as a fallback), colour,
   optional clock; the game survives a reload; a student's game goes to the coach (`source: engine`,
