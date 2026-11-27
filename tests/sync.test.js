@@ -302,3 +302,20 @@ describe('sync orchestrator', () => {
     expect((await api2.flush()).sent).toBe(0);
   });
 });
+
+// internal audit A8: the student's «Выйти»
+describe('sign-out of a student', () => {
+  it('counts what is not sent yet and drops it, so it never goes to the next account on this device', () => {
+    const store = {};
+    const be = (k) => ({ load: () => store[k] || {}, save: (v) => { store[k] = JSON.parse(JSON.stringify(v)); } });
+    const q = createQueue(be('p')), a = createQueue(Object.assign({ keyOf: (r) => r.id }, be('a'))), g = createQueue(Object.assign({ keyOf: (r) => r.id }, be('g')));
+    const s = createSync({ api: {}, queue: q, attempts: a, games: g, getBooks: () => [], putBook: () => {} });
+    q.enqueue({ item_id: 'i1', n: 1, last: 1 }); a.enqueue({ id: 'x1', at: 1 }); g.enqueue({ id: 'g1' });
+    s.state.role = 'student';
+    expect(s.pending()).toBe(3);
+    s.signedOut();
+    expect(s.pending()).toBe(0);
+    expect(s.state.role).toBe('none');
+    expect(store).toEqual({ p: {}, a: {}, g: {} });
+  });
+});

@@ -371,3 +371,31 @@ for (const del of [true, false]) {
     expect(cerr).toEqual([]);
   });
 }
+
+// internal audit A8 (user's decision): the student's «Выйти»
+test('student: «Выйти из аккаунта» asks, signs out, removes the coach\'s sets, keeps own books', async ({ page }) => {
+  await fakeCloud(page, 'student');
+  const cerr = consoleErrors(page);
+  const errors = await openApp(page);
+  await expect(page.locator('.task-set', { hasText: 'Мат в 1 ход' })).toBeVisible();
+  await page.evaluate(() => { window.__tetradCloudTest.api.signOut = async () => { window.__cloudLog.push(['signOut']); return null; }; });
+  await tap(page, '#btn-account');
+  await page.locator('#acc-st-out').click();
+  const ask = page.locator('#acc-st-out-ask');
+  await expect(ask.locator('h4')).toHaveText('Выйти из аккаунта ученика?');
+  await expect(ask).toContainText('войти снова можно только по новому коду от тренера');
+  await page.locator('#acc-st-out-no').click(); // «Отмена»
+  await expect(page.locator('#acc-st-out')).toBeVisible();
+  await page.locator('#acc-st-out').click();
+  await page.locator('#acc-st-out-yes').click();
+  await expect(page.locator('#acc-tab-code')).toBeVisible();
+  expect(await page.evaluate(() => window.__cloudLog.some((x) => x[0] === 'signOut'))).toBe(true);
+  await expect(page.locator('#role-chip')).toBeHidden();
+  const names = await page.evaluate(() => window.__app.S.books.map((b) => b.name));
+  expect(names).not.toContain('Мат в 1 ход');
+  expect(names).toContain('Пример (можно удалить)');
+  expect(await page.evaluate(() => [localStorage.getItem('st.cloud'), localStorage.getItem('st.syncq'), localStorage.getItem('st.attq'), localStorage.getItem('st.gameq')]))
+    .toEqual(['false', '{}', '{}', '{}']);
+  expect(errors).toEqual([]);
+  expect(cerr).toEqual([]);
+});

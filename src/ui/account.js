@@ -213,7 +213,8 @@ export function initAccount(ctx) {
       (sync.state.gamesLimit ? '<p class="status warn">В облаке уже много ваших партий: новые тренеру не отправляются. Удалите старые партии из «Мои партии» или скажите тренеру.</p>' : '') +
       '<button class="btn primary" id="acc-sync">Синхронизировать сейчас</button><p id="acc-sync-st" class="status"></p>' +
       '<p class="hint-note" id="acc-my-login">Логин: …</p><button class="btn" id="acc-set-pass">Сменить пароль</button>' +
-      '<p class="hint-note">Решайте задачи и без интернета — прогресс отправится тренеру, когда связь появится. Партии, которые вы записываете в «Тетрадь → + Новая партия», тоже видит тренер. Другой телефон или компьютер? Войдите там по логину и паролю: прогресс будет тот же.</p>';
+      '<p class="hint-note">Решайте задачи и без интернета — прогресс отправится тренеру, когда связь появится. Партии, которые вы записываете в «Тетрадь → + Новая партия», тоже видит тренер. Другой телефон или компьютер? Войдите там по логину и паролю: прогресс будет тот же.</p>' +
+      '<div class="seg wrap st-more"><button class="btn danger" id="acc-st-out">Выйти из аккаунта</button></div>';
     api.myStudentLogin().then(function (l) {
       var el = body.querySelector('#acc-my-login'), b = body.querySelector('#acc-set-pass');
       if (!el) return;
@@ -221,10 +222,38 @@ export function initAccount(ctx) {
       b.textContent = l ? 'Сменить пароль' : 'Придумать логин и пароль';
     });
     body.querySelector('#acc-set-pass').addEventListener('click', function () { renderSetLogin(m, body, false); });
+    body.querySelector('#acc-st-out').addEventListener('click', function () { askStudentSignOut(m, body); });
     body.querySelector('#acc-sync').addEventListener('click', async function () {
       var st = body.querySelector('#acc-sync-st'); status(st, '', 'Синхронизирую…');
       try { await sync.syncNow(); status(st, 'good', 'Готово.'); ctx.renderAll(); } catch (e) { status(st, 'bad', errMsg(e)); }
     });
+  }
+
+  // The student's «Выйти» (user's decision, audit A8). First the results not sent yet are sent if there
+  // is a network; what still cannot be sent is named. After the sign-out: the coach's sets leave this
+  // device (they come back with the next sign-in), the queues are emptied, the anonymous session ends.
+  // The student's own books, recorded games, lessons and played games stay on the device.
+  async function askStudentSignOut(m, body) {
+    body.innerHTML = '<p class="hint-note">Проверяю, всё ли отправлено тренеру…</p>';
+    if (navigator.onLine) { try { await sync.flush(); } catch (e) { /* offline: counted below */ } }
+    var left = sync.pending();
+    api.myStudentLogin().then(function (l) {
+      body.innerHTML = '<section class="acc-card" id="acc-st-out-ask"><h4>Выйти из аккаунта ученика?</h4>' +
+        (left ? '<p class="status warn">Ещё не отправлено тренеру: ' + esc(countLabel(left, 'запись', 'записи', 'записей')) + '. Если выйти сейчас, они пропадут. Подключитесь к интернету и нажмите «Синхронизировать сейчас».</p>' : '') +
+        '<p class="hint-note">Наборы тренера уберутся с этого устройства, прогресс сохранён в облаке. Ваши книги, записанные партии и уроки останутся здесь. ' +
+        (l ? 'Войти снова: «Я ученик» → «По логину и паролю» (ваш логин: ' + esc(l) + ').' : 'Логина и пароля у вас нет: войти снова можно только по новому коду от тренера.') + '</p>' +
+        '<div class="seg wrap"><button class="btn danger" id="acc-st-out-yes">Выйти</button><button class="btn" id="acc-st-out-no">Отмена</button></div></section>';
+      body.querySelector('#acc-st-out-no').addEventListener('click', function () { renderStudent(m, body); });
+      body.querySelector('#acc-st-out-yes').addEventListener('click', function () { studentSignOut(m, body); });
+    });
+  }
+  async function studentSignOut(m, body) {
+    try { await api.signOut(); } catch (e) { /* offline: sign out locally anyway */ }
+    ctx.lsSet('st.cloud', false);
+    sync.signedOut();
+    removeBooks(ctx.S.books.filter(isRemoteBook));
+    roleChanged(); renderSignedOut(m, body);
+    ctx.toast('Вы вышли из аккаунта ученика.');
   }
 
   // "Придумайте логин и пароль": right after joining by code, or later from the account
@@ -636,7 +665,8 @@ export function initAccount(ctx) {
     },
     // a student's own recorded game changed (or was deleted): queued for the coach
     onGame: function (item, deleted) {
-      if (!item || !item.shared) return;
+      // after a sign-out a shared game is not queued: it would go to the next account on this device
+      if (!item || !item.shared || nav.role() !== 'student') return;
       ensure().then(function (s) { s.onGame(item, deleted); }).catch(function () {});
     },
     // for the online lesson (not in the fake-cloud tests: the lesson has its own test backend)

@@ -31,6 +31,8 @@ export function createQueue(opts) {
       persist();
     },
     size: function () { return Object.keys(pending).length; },
+    // sign-out: rows of this account must not be sent later under another one
+    clear: function () { pending = {}; persist(); },
     rows: function () { return Object.keys(pending).map(function (k) { return pending[k]; }); },
     // send(rows) -> Promise; rows that were not replaced meanwhile are removed after success.
     flush: async function (send) {

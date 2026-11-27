@@ -77,6 +77,14 @@ export function createSync(deps) {
       if (state.role === 'student') { await pull(); await flush(); }
       return state.role;
     },
+    // Rows not sent yet: progress, attempts, the student's games (the student's «Выйти» warns about them).
+    pending: function () { return queue.size() + (attemptsQ ? attemptsQ.size() : 0) + (gamesQ ? gamesQ.size() : 0); },
+    // The student signs out: what was not sent is dropped (it would go to the next account on this device).
+    signedOut: function () {
+      clearTimeout(flushTimer);
+      [queue, attemptsQ, gamesQ].forEach(function (q) { if (q) q.clear(); });
+      state.role = 'none'; state.profile = null; state.lastSync = 0; state.gamesLimit = false;
+    },
     // Called by the UI after a puzzle result was recorded locally.
     // attempt (optional): { kind, wrong, hints, seconds, at } of the attempt just finished
     onProgress: function (book, item, attempt) {
