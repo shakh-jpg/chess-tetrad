@@ -1,5 +1,6 @@
 // Sections and their addresses (ui/router.js).
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
 import { parseHash, toHash, resolve, tabsFor, allowed, defaultSection, tabOf, titleOf } from '../src/ui/router.js';
 
 describe('sections by role', () => {
@@ -55,5 +56,16 @@ describe('addresses', () => {
     expect(titleOf({ section: 'new' })).toBe('Новая партия');
     expect(tabOf({ section: 'new' })).toBe('tetrad');
     expect(tabOf({ section: 'students', id: 's1' })).toBe('students');
+  });
+});
+
+// internal audit A22: the old phone «Меню» (ui/menu.js) and its CSS are gone; nothing refers to them
+describe('no leftovers of the old header menu', () => {
+  it('menu.js is removed and no source mentions it or .top-actions', () => {
+    expect(fs.existsSync(new URL('../src/ui/menu.js', import.meta.url))).toBe(false);
+    const css = fs.readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+    const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    expect(css).not.toMatch(/\.top-actions|menu-open/);
+    expect(html).not.toMatch(/top-actions|btn-menu/);
   });
 });
