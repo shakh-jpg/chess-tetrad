@@ -336,3 +336,34 @@ test('phone 375 and 360: five tabs fit with readable labels; the engine game scr
     await ctx.close();
   }
 });
+
+// internal audit A13 (user's decision): a new game while a game against the engine is on asks first
+test('a new game during a game against the engine asks «Прервать текущую партию?»', async ({ page }) => {
+  await fakeCloud(page, 'coach');
+  const errors = await openApp(page);
+  await goSection(page, 'play');
+  await page.locator('#pl-engine-go').click();
+  await expect(page.locator('#gm-wrap .pb-board')).toBeVisible();
+  const first = await page.evaluate(() => JSON.parse(localStorage.getItem('st.play.bot')).id);
+  // the coach goes to a student's card and presses «Вызвать на партию»: the home screen of «Играть»
+  const toCard = async () => {
+    await page.locator('.secnav-i[data-sec="students"]').click();
+    await page.locator('#pl-leave').click(); // «Идёт партия… Всё равно перейти»
+    await page.locator('.acc-row[data-sid="s1"]').click();
+    await page.locator('#cv-play').click();
+    await expect(page.locator('#pl-engine-go')).toBeVisible();
+  };
+  await toCard();
+  await page.locator('#pl-engine-go').click();
+  await expect(page.locator('.modal h3')).toHaveText('Прервать текущую партию?');
+  await page.locator('#pl-keep').click(); // «Нет» — back to the same game
+  await expect(page.locator('#gm-wrap .pb-board')).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('st.play.bot')).id)).toBe(first);
+
+  await toCard();
+  await page.locator('#pl-engine-go').click();
+  await page.locator('#pl-abort').click(); // «Прервать» — a new game
+  await expect(page.locator('#gm-wrap .pb-board')).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('st.play.bot')).id)).not.toBe(first);
+  expect(errors).toEqual([]);
+});

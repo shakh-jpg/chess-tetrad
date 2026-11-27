@@ -427,7 +427,7 @@ export function createPlay(ctx) {
       var p = prefs(), tc = tcById(($('#pl-tc') || {}).value || p.tc);
       setPrefs({ tc: tc.id });
       var color = p.color === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : p.color;
-      startEngine({ level: p.level, color: color, base: tc.base, inc: tc.inc });
+      beforeNewGame(function () { startEngine({ level: p.level, color: color, base: tc.base, inc: tc.inc }); });
       return;
     }
     if (e.target.closest('#pl-challenge-go')) { sendChallenge(e.target.closest('#pl-challenge-go')); return; }
@@ -437,8 +437,8 @@ export function createPlay(ctx) {
     }
     if (e.target.closest('#pl-hall-new')) { openHallSetup(); return; }
     if ((b = e.target.closest('[data-hall]'))) { openHall(b.getAttribute('data-hall')); return; }
-    if ((b = e.target.closest('[data-open]'))) { var id = b.getAttribute('data-open'); if (id === 'engine') { screen = 'game'; render(); } else openOnline(id); return; }
-    if ((b = e.target.closest('[data-accept]'))) { respond(b.getAttribute('data-accept'), true); return; }
+    if ((b = e.target.closest('[data-open]'))) { var id = b.getAttribute('data-open'); if (id === 'engine') { screen = 'game'; render(); } else beforeNewGame(function () { openOnline(id); }); return; }
+    if ((b = e.target.closest('[data-accept]'))) { var acc = b.getAttribute('data-accept'); beforeNewGame(function () { respond(acc, true); }); return; }
     if ((b = e.target.closest('[data-decline]'))) { respond(b.getAttribute('data-decline'), false); }
   }
   function sendChallenge(btn) {
@@ -452,6 +452,16 @@ export function createPlay(ctx) {
       toast('Вызов отправлен. Партия начнётся, когда ученик нажмёт «Принять».');
       poll();
     }, function (err) { btn.disabled = false; toast(errText(err)); });
+  }
+  // A new game while a game against the engine is going on: ask first (user's decision, audit A13).
+  // «Прервать» ends the old game without a result (it is not saved and does not come back after a
+  // reload); «Вернуться к партии» goes back to it.
+  function beforeNewGame(go) {
+    if (!(game && gameKind === 'engine' && gameLive())) { go(); return; }
+    var m = openModal('<h3>Прервать текущую партию?</h3><p>Идёт партия с движком. Если начать новую, текущая закончится без результата и не сохранится.</p>' +
+      '<div class="modal-act"><button class="btn primary" id="pl-keep">Нет, вернуться к партии</button><button class="btn danger" id="pl-abort">Прервать</button></div>');
+    m.el.querySelector('#pl-keep').addEventListener('click', function () { m.close(); screen = 'game'; if (!shown()) nav.go('play', null, { force: true }); render(); });
+    m.el.querySelector('#pl-abort').addEventListener('click', function () { m.close(); stopGame(); lsSet(BOT_KEY, null); lockNow(); go(); });
   }
   function respond(id, yes) {
     backend.rpc('play_respond', { p_game: id, p_accept: yes }).then(function (r) {
@@ -626,8 +636,9 @@ export function createPlay(ctx) {
     var b = e.target.closest('[data-pb]'); if (!b) return;
     var a = b.getAttribute('data-pb'), id = b.getAttribute('data-id');
     if (a === 'game') { screen = 'game'; nav.go('play', null, { force: true }); render(); }
-    else if (a === 'open') { nav.go('play', null, { force: true }); openOnline(id); }
-    else if (a === 'accept' || a === 'decline') respond(id, a === 'accept');
+    else if (a === 'open') beforeNewGame(function () { nav.go('play', null, { force: true }); openOnline(id); });
+    else if (a === 'accept') beforeNewGame(function () { respond(id, true); });
+    else if (a === 'decline') respond(id, false);
   }
 
   async function poll() {
