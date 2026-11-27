@@ -339,3 +339,35 @@ test('student: «Новая партия» asks «Мои фигуры: Белы�
   await expect(page.locator('#sec-new')).not.toContainText(/Я играл/);
   expect(errors).toEqual([]);
 });
+
+// internal audit A7 (user's decision): on sign-out the coach is asked whether to delete the students' games
+for (const del of [true, false]) {
+  test(`coach: «Выйти» asks about the students' games on this device — ${del ? 'delete' : 'keep'}`, async ({ page }) => {
+    await fakeCloud(page, 'coach');
+    const cerr = consoleErrors(page);
+    const errors = await openApp(page);
+    const body = await openStudents(page);
+    await body.locator('.acc-row[data-sid="s1"]').click();
+    await body.locator(`#cv-games [data-game="${GAME1}"]`).click();
+    await expect(page.locator('#books .book.on')).toContainText('Партии учеников');
+    await tap(page, '#btn-account');
+    await expect(page.locator('#acc-body')).toContainText('приложение спросит, удалить ли их');
+    await page.locator('#acc-out').click();
+    await expect(page.locator('#acc-out-ask h4')).toHaveText('Удалить партии учеников с этого устройства?');
+    await expect(page.locator('#acc-out-ask')).toContainText('«Партии учеников» (1)');
+    await page.locator('#acc-out-cancel').click(); // «Отмена»: still signed in
+    await expect(page.locator('#acc-out')).toBeVisible();
+    await page.locator('#acc-out').click();
+    await page.locator(del ? '#acc-out-del' : '#acc-out-keep').click();
+    await expect(page.locator('#acc-tab-code')).toBeVisible(); // the sign-in screen
+    const names = () => page.evaluate(() => window.__app.S.books.map((b) => b.name));
+    if (del) await expect.poll(names).not.toContain('Партии учеников');
+    else expect(await names()).toContain('Партии учеников');
+    await page.waitForTimeout(500);
+    await page.reload();
+    await expect(page.locator('#items .item').first()).toBeAttached();
+    expect((await names()).includes('Партии учеников')).toBe(!del);
+    expect(errors).toEqual([]);
+    expect(cerr).toEqual([]);
+  });
+}

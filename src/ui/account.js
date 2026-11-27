@@ -24,7 +24,8 @@ import { setCloudCopy } from './data-dialog.js';
 import { nav } from './shell.js';
 import { playHooks } from '../play/play.js';
 
-export var STUDENT_GAMES_BOOK = 'Партии учеников';
+import { STUDENT_GAMES_BOOK, studentDataBooks } from '../coach/local-data.js';
+export { STUDENT_GAMES_BOOK };
 var RULES_URL = './rules.html'; // template page (public/rules.html), the coach edits the text
 
 // «Ученики» without a coach account: what it is and how to get it.
@@ -259,14 +260,37 @@ export function initAccount(ctx) {
     body.innerHTML = '<p class="status good">Вы тренер' + (p.display_name ? ': ' + esc(p.display_name) : '') + '.</p>' +
       '<p class="hint-note">Ученики, их прогресс и партии — в разделе «Ученики». Копия облака — в «Профиль → Данные».</p>' +
       '<div class="seg wrap"><a class="btn primary" href="#/students" data-close>Открыть «Ученики»</a><button class="btn" id="acc-out">Выйти</button></div>' +
-      '<p class="hint-note">После выхода на этом устройстве не остаётся данных учеников (их статистика стирается из памяти браузера). Ваши книги остаются.</p>';
-    body.querySelector('#acc-out').addEventListener('click', async function () {
-      try { await api.signOut(); } catch (e) { /* offline: sign out locally anyway */ }
-      ctx.lsSet('st.cloud', false);
-      try { localStorage.removeItem(COACH_CACHE); } catch (e) { /* storage blocked */ } // the students' data does not stay on a shared device
-      lastGot = null;
-      sync.state.role = 'none'; sync.state.profile = null; roleChanged(); renderSignedOut(m, body);
+      '<p class="hint-note">При выходе статистика учеников стирается из памяти браузера. Если на устройстве есть партии учеников (книги «Партии учеников» и «Партии зала …»), приложение спросит, удалить ли их. Ваши книги остаются.</p>';
+    body.querySelector('#acc-out').addEventListener('click', function () {
+      var books = studentDataBooks(ctx.S.books);
+      if (!books.length) { coachSignOut(m, body, false); return; }
+      // audit A7 (user's decision): the students' games do not stay on a shared device unless the coach wants it
+      body.innerHTML = '<section class="acc-card" id="acc-out-ask"><h4>Удалить партии учеников с этого устройства?</h4>' +
+        '<p class="hint-note">На этом устройстве: ' + books.map(function (b) { return '«' + esc(b.name) + '» (' + b.items.length + ')'; }).join(', ') + '. В облаке партии остаются. Если это общий компьютер, лучше удалить.</p>' +
+        '<div class="seg wrap"><button class="btn danger" id="acc-out-del">Да, удалить и выйти</button><button class="btn" id="acc-out-keep">Нет, оставить и выйти</button><button class="btn" id="acc-out-cancel">Отмена</button></div></section>';
+      body.querySelector('#acc-out-del').addEventListener('click', function () { coachSignOut(m, body, true); });
+      body.querySelector('#acc-out-keep').addEventListener('click', function () { coachSignOut(m, body, false); });
+      body.querySelector('#acc-out-cancel').addEventListener('click', function () { renderCoachAccount(m, body); });
     });
+  }
+  // books are removed from the library and from IndexedDB (the same as deleting a book in «Тетрадь»)
+  function removeBooks(list) {
+    if (!list.length) return 0;
+    var ids = list.map(function (b) { return b.id; });
+    ids.forEach(function (id) { ctx.Store.del(id); });
+    ctx.S.books = ctx.S.books.filter(function (b) { return ids.indexOf(b.id) < 0; });
+    if (ctx.S.book && ids.indexOf(ctx.S.book.id) >= 0) { ctx.S.book = ctx.S.books[0] || null; ctx.S.item = null; }
+    ctx.renderAll();
+    return ids.length;
+  }
+  async function coachSignOut(m, body, dropGames) {
+    try { await api.signOut(); } catch (e) { /* offline: sign out locally anyway */ }
+    ctx.lsSet('st.cloud', false);
+    try { localStorage.removeItem(COACH_CACHE); } catch (e) { /* storage blocked */ } // the students' data does not stay on a shared device
+    lastGot = null;
+    var n = dropGames ? removeBooks(studentDataBooks(ctx.S.books)) : 0;
+    sync.state.role = 'none'; sync.state.profile = null; roleChanged(); renderSignedOut(m, body);
+    ctx.toast(n ? 'Вы вышли. Партии учеников удалены с этого устройства.' : 'Вы вышли из аккаунта.');
   }
 
   // ---------------------------------------------------------------- «Ученики» section
