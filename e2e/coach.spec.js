@@ -327,3 +327,15 @@ test('coach: the hall setup opened before the cloud is connected waits instead o
   await page.waitForTimeout(300);
   expect(errors).toEqual([]);
 });
+
+// internal audit B4: the colour of a recorded game is not gendered («Я играл…» -> «Мои фигуры»)
+test('student: «Новая партия» asks «Мои фигуры: Белые / Чёрные»', async ({ page }) => {
+  await fakeCloud(page, 'student');
+  const errors = await openApp(page);
+  await page.locator('#btn-newgame').click();
+  const group = page.getByRole('group', { name: 'Мои фигуры' });
+  await expect(group.locator('[data-color="w"]')).toHaveText('Белые');
+  await expect(group.locator('[data-color="b"]')).toHaveText('Чёрные');
+  await expect(page.locator('#sec-new')).not.toContainText(/Я играл/);
+  expect(errors).toEqual([]);
+});

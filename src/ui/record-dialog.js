@@ -1,7 +1,7 @@
 // «Новая партия» (its own screen, #/new) and the «Заголовки» dialog for recording a game over the board.
 // The game itself is an ordinary 'game' item (analysis mode: moves, variations, comments),
 // stored in the "Мои партии" book; see ui/record.js for the format.
-// A signed-in student records with «Соперник / Турнир / Я играл белыми–чёрными»; such a game is
+// A signed-in student records with «Соперник / Турнир / Мои фигуры: белые / чёрные»; such a game is
 // marked `shared` and goes to the coach (sync: student_games). The screen says so before the start.
 import { Core } from '../core/index.js';
 import { esc, uid } from './util.js';
@@ -41,7 +41,7 @@ export function createRecordDialog(ctx) {
         '<span>Когда вы запишете партию, она сама придёт тренеру. Он сможет её разобрать.</span></div>' +
         '<label class="fld">Соперник<input id="rh-opp" type="text" maxlength="60" autocomplete="off" placeholder="Имя или ник"></label>' +
         '<label class="fld">Турнир или где играли<input id="rh-event" type="text" maxlength="80" autocomplete="off" placeholder="Например: первенство клуба, 3 тур"></label>' +
-        '<div class="seg2" role="group" aria-label="Мой цвет"><button type="button" class="btn pick on" data-color="w" aria-pressed="true">Я играл белыми</button><button type="button" class="btn pick" data-color="b" aria-pressed="false">Я играл чёрными</button></div>' +
+        '<div class="fld"><span id="rh-color-l">Мои фигуры</span><div class="seg2" role="group" aria-labelledby="rh-color-l"><button type="button" class="btn pick on" data-color="w" aria-pressed="true">Белые</button><button type="button" class="btn pick" data-color="b" aria-pressed="false">Чёрные</button></div></div>' +
         '<label class="fld">Дата<input id="rh-date" type="text" maxlength="10" inputmode="numeric" placeholder="ГГГГ.ММ.ДД" value="' + esc(h.Date) + '"></label>'
       : '<p class="hint-note">Своё окно: только доска и запись. Ходы записываются, пока вы двигаете фигуры, и сохраняются после каждого хода. Движок выключен — включите его сами, если нужен.</p>' +
         fields(h, false) +

@@ -82,7 +82,7 @@ export function newGameItem(o) {
 }
 
 /**
- * Headers of a game a student records: «Соперник», «Турнир или где играли», «Я играл белыми / чёрными».
+ * Headers of a game a student records: «Соперник», «Турнир или где играли», «Мои фигуры: белые / чёрные».
  * The student's own name is the nick from the account («Я» if it is unknown).
  * @param {{me?: string, opponent?: string, event?: string, color?: string, date?: string}} o
  * @returns {Partial<GameHeaders>}
