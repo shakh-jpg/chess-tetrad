@@ -36,6 +36,7 @@ function boardSVG(pieces, o) {
     s += '<rect x="' + x + '" y="' + y + '" width="100" height="100" class="' + (dark ? 'sd' : 'sl') + '"/>';
     if (o.last && (o.last.from === sq || o.last.to === sq)) s += '<rect x="' + x + '" y="' + y + '" width="100" height="100" class="hl-last"/>';
     if (o.sel === sq) s += '<rect x="' + x + '" y="' + y + '" width="100" height="100" class="hl-sel"/>';
+    if (o.pre && (o.pre.from === sq || o.pre.to === sq)) s += '<rect x="' + x + '" y="' + y + '" width="100" height="100" class="hl-pre"/>';
     if (o.check === sq) s += '<rect x="' + x + '" y="' + y + '" width="100" height="100" class="hl-check"/>';
     if (o.hint === sq) s += '<rect x="' + x + '" y="' + y + '" width="100" height="100" class="hl-hint"/>';
     if (o.low && o.low[sq]) s += '<rect x="' + (x + 4) + '" y="' + (y + 4) + '" width="92" height="92" class="hl-low"/>';

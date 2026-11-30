@@ -29,6 +29,7 @@ var CUR_MS = 60, DRAW_MS = 120;
 
 export function createLessonSession(o) {
   var S = o.S, T = o.transport, H = o.hooks, isCoach = o.role === 'c';
+  var myKey = P.cleanText(o.me && o.me.k, 24);
   var st = {
     role: o.role, status: 'connecting', open: false, members: [], coachHere: false,
     lock: true, eng: false, hide: false, rev: 0, doc: null, synced: false, coach: o.coachName || '', ended: false,
@@ -157,6 +158,7 @@ export function createLessonSession(o) {
   function sendMode() { if (isCoach && st.open) T.sendCoach('mode', { lock: st.lock, eng: st.eng, flip: !!S.flipped }); }
   function onStudent(evt, payload) {
     var m = P.parseStudentMsg(evt, payload);
+    if (m && m.t === 'tbq') { if (H.takebackAsked) H.takebackAsked({ k: m.k, g: m.g, ply: m.ply, n: m.n }); return; }
     if (!m || !st.doc) return;
     if (m.t === 'hello') { scheduleState(); return; }
     // the coach decides: requests only when students may move, and only for the current version
@@ -222,6 +224,7 @@ export function createLessonSession(o) {
     var m = P.parseCoachMsg(evt, payload);
     if (!m || isCoach) return;
     if (m.t === 'end') { finish('ended'); return; }
+    if (m.t === 'tba') { if (m.k === myKey && H.takebackAnswer) H.takebackAnswer({ g: m.g, ok: m.ok }); return; }
     if (m.t === 'mode') { applyMode(m); H.applied('mode'); return; }
     if (m.t === 'state') { applyState(m); return; }
     if (!st.synced || !st.doc || m.d !== st.doc.id) { resync(); return; }
@@ -306,6 +309,15 @@ export function createLessonSession(o) {
       sendMode();
     },
     flipChanged: sendMode,
+    // a student: ask the coach to allow a takeback in a game against the engine (false: nobody to ask)
+    askTakeback: function (game, ply) {
+      if (isCoach || !st.open || !st.coachHere) return false;
+      T.sendStudent('tbq', { k: myKey, g: String(game).slice(0, 40), ply: ply, n: P.cleanText(o.me && o.me.n, P.LIMITS.nick) });
+      return true;
+    },
+    // the coach: the answer for the student with this key
+    answerTakeback: function (key, game, ok) { if (isCoach && st.open) T.sendCoach('tba', { k: key, g: game, ok: !!ok }); },
+    coachHere: function () { return !isCoach && st.open && st.coachHere; },
     // coach: "Решение: скрыто / показано" for everyone at once
     setHidden: function (h) {
       if (!isCoach || !st.open || !st.doc || st.hide === !!h) return;

@@ -59,7 +59,7 @@ async function pdfToText(file, onProg) {
   }
   var structured = null;
   try { if (BookPdf) { var st = BookPdf.parse(pageItems); if (st.items.length >= 3) structured = st; } } catch (e) { structured = null; }
-  return { text: out.join('\n\n'), pages: doc.numPages, empty: empty, structured: structured };
+  return { text: out.join('\n\n'), pages: doc.numPages, empty: empty, structured: structured, pageTexts: out };
 }
 function htmlToText(html) {
   var d = new DOMParser().parseFromString(html, 'text/html'), out = '';

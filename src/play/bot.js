@@ -34,6 +34,7 @@ export function createBot(opts) {
   var makeStockfish = opts.makeStockfish || defaultStockfish, makeFallback = opts.makeFallback || defaultFallback;
   var timeoutMs = opts.timeoutMs || 15000, rnd = opts.random || Math.random;
   var worker = null, kind = null, initP = null, waiting = null;
+  var stale = 0; // searches cancelled with «stop»: each still answers with a «bestmove» that must be ignored
 
   function start(make, ready, hello) {
     return new Promise(function (res, rej) {
@@ -48,6 +49,7 @@ export function createBot(opts) {
   function wire() {
     worker.onmessage = function (e) {
       var d = e.data;
+      if (kind === 'stockfish' && stale > 0 && /^bestmove /.test(String(d))) { stale--; return; }
       if (!waiting) return;
       if (kind === 'stockfish') {
         var m = /^bestmove (\S+)/.exec(String(d));
@@ -65,6 +67,14 @@ export function createBot(opts) {
       })
       .catch(function () { kind = 'none'; return kind; });
     return initP;
+  }
+
+  // ends the search in progress (its answer is dropped, also when it arrives later)
+  function cancel() {
+    if (!waiting) return;
+    var w = waiting; waiting = null;
+    if (worker && kind === 'stockfish') { stale++; worker.postMessage('stop'); }
+    w.done(null);
   }
 
   // a random legal move (weakest levels); null if there is none
@@ -85,7 +95,7 @@ export function createBot(opts) {
     if (L.random && rnd() < L.random) return randomMove(fen);
     if (k === 'none' || !worker) return randomMove(fen);
     var best = await new Promise(function (res) {
-      if (waiting) waiting.done(null);
+      cancel();
       waiting = { done: res, best: null };
       if (kind === 'stockfish') {
         worker.postMessage('setoption name Skill Level value ' + L.skill);
@@ -104,14 +114,11 @@ export function createBot(opts) {
     init: init,
     move: move,
     get kind() { return kind; },
-    stop: function () {
-      if (waiting) { var w = waiting; waiting = null; w.done(null); }
-      if (worker && kind === 'stockfish') worker.postMessage('stop');
-    },
+    stop: function () { cancel(); },
     terminate: function () {
       if (waiting) { var w = waiting; waiting = null; w.done(null); }
       if (worker) { try { worker.terminate(); } catch (e) { /* gone */ } }
-      worker = null; initP = null; kind = null;
+      worker = null; initP = null; kind = null; stale = 0;
     }
   };
 }
@@ -119,18 +126,22 @@ export function createBot(opts) {
 /**
  * A bot that plays given moves (end-to-end tests: a game that reaches mate without depending on the
  * engine). After the list it plays the first legal move.
- * @param {string[]} list
+ * @param {string[]} list @param {number} [delayMs] answer after this time (tests that need the engine to "think")
  */
-export function scriptedBot(list) {
+export function scriptedBot(list, delayMs) {
   var i = 0;
   return {
     init: function () { return Promise.resolve('script'); },
     move: function (/** @type {string} */ fen) {
-      var g = new Chess(fen);
-      while (i < list.length) { var u = list[i++]; if (playUci(new Chess(fen), u)) return Promise.resolve(u); }
-      var m = g.moves({ verbose: true })[0];
-      return Promise.resolve(m ? uciOf(m) : null);
+      if (delayMs) return new Promise(function (res) { setTimeout(res, delayMs); }).then(function () { return pick(fen); });
+      return Promise.resolve(pick(fen));
     },
     kind: 'script', stop: function () {}, terminate: function () {}
   };
+  function pick(/** @type {string} */ fen) {
+    var g = new Chess(fen);
+    while (i < list.length) { var u = list[i++]; if (playUci(new Chess(fen), u)) return u; }
+    var m = g.moves({ verbose: true })[0];
+    return m ? uciOf(m) : null;
+  }
 }

@@ -24,11 +24,11 @@ export function scanTitle(r, source) {
  * Only valid (playable), not skipped results become items. Ids are stable (page:index) so saving
  * twice updates instead of duplicating. A position the coach has not confirmed on the review
  * screen is marked "не проверено": a playable position may still have misread pieces.
- * @param {ScanResult[]} results @param {string} source
+ * @param {ScanResult[]} results @param {string} source @param {string} [fp] key of the book file (page pictures)
  */
-export function scanItemsFrom(results, source) {
+export function scanItemsFrom(results, source, fp) {
   return results.filter(function (r) { return r.valid && r.status !== 'skipped'; }).map(function (r) {
-    return {
+    var it = {
       id: 'scan-' + r.page + '-' + r.index, type: 'puzzle', title: scanTitle(r, source), startFen: r.fen,
       text: r.moves || '', plies: (r.movesList || []).length, result: '', err: null, warn: 0,
       note: (r.status === 'confirmed' ? '' : 'Распознано автоматически, не проверено. ') + (r.task ? 'Задание. ' : '') + (r.side === 'b' ? 'Ход чёрных.' : 'Ход белых.'),
@@ -36,6 +36,8 @@ export function scanItemsFrom(results, source) {
       section: 'Стр. ' + (r.page + 1), srcPage: r.page + 1, num: r.index + 1,
       source: source + ', стр. ' + (r.page + 1) + (r.number ? ', диаграмма ' + r.number : '')
     };
+    if (fp) /** @type {any} */ (it).fp = fp;
+    return it;
   });
 }
 

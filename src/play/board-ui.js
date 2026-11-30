@@ -5,10 +5,11 @@ import { Chess } from '../core/chess.js';
 import { fenToMap, kingSq } from '../board/position.js';
 import { PIECE, boardSVG, sqFromEvent, svgPoint, pieceIcon } from '../board/svg.js';
 import { currentDraw, toggleDraw, clearDraw } from '../board/draw.js';
+import { premoveTargets, resolvePremove, premoveUci } from '../board/premove.js';
 
 /**
  * @param {HTMLElement} wrap a .board-wrap element (position: relative)
- * @param {{ canMove: () => boolean, side: () => 'w'|'b'|null, onMove: (uci: string) => void, onBlocked?: () => void }} o
+ * @param {{ canMove: () => boolean, canPremove?: () => boolean, side: () => 'w'|'b'|null, onMove: (uci: string) => void, onBlocked?: () => void, onPremove?: (pre: {from: string, to: string}|null) => void }} o
  */
 export function createPlayBoard(wrap, o) {
   var host = document.createElement('div');
@@ -16,6 +17,7 @@ export function createPlayBoard(wrap, o) {
   wrap.appendChild(host);
   var v = { fen: new Chess().fen(), last: null, flipped: false, key: 0 };
   var sel = null, dots = [], drag = null, dw = null, drawMode = false;
+  var pre = null; // the premove {from, to, key}: played when the turn comes (key: the position it was made in)
   var D = { cur: 0, draw: null }; // the drawing (board/draw.js): attached to the position shown
 
   function legal(from) { return new Chess(v.fen).moves({ square: from, verbose: true }); }
@@ -26,7 +28,7 @@ export function createPlayBoard(wrap, o) {
     if (dr) { dr.arrows.forEach(function (a) { arrows.push({ from: a.from, to: a.to, cls: 'draw' }); }); marks = dr.marks.slice(); }
     if (dw && dw.to && dw.to !== dw.from) arrows.push({ from: dw.from, to: dw.to, cls: 'draw prev' });
     host.innerHTML = boardSVG(pieces, {
-      flipped: v.flipped, last: v.last, sel: sel, dots: dots, check: g.in_check() ? kingSq(pieces, g.turn()) : null,
+      flipped: v.flipped, last: v.last, sel: sel, pre: pre, dots: dots, check: g.in_check() ? kingSq(pieces, g.turn()) : null,
       arrows: arrows, marks: marks, dragSq: drag && drag.moved ? drag.from : null
     });
     host.classList.toggle('drawing', drawMode);
@@ -53,6 +55,24 @@ export function createPlayBoard(wrap, o) {
     o.onMove(from + to);
     return true;
   }
+  function premoveOn() { return !!(o.canPremove && o.canPremove()); }
+  function setPre(p) { pre = p; if (o.onPremove) o.onPremove(p ? { from: p.from, to: p.to } : null); }
+  function attemptPre(from, to) {
+    if (premoveTargets(fenToMap(v.fen), from).indexOf(to) < 0) return false;
+    clearSel(); setPre({ from: from, to: to, key: v.key }); render();
+    return true;
+  }
+  // a move now (my turn) or a premove (the opponent's turn)
+  function tryMove(from, to) { return o.canMove() ? attempt(from, to) : premoveOn() ? attemptPre(from, to) : false; }
+  // my piece on the board, whoever's turn it is (a premove may start from it)
+  function myPiece(sq) { var p = fenToMap(v.fen)[sq], side = o.side(); return !!(p && side && p[0] === side); }
+  function startPick(e, sq, targets) {
+    sel = sq; dots = targets;
+    drag = { from: sq, piece: fenToMap(v.fen)[sq], moved: false, sx: e.clientX, sy: e.clientY };
+    render();
+    try { host.setPointerCapture(e.pointerId); } catch (x) { /* old browsers */ }
+    e.preventDefault();
+  }
   function mine(sq) {
     var p = fenToMap(v.fen)[sq], side = o.side();
     return !!(p && side && p[0] === side && new Chess(v.fen).turn() === side);
@@ -61,6 +81,9 @@ export function createPlayBoard(wrap, o) {
   host.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   host.addEventListener('pointerdown', function (e) {
     var svg = host.querySelector('svg'); if (!svg) return;
+    // a right click takes the premove back (and draws nothing); a left click takes it back and goes on
+    if (pre && e.button === 2) { setPre(null); clearSel(); render(); e.preventDefault(); return; }
+    if (pre && e.button === 0 && !drawMode) { setPre(null); render(); svg = host.querySelector('svg'); }
     if (e.button === 2 || (drawMode && e.button === 0)) {
       var q0 = sqFromEvent(svg, e, v.flipped); if (!q0) return;
       dw = { from: q0, to: null }; try { host.setPointerCapture(e.pointerId); } catch (x) { /* old browsers */ }
@@ -68,16 +91,19 @@ export function createPlayBoard(wrap, o) {
     }
     if (e.button > 0) return;
     var sq = sqFromEvent(svg, e, v.flipped); if (!sq) return;
-    if (!o.canMove()) { if (mine(sq) && o.onBlocked) o.onBlocked(); return; }
+    if (!o.canMove()) {
+      if (premoveOn()) {
+        if (sel && sel !== sq && attemptPre(sel, sq)) { e.preventDefault(); return; }
+        if (myPiece(sq)) startPick(e, sq, premoveTargets(fenToMap(v.fen), sq).map(function (t) { return { sq: t, cap: !!fenToMap(v.fen)[t] }; }));
+        else { clearSel(); render(); }
+        return;
+      }
+      if (mine(sq) && o.onBlocked) o.onBlocked();
+      return;
+    }
     if (sel && sel !== sq && attempt(sel, sq)) { e.preventDefault(); return; }
-    if (mine(sq)) {
-      sel = sq;
-      dots = legal(sq).map(function (m) { return { sq: m.to, cap: !!m.captured || m.flags.indexOf('e') >= 0 }; });
-      drag = { from: sq, piece: fenToMap(v.fen)[sq], moved: false, sx: e.clientX, sy: e.clientY };
-      render();
-      try { host.setPointerCapture(e.pointerId); } catch (x) { /* old browsers */ }
-      e.preventDefault();
-    } else { clearSel(); render(); }
+    if (mine(sq)) startPick(e, sq, legal(sq).map(function (m) { return { sq: m.to, cap: !!m.captured || m.flags.indexOf('e') >= 0 }; }));
+    else { clearSel(); render(); }
   });
   host.addEventListener('pointermove', function (e) {
     var svg = host.querySelector('svg'); if (!svg) return;
@@ -107,7 +133,7 @@ export function createPlayBoard(wrap, o) {
     var dg = drag; if (!dg) return; drag = null;
     if (dg.moved && svg) {
       var t = sqFromEvent(svg, e, v.flipped);
-      if (t && t !== dg.from && attempt(dg.from, t)) return;
+      if (t && t !== dg.from && tryMove(dg.from, t)) return;
       clearSel();
     }
     render();
@@ -120,9 +146,19 @@ export function createPlayBoard(wrap, o) {
     show: function (next) {
       var moved = next.fen !== v.fen || next.key !== v.key;
       v = next;
+      if (pre && next.key !== pre.key) {
+        // the position changed: the turn came (play the premove if it is still legal) or the player went away from the live position
+        var p0 = pre; setPre(null);
+        if (o.canMove()) {
+          var mv = resolvePremove(next.fen, p0);
+          if (mv) setTimeout(function () { if (o.canMove()) o.onMove(premoveUci(mv)); }, 0);
+        }
+      } else if (pre && !premoveOn()) setPre(null);
       if (moved) { clearSel(); if (D.draw && D.draw.node !== next.key) D.draw = null; host.querySelectorAll('.promo').forEach(function (x) { x.remove(); }); }
       render();
     },
+    premove: function () { return pre ? { from: pre.from, to: pre.to } : null; },
+    cancelPremove: function () { if (pre) { setPre(null); render(); } },
     setDrawMode: function (on) { drawMode = !!on; render(); },
     drawMode: function () { return drawMode; },
     clearDrawing: function () { D.cur = v.key; clearDraw(D); render(); },

@@ -190,6 +190,12 @@ export function parseCoachMsg(evt, payload) {
   if (n > (evt === 'tree' || evt === 'view' ? LIMITS.bigMsg : LIMITS.smallMsg)) return null;
   if (evt === 'mode') return { t: 'mode', lock: p.lock !== false, eng: p.eng === true, flip: p.flip === true };
   if (evt === 'end') return { t: 'end' };
+  // the coach's answer to a takeback request (for the student with this key)
+  if (evt === 'tba') {
+    var ka = cleanText(p.k, 24), ga = cleanText(p.g, 40);
+    if (!ka || !ga || typeof p.ok !== 'boolean') return null;
+    return { t: 'tba', k: ka, g: ga, ok: p.ok };
+  }
   if (!DOC_ID.test(p.d) || !isInt(p.rev, 0, 1e9)) return null;
   var path = cleanPath(evt === 'cur' ? p.path : p.cur);
   if (!path) return null;
@@ -217,6 +223,12 @@ export function parseStudentMsg(evt, payload) {
   if (!isObj(payload) || size(payload) > LIMITS.smallMsg) return null;
   var p = /** @type {any} */ (payload);
   if (evt === 'hello') return { t: 'hello' };
+  // «Попросить вернуть ход» in a game against the engine: k = the student's key, g = the game, n = the nick
+  if (evt === 'tbq') {
+    var kq = cleanText(p.k, 24), gq = cleanText(p.g, 40);
+    if (!kq || !gq || !isInt(p.ply, 0, 1000)) return null;
+    return { t: 'tbq', k: kq, g: gq, ply: p.ply, n: cleanText(p.n, LIMITS.nick) };
+  }
   if (!DOC_ID.test(p.d) || !isInt(p.rev, 0, 1e9)) return null;
   var path = cleanPath(p.at);
   if (!path) return null;

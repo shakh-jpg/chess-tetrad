@@ -38,6 +38,7 @@ export function sanitizeItem(it) {
   ['note', 'section', 'raw'].forEach(function (k) { if (typeof it[k] === 'string') out[k] = str(it[k], k === 'raw' ? 4000 : 300); });
   if (typeof it.num === 'number') out.num = int(it.num, 0, 100000);
   if (typeof it.srcPage === 'number') out.srcPage = int(it.srcPage, 0, 100000);
+  if (typeof it.fp === 'string') out.fp = str(it.fp, 300); // the book file the page pictures belong to
   var st = sanitizeStat(it.stat); if (st) out.stat = st;
   if (it.solved === true) out.solved = true;
   // recorded games (ui/record.js): PGN headers and origin

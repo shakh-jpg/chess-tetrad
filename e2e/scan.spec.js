@@ -127,6 +127,22 @@ test('scanned PDF: diagram found, reviewed, corrected and added to the book', as
   await item.locator('.it-main').click();
   await expect(page.locator('#board svg use.pc')).toHaveCount(3);
 
+  // the real page of the book next to the board (the picture was saved when the book was added)
+  const pageBtn = page.locator('#btn-page');
+  await expect(pageBtn).toBeVisible();
+  await pageBtn.click();
+  await expect(page.locator('#bookpage')).toBeVisible();
+  await expect(page.locator('#bp-t')).toHaveText('Стр. 1');
+  await expect(async () => {
+    if (!(await page.locator('#bookpage img').count())) { await pageBtn.click(); await pageBtn.click(); } // the picture is made in the background
+    await expect(page.locator('#bookpage img')).toBeVisible({ timeout: 1500 });
+  }).toPass({ timeout: 30000 });
+  await expect(page.locator('#bookpage img')).toHaveAttribute('src', /^data:image\/jpeg/);
+  expect(await page.locator('#bookpage img').evaluate((im) => im.naturalWidth)).toBeGreaterThan(500);
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/bookpage.png' });
+  await page.locator('#bp-x').click();
+  await expect(page.locator('#bookpage')).toBeHidden();
+
   // a new visit: the scan remembers what was done and reviewed
   await page.reload();
   await expect(page.locator('#items .item').first()).toBeAttached();

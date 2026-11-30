@@ -7,7 +7,7 @@ import { Chess } from '../core/chess.js';
 
 /**
  * @param {{ bot: any, now?: () => number, onChange?: () => void, onEnd?: (st: any) => void,
- *   state?: any, level?: number, color?: 'w'|'b', base?: number, inc?: number, id?: string, me?: string }} o
+ *   state?: any, takebacks?: number|null, level?: number, color?: 'w'|'b', base?: number, inc?: number, id?: string, me?: string }} o
  */
 export function createEngineGame(o) {
   var now = o.now || Date.now;
@@ -15,9 +15,13 @@ export function createEngineGame(o) {
     id: o.id || ('e' + now().toString(36) + Math.random().toString(36).slice(2, 6)), kind: 'engine', level: o.level || 1,
     myColor: o.color === 'b' ? 'b' : 'w', me: o.me || 'Я', base_s: o.base || 0, inc_s: o.inc || 0, startFen: START_FEN,
     ucis: [], sans: [], result: '*', reason: null, live: true, startedAt: now(),
-    white_ms: o.base ? o.base * 1000 : null, black_ms: o.base ? o.base * 1000 : null, last_move_ms: now()
+    white_ms: o.base ? o.base * 1000 : null, black_ms: o.base ? o.base * 1000 : null, last_move_ms: now(),
+    takebacks: 0, takebackMax: o.takebacks == null ? null : o.takebacks // null: no limit; 0: not allowed
   };
+  if (st.takebacks == null) st.takebacks = 0;
   var g = replay(st.startFen, st.ucis).g, thinking = false, stopped = false, gen = 0;
+  // a takeback asked of the coach and not answered yet / the last answer (not stored: a request does not survive a reload)
+  var tb = { status: 'idle', id: null, note: '' };
 
   function changed() { if (o.onChange) o.onChange(); }
   function turn() { return g.turn(); }
@@ -76,11 +80,66 @@ export function createEngineGame(o) {
     start: function () { tick(); think(); },
     /** The player's move (UCI). false: not now / illegal. */
     move: function (uci) {
-      if (!st.live || thinking || turn() !== st.myColor) return false;
+      if (!st.live || thinking || turn() !== st.myColor || tb.status === 'pending') return false;
       if (!playUci(new Chess(g.fen()), uci)) return false;
+      tb.note = '';
       var ok = apply(uci);
       if (ok) think();
       return ok;
+    },
+    /** How many takebacks are left (null: no limit) and whether one can be made right now. */
+    takebackInfo: function () {
+      var mine = st.ucis.filter(function (_, i) { return (i % 2 === 0) === (st.myColor === 'w'); }).length;
+      var left = st.takebackMax == null ? null : Math.max(0, st.takebackMax - (st.takebacks || 0));
+      return { left: left, max: st.takebackMax == null ? null : st.takebackMax, used: st.takebacks || 0, pending: tb.status === 'pending', note: tb.note,
+        can: st.live && mine > 0 && (left === null || left > 0) && tb.status !== 'pending' };
+    },
+    /** The player asks for a takeback and waits for the answer (the player's own moves are locked meanwhile). @param {string} id */
+    takebackAsk: function (id) {
+      if (!this.takebackInfo().can) return false;
+      tb = { status: 'pending', id: id, note: '' };
+      changed();
+      return true;
+    },
+    /** The answer to the request. false: there is no such request (answered, timed out, another game). @param {string} id @param {boolean} ok */
+    takebackAnswer: function (id, ok) {
+      if (tb.status !== 'pending' || tb.id !== id) return false;
+      if (!st.live) { tb = { status: 'idle', id: null, note: '' }; return false; }
+      tb = { status: 'idle', id: null, note: '' };
+      if (ok) { this.takeback(); tb.note = 'Тренер разрешил вернуть ход.'; changed(); }
+      else { tb.note = 'Тренер отклонил просьбу вернуть ход.'; changed(); }
+      return true;
+    },
+    /** No answer came: the player may move again. @param {string} id */
+    takebackExpire: function (id) {
+      if (tb.status !== 'pending' || tb.id !== id) return false;
+      tb = { status: 'idle', id: null, note: 'Тренер не ответил на просьбу вернуть ход.' };
+      changed();
+      return true;
+    },
+    /**
+     * Takes back the player's last move and the engine's answer, if there was one (the
+     * engine's thinking is stopped). The clock goes on as it was: the time already spent is not given back.
+     * Called when the request is accepted (or at once when nobody is there to ask).
+     * @returns {boolean}
+     */
+    takeback: function () {
+      var info = this.takebackInfo();
+      if (!info.can) return false;
+      tb = { status: 'idle', id: null, note: '' };
+      // the player's last move is the last ply (the engine is thinking) or the one before it (the engine has answered)
+      var n = st.ucis.length, lastMine = ((n - 1) % 2 === 0) === (st.myColor === 'w');
+      var drop = lastMine ? 1 : 2;
+      if (n < drop) return false;
+      if (st.base_s) { var c = clockView(clockState(), now()); st.white_ms = c.w; st.black_ms = c.b; st.last_move_ms = now(); }
+      gen++; thinking = false;
+      if (o.bot && o.bot.stop) o.bot.stop();
+      st.ucis = st.ucis.slice(0, n - drop); st.sans = st.sans.slice(0, n - drop);
+      g = replay(st.startFen, st.ucis).g;
+      st.takebacks = (st.takebacks || 0) + 1;
+      changed();
+      think(); // the engine moves first if the player is black and took back his first move
+      return true;
     },
     resign: function () { if (st.live) finish(resignResult(st.myColor), 'resign'); },
     tick: tick,
@@ -94,6 +153,7 @@ export function createEngineGame(o) {
       return {
         kind: 'engine', id: st.id, myColor: st.myColor, level: st.level, startFen: st.startFen, ucis: st.ucis, sans: st.sans,
         fen: g.fen(), turn: turn(), live: st.live, result: st.result, reason: st.reason, thinking: thinking,
+        takeback: { pending: tb.status === 'pending', note: tb.note },
         clock: clockView(clockState(), now()), base_s: st.base_s, inc_s: st.inc_s, drawOffer: null,
         whiteName: st.myColor === 'w' ? st.me : 'Движок', blackName: st.myColor === 'b' ? st.me : 'Движок'
       };

@@ -270,6 +270,7 @@ import { START, makeRoot, tryMove, NAGMAP, toMovetext } from '../core/tree.js';
       if (isPuzzle && g.mainMoves < 1 && !g.err) return;
       if (!isPuzzle && g.mainMoves === 0) return;
       n++;
+      if (opts.posOut) opts.posOut.push(g.pos);
       var t = g.tags;
       var title = null;
       if (t.White || t.Black) {

@@ -119,7 +119,10 @@ export function createLive(ctx) {
       solving: asCoach ? ctx.solving : undefined,
       solveMove: asCoach ? ctx.solveMove : undefined,
       applySolve: asCoach ? undefined : ctx.applySolve,
-      ended: function (reason) { finishLesson(reason); }
+      ended: function (reason) { finishLesson(reason); },
+      // «Попросить вернуть ход»: the coach's side asks the play screen, the student's side gets the answer
+      takebackAsked: asCoach && ctx.onTakebackAsked ? ctx.onTakebackAsked : undefined,
+      takebackAnswer: !asCoach && ctx.onTakebackAnswer ? ctx.onTakebackAnswer : undefined
     };
   }
 
@@ -343,6 +346,10 @@ export function createLive(ctx) {
       if (!session.proposeMove(mv)) toast('Сейчас ходит только тренер.');
       return true;
     },
+    // takeback requests in a game against the engine go to the coach of the lesson the student is in
+    takebackReachable: function () { return studentIn() && session.coachHere(); },
+    askTakeback: function (game, ply) { return studentIn() && session.askTakeback(game, ply); },
+    answerTakeback: function (key, game, ok) { if (coachIn()) session.answerTakeback(key, game, ok); },
     _poll: poll,
     _pollTimer: function () { return pollTimer; }
   };

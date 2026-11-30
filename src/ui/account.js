@@ -25,6 +25,7 @@ import { nav } from './shell.js';
 import { playHooks } from '../play/play.js';
 
 import { STUDENT_GAMES_BOOK, studentDataBooks } from '../coach/local-data.js';
+import { attachPreview } from './preview.js';
 export { STUDENT_GAMES_BOOK };
 var RULES_URL = './rules.html'; // template page (public/rules.html), the coach edits the text
 
@@ -532,7 +533,8 @@ export function initAccount(ctx) {
         '<p class="hint-note" id="as-count">Выбрано: 0 из ' + book.items.length + '</p>' +
       '</div>' +
       '<div class="acc-pick">' + book.items.map(function (it, i) {
-        return '<label class="chk"><input type="checkbox" data-i="' + i + '"> <span class="acc-num">' + (i + 1) + '.</span> ' + esc(it.title) + '</label>';
+        return '<div class="pv-row" data-pv="' + i + '"><label class="chk"><input type="checkbox" data-i="' + i + '"> <span class="acc-num">' + (i + 1) + '.</span> ' + esc(it.title) + '</label>' +
+          '<button type="button" class="pv-eye" data-eye="' + i + '" aria-label="Показать позицию № ' + (i + 1) + '" title="Показать позицию" aria-describedby="pv-pop"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7S18.5 19 12 19 1.5 12 1.5 12z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="3.2" fill="currentColor"/></svg></button></div>';
       }).join('') + '</div>' +
       '<p class="hint-note">Кому:</p><div class="seg wrap">' + data.students.map(function (s) {
         return '<label class="chk"><input type="checkbox" data-s="' + esc(s.id) + '"' + (opts && opts.only === s.id ? ' checked' : '') + '> ' + esc(s.nick) + '</label>';
@@ -549,7 +551,10 @@ export function initAccount(ctx) {
     }
     function mark(pred) { boxes.forEach(function (c, i) { c.checked = pred(i); }); recount(); }
     panel.querySelector('.acc-pick').addEventListener('change', recount);
-    panel.querySelector('#as-cancel').addEventListener('click', function () { panel.innerHTML = ''; });
+    // a small board of the task's position: hover, long press or a tap on the eye (ui/preview.js)
+    if (panel._pv) panel._pv.destroy();
+    panel._pv = attachPreview(panel.querySelector('.acc-pick'), function (i) { return book.items[i]; });
+    panel.querySelector('#as-cancel').addEventListener('click', function () { panel._pv.destroy(); panel.innerHTML = ''; });
     panel.querySelector('#as-all').addEventListener('click', function () { mark(function () { return true; }); });
     panel.querySelector('#as-puz').addEventListener('click', function () { mark(function (i) { return book.items[i].type === 'puzzle'; }); });
     panel.querySelector('#as-none').addEventListener('click', function () { mark(function () { return false; }); });
@@ -577,6 +582,7 @@ export function initAccount(ctx) {
         var sess = await api.session();
         await api.createSetAndAssign(sess.user.id, set, sids);
         ctx.toast('Назначено: ' + countLabel(items.length, 'запись', 'записи', 'записей') + ' · ' + countLabel(sids.length, 'ученик', 'ученика', 'учеников'));
+        panel._pv.destroy();
         if (done) done();
       } catch (e) { go.disabled = false; status(st, 'bad', /allow_solution/.test(String(e && e.message)) ? 'Показ решения ещё не включён в облаке (нужно обновление, см. инструкцию). Снимите галочку «Разрешить показ решения» или обновите облако.' : errMsg(e)); }
     });

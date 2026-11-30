@@ -7,6 +7,18 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- «Играть»: premove (a move made in advance while the opponent or the engine is to move; played by
+  itself when its turn comes if still legal, otherwise dropped; a click on the board or a right click
+  takes it back; the two squares are highlighted). Games only: none in puzzle solving.
+- «Играть → С движком»: «Попросить вернуть ход». It is a request: in an online lesson the coach gets
+  a window «Принять» / «Отклонить» and the student waits (button off, moves locked, status shown);
+  with nobody to ask the engine agrees by itself. Limit per game (the coach / no account chooses it
+  before the game, a student has 3); the number of takebacks goes to the coach in the game's title.
+- «Назначить набор»: a small board with who is to move for every task (hover, keyboard focus, a tap on
+  the eye, a long press on a phone).
+- Book import: the number of the page of every diagram is kept, a picture of that page is saved on the
+  device (scans and text PDFs, DjVu scans too), and the panel «Страница книги» shows it to the right
+  of the board. For books loaded earlier: «Указать файл книги» renders the pages again.
 - The student can sign out («Профиль → Аккаунт → Выйти из аккаунта»): unsent results are sent first or
   named; the coach's sets and the send queues leave the device; own books and games stay.
 - The coach's «Выйти» asks whether to delete the students' games on this device («Партии учеников»,

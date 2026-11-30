@@ -38,8 +38,12 @@ import { streak as srsStreak } from '../srs/srs.js';
 import { RECORD_BOOK } from './record.js';
 import { playLocked, onPlayLock } from '../play/lock.js';
 import { createPlay } from '../play/play.js';
+import { createBookPage } from './book-page.js';
+import { savePageImages } from '../pdf-import/page-images.js';
 
   var activeEditor = null;
+  // «Страница книги»: the saved picture of the page of the open diagram (ui/book-page.js)
+  var BookPage = createBookPage({ getBook: function () { return S.book; }, getItem: function () { return S.item; }, save: function (b) { Store.put(JSON.parse(JSON.stringify(b))); } });
 
   // ================= загрузка партии =================
   function curItemRef() { return S.item; }
@@ -302,6 +306,7 @@ import { createPlay } from '../play/play.js';
   // ================= отрисовка: центр =================
   function renderStage() {
     var it = S.item;
+    BookPage.update();
     $('#itemtitle').textContent = it ? it.title : 'Выберите партию или задачу';
     var sub = '';
     if (it) {
@@ -556,9 +561,12 @@ import { createPlay } from '../play/play.js';
       getImages: function (id) { return getImages(fp, id); },
       addToBook: function (results) {
         var r = ensureBook(S.books, name, function () { return uid('b'); }, Date.now());
-        var res = mergeScanItems(r.book, scanItemsFrom(results, name));
+        var res = mergeScanItems(r.book, scanItemsFrom(results, name, fp));
         Store.put(JSON.parse(JSON.stringify(r.book)));
         touched = r.book;
+        // the pictures of the pages with diagrams stay on the device: the panel «Страница книги»
+        var pg = []; results.forEach(function (x) { if (x.valid && x.status !== 'skipped') pg.push(x.page + 1); });
+        savePageImages(file, pg, null, fp).catch(function () {});
         return { added: res.added, updated: res.updated, name: name };
       },
       learn: function (boardUrl, cells) { return learnBoard(prof, boardUrl, cells); },
@@ -761,6 +769,8 @@ import { createPlay } from '../play/play.js';
     scheduleEngine: scheduleEngine, stopEngineRun: stopEngineRun,
     drawPayload: drawPayload, applyDraw: applyDraw,
     solvePayload: solvePayload, solving: solvingNow, solveMove: lessonSolveMove, applySolve: applyLiveSolve,
+    onTakebackAsked: function (r) { Play.takebackAsked(r); },
+    onTakebackAnswer: function (a) { Play.takebackAnswered(a); },
     getActiveEditor: function () { return activeEditor; },
     setDl: function (d) { Dl = d; },
     showBoard: function () { showBoard(); }
@@ -770,6 +780,7 @@ import { createPlay } from '../play/play.js';
   var Play = createPlay({
     S: S, Store: Store, toast: toast, openModal: openModal, renderAll: renderAll,
     onGame: function (item) { if (gamesHook) gamesHook(item); },
+    live: { reachable: function () { return Live.takebackReachable(); }, ask: function (g, ply) { return Live.askTakeback(g, ply); }, answer: function (k, g, ok) { Live.answerTakeback(k, g, ok); } },
     openItem: function (book, item) { S.book = book; S.filter = 'all'; loadItem(book, item); showBoard(); }
   });
 

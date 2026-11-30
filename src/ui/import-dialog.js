@@ -7,6 +7,8 @@ import { toast, openModal } from './dialogs.js';
 import { S } from './state.js';
 import { Store } from '../storage/store.js';
 import { fileToText } from '../pdf-import/files.js';
+import { savePageImages, pagesByFile } from '../pdf-import/page-images.js';
+import { fileFingerprint } from '../scan/source.js';
 import { countLabel } from './plural.js';
 import { itemType } from './library.js';
 import { nav } from './shell.js';
@@ -67,7 +69,7 @@ export function createImportDialog(ctx) {
       body.innerHTML = '<div class="progress"><div class="pbar"><i id="pfill"></i></div><p id="ptxt">Читаю файл…</p></div>';
       (async function () {
         try {
-          var texts = [], name = 'Моя книга', info = { pages: 0, empty: 0 }, structured = [];
+          var texts = [], name = 'Моя книга', info = { pages: 0, empty: 0, files: {} }, structured = [], pageTexts = null;
           if (pasted !== undefined) { texts.push(pasted); name = 'Вставленный текст'; }
           else {
             name = files[0].name.replace(/\.[^.]+$/, '');
@@ -75,13 +77,27 @@ export function createImportDialog(ctx) {
               var r = await fileToText(files[i], function (p, n) { $('#pfill', m.el).style.width = (p / n * 100) + '%'; $('#ptxt', m.el).textContent = 'Читаю страницы: ' + p + ' из ' + n; });
               // a scan (DjVu, or a PDF whose pages have no text layer) can be recognized instead
               if (r.scan || (r.pages && r.empty >= r.pages * 0.8)) info.scanFile = files[i];
-              if (r.structured) { structured = structured.concat(r.structured.items); info.diagrams = (info.diagrams || 0) + r.structured.stats.diagrams; }
+              var isPdf = /[.]pdf$/i.test(files[i].name), fpi = fileFingerprint(files[i]);
+              if (isPdf) info.files[fpi] = files[i];
+              if (r.structured) { r.structured.items.forEach(function (x) { x.fp = fpi; }); structured = structured.concat(r.structured.items); info.diagrams = (info.diagrams || 0) + r.structured.stats.diagrams; }
               else texts.push(r.text);
               if (r.pages) { info.pages += r.pages; info.empty += r.empty; }
+              if (isPdf && r.pageTexts && files.length === 1) pageTexts = r.pageTexts;
             }
           }
           $('#ptxt', m.el).textContent = 'Ищу партии и задачи…'; await new Promise(function (r) { setTimeout(r, 30); });
-          var items = structured.length ? structured.concat(texts.length ? Core.parseBook(texts.join('\n\n')) : []) : Core.parseBook(texts.join('\n\n'));
+          var posOut = [], parsed = Core.parseBook(texts.join('\n\n'), { posOut: posOut });
+          // games and puzzles found in the text: the page is the one where their text starts (panel «Страница книги»)
+          if (pageTexts && !structured.length && Object.keys(info.files).length === 1) {
+            var fp0 = Object.keys(info.files)[0], starts = [], cum = 0;
+            pageTexts.forEach(function (t) { starts.push(cum); cum += Core.cleanText(t + '\n\n').length; });
+            parsed.forEach(function (x, k) {
+              var pos = posOut[k], pg = 0;
+              for (var q = 0; q < starts.length && starts[q] <= pos; q++) pg = q + 1;
+              if (pg >= 1) { x.srcPage = pg; x.fp = fp0; }
+            });
+          }
+          var items = structured.length ? structured.concat(texts.length ? parsed : []) : parsed;
           reviewImport(m, items, name, info);
         } catch (e) {
           body.innerHTML = '<p class="status bad">' + esc(e.message || String(e)) + '</p><div class="modal-act"><button class="btn" data-close>Закрыть</button></div>';
@@ -149,6 +165,9 @@ export function createImportDialog(ctx) {
       if (!chosen.length) { toast('Ничего не выбрано'); return; }
       var book = { id: uid('b'), name: $('#rv-name', m.el).value.trim() || name, created: Date.now(), items: chosen.map(function (it) { it.id = uid('i'); return it; }) };
       S.books.push(book); Store.put(JSON.parse(JSON.stringify(book)));
+      // pictures of the pages that hold the chosen items (panel «Страница книги»), made in the background
+      var byFp = pagesByFile(chosen);
+      Object.keys(byFp).forEach(function (k) { if (info.files[k]) savePageImages(info.files[k], byFp[k], null, k).catch(function () {}); });
       S.book = book; m.close(); toast('Добавлено: ' + countLabel(chosen.length, 'запись', 'записи', 'записей')); renderAll();
       // the new book is in «Тетрадь» (on a phone: its «Библиотека» pane)
       if (nav.section() !== 'tetrad') nav.go('tetrad');

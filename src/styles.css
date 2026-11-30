@@ -129,6 +129,7 @@ svg.bd.shake { animation: shake .3s; }
 @keyframes shake { 20% { transform: translateX(-6px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(3px); } }
 .sl { fill: var(--sq-l); } .sd { fill: var(--sq-d); }
 .hl-last { fill: var(--hl-last); } .hl-sel { fill: var(--hl-sel); } .hl-check { fill: var(--hl-check); } .hl-hint { fill: var(--hl-hint); }
+.hl-pre { fill: rgba(220, 90, 20, .5); }
 .hl-low { fill: none; stroke: #E58A10; stroke-width: 6; }
 .co { font: 600 16px var(--f-ui); pointer-events: none; }
 .co.cl { fill: var(--co-d); } .co.cd { fill: var(--co-l); }
@@ -649,3 +650,35 @@ a.btn { text-decoration: none; color: inherit; }
 :root[data-theme="dark"] .gm-dot.b { border-color: var(--muted); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .gm-dot.b { border-color: var(--muted); } }
 .hall-title { display: block !important; font-size: 20px; }
+
+/* Preview of a task's position while choosing tasks to assign (ui/preview.js) */
+.pv-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pv-row .chk { flex: 1; min-width: 0; }
+.pv-eye { flex: none; width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--muted); cursor: pointer; }
+.pv-eye:hover, .pv-eye:focus-visible { color: var(--ink); background: var(--panel2); }
+.pv-pop { position: fixed; z-index: 60; width: 188px; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, .28); pointer-events: none; }
+.pv-pop[hidden] { display: none; }
+.pv-board { width: 172px; height: 172px; margin: 0 auto; }
+.pv-board svg.bd { touch-action: auto; }
+.pv-cap { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; }
+.pv-title { margin-top: 2px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-dot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--ink); }
+.pv-dot.w { background: #fff; } .pv-dot.b { background: #1B2631; }
+.pv-none { padding: 14px 6px; text-align: center; color: var(--muted); font-size: 13px; }
+
+/* Panel «Страница книги» (ui/book-page.js): the saved picture of the book page, to the right of everything */
+.bp { position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 100vw); z-index: 35; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line); box-shadow: -6px 0 24px rgba(0, 0, 0, .18); }
+.bp[hidden] { display: none; }
+.bp-head { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.bp-ttl { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.bp-ttl .hint-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; }
+.bp-body { flex: 1; overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.bp-body img { display: block; width: 100%; height: auto; border-radius: 4px; border: 1px solid var(--line); background: #fff; cursor: zoom-in; }
+.bp.zoom .bp-body img { width: 190%; max-width: none; cursor: zoom-out; }
+@media (min-width: 900px) { body.bp-open .layout { margin-right: min(440px, 100vw); } }
+/* the page takes the place of the library while it is open, so that the board stays big (the library is back when it is closed) */
+@media (min-width: 900px) and (max-width: 1699px) { body.bp-open .layout { grid-template-columns: minmax(0, 1fr) 300px; } body.bp-open #pane-lib { display: none; } }
+@media (max-width: 899px) { .bp { width: 100vw; } }
+
+/* «Попросить вернуть ход» */
+.gm-tb-n { font-weight: 400; color: var(--muted); }

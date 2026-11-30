@@ -50,7 +50,7 @@ export function createPlay(ctx) {
   function myName() { var p = profile(); return cleanName(role() === 'coach' ? p.display_name : p.nick) || 'Я'; }
   function host() { return $('#play-body'); }
   function shown() { return nav.section() === 'play'; }
-  function prefs() { return Object.assign({ level: 2, color: 'w', tc: 'none', sColor: 'w', sTc: '10+5', hTc: '10+5' }, lsGet(PREFS_KEY, {}) || {}); }
+  function prefs() { return Object.assign({ level: 2, color: 'w', tc: 'none', takebacks: '3', sColor: 'w', sTc: '10+5', hTc: '10+5' }, lsGet(PREFS_KEY, {}) || {}); }
   function setPrefs(p) { lsSet(PREFS_KEY, Object.assign(prefs(), p)); }
   function gameLive() { return !!(game && game.view().live); }
   function errText(e) { return playMissing(e) ? NOT_ENABLED : 'Нет связи с облаком. Проверьте интернет.'; }
@@ -67,7 +67,7 @@ export function createPlay(ctx) {
   }
   function saveEngineGame(st) {
     var item = playedItem({ id: 'pe-' + st.id, now: Date.now(), sans: st.sans, white: st.myColor === 'w' ? st.me : engineName(st.level), black: st.myColor === 'b' ? st.me : engineName(st.level),
-      result: st.result, event: 'Игра с движком', source: 'engine', level: st.level });
+      result: st.result, event: 'Игра с движком' + (st.takebacks ? ' · возвратов хода: ' + st.takebacks : ''), source: 'engine', level: st.level });
     // a student's game goes to the coach (student_games, source 'engine')
     if (role() === 'student') { item.shared = true; item.color = st.myColor; item.cloudId = newUuid(); }
     var r = saveItem(PLAY_BOOK, item);
@@ -95,12 +95,12 @@ export function createPlay(ctx) {
   function stopGame() {
     if (game && game.close) game.close();
     if (game && game.stop) game.stop();
-    game = null; gameKind = null; board = null; boardFor = null; viewPly = null; flip = false;
+    tbClear(); game = null; gameKind = null; board = null; boardFor = null; viewPly = null; flip = false;
   }
   function startEngine(o) {
     stopGame();
     var t = window.__tetradPlayTest;
-    var bot = t && Array.isArray(t.botMoves) ? scriptedBot(t.botMoves.slice()) : createBot();
+    var bot = t && Array.isArray(t.botMoves) ? scriptedBot(t.botMoves.slice(), t.botDelay) : createBot();
     gameKind = 'engine';
     game = createEngineGame(Object.assign({ bot: bot, me: myName(), onChange: onGameChange, onEnd: onEngineEnd }, o));
     lsSet(BOT_KEY, game.state);
@@ -168,6 +168,8 @@ export function createPlay(ctx) {
       '<div class="gm-act" id="gm-act">' +
       '<button class="btn" data-gm="draw" id="gm-drawmode" aria-pressed="false" title="Стрелки и отметки только для вас: сопернику они не видны">Рисовать</button>' +
       '<button class="btn" data-gm="erase">Стереть</button>' +
+      (!watching && v.kind === 'engine' ? '<button class="btn" data-gm="takeback" id="gm-takeback" hidden title="Тренер решит, можно ли вернуть ваш последний ход (и ответ движка, если он был). Если тренера нет на связи, движок соглашается сам.">' +
+        '<span id="gm-takeback-t">Попросить вернуть ход</span> <span class="gm-tb-n" id="gm-takeback-n"></span></button>' : '') +
       '<button class="btn" data-gm="flip">Перевернуть</button>' +
       (watching ? '' : '<button class="btn" data-gm="offer" id="gm-offer-btn">Предложить ничью</button><button class="btn danger" data-gm="resign" id="gm-resign">Сдаться</button>') +
       '</div>' +
@@ -192,10 +194,14 @@ export function createPlay(ctx) {
     var g = new Chess(v.fen), check = g.in_check() ? ' Шах!' : '';
     var t;
     if (watching || !v.myColor) t = 'Ход ' + (v.turn === 'w' ? 'белых' : 'чёрных') + '.';
+    else if (v.takeback && v.takeback.pending) t = 'Просьба вернуть ход отправлена тренеру. Ждём ответа…';
     else if (v.turn === v.myColor) t = v.pending ? 'Отправляю ход…' : 'Ваш ход.';
     else t = v.thinking ? 'Движок думает…' : 'Ход соперника.';
     if (v.net && v.net !== 'online' && v.net !== 'connecting') t += ' Нет связи, переподключаюсь…';
     else if (gameKind === 'online' && !watching && v.loaded && v.myColor && !v.opponentHere) t += ' Соперник пока не на связи.';
+    if (v.takeback && v.takeback.note && !v.takeback.pending) t += ' ' + v.takeback.note;
+    var pm = board && !watching && board.premove && board.premove();
+    if (pm && v.turn !== v.myColor) t += ' Премув ' + pm.from + '–' + pm.to + ': сыграется сам. Чтобы отменить, нажмите на доску.';
     return t + check;
   }
   function movesHTML(v, ply) {
@@ -220,8 +226,15 @@ export function createPlay(ctx) {
       canMove: function () {
         var cg = currentGame(); if (watching || !cg) return false;
         var v = cg.view();
-        return v.live && viewPly == null && v.turn === v.myColor && !v.pending && !v.thinking && !v.illegal;
+        return v.live && viewPly == null && v.turn === v.myColor && !v.pending && !v.thinking && !v.illegal && !(v.takeback && v.takeback.pending);
       },
+      // a premove: the opponent is to move (the engine thinks / the other player), the live position is on the board
+      canPremove: function () {
+        var cg = currentGame(); if (watching || !cg) return false;
+        var v = cg.view();
+        return v.live && viewPly == null && !!v.myColor && v.turn !== v.myColor && v.loaded !== false && !v.illegal;
+      },
+      onPremove: function () { refreshStatus(); },
       onBlocked: function () {
         var cg = currentGame(); var v = cg && cg.view();
         if (v && v.live && viewPly != null) toast('Вы смотрите прошлый ход. Нажмите ⏭, чтобы вернуться к партии.');
@@ -234,6 +247,10 @@ export function createPlay(ctx) {
       }
     });
     return board;
+  }
+  function refreshStatus() {
+    var g = currentGame(), el = $('#gm-status'); if (!g || !el) return;
+    el.textContent = statusText(g.view(), screen === 'watch');
   }
   function updateGame() {
     var watching = screen === 'watch', g = currentGame();
@@ -259,6 +276,14 @@ export function createPlay(ctx) {
     } else if (watching && v.live && v.drawOffer) oh = '<p class="gm-offer-t">' + (v.drawOffer === 'w' ? 'Белые' : 'Чёрные') + ' предложили ничью.</p>';
     if (offer.getAttribute('data-h') !== oh) { offer.innerHTML = oh; offer.setAttribute('data-h', oh); }
     var ob = $('#gm-offer-btn'); if (ob) { ob.hidden = v.kind === 'engine' || !v.live; ob.disabled = !!v.drawOffer || !v.loaded; }
+    var tb = $('#gm-takeback');
+    if (tb && g.takebackInfo) {
+      var ti = g.takebackInfo();
+      tb.hidden = !v.live || ti.max === 0;
+      tb.disabled = !ti.can;
+      $('#gm-takeback-t').textContent = ti.pending ? 'Запрос отправлен…' : 'Попросить вернуть ход';
+      $('#gm-takeback-n').textContent = ti.left === null ? '' : '(осталось ' + ti.left + ')';
+    }
     var rb = $('#gm-resign'); if (rb) { rb.hidden = !v.live; rb.disabled = v.kind !== 'engine' && !v.loaded; }
     var dm = $('#gm-drawmode'); if (dm && b) { dm.setAttribute('aria-pressed', String(b.drawMode())); dm.classList.toggle('on', b.drawMode()); }
     var over = $('#gm-over');
@@ -298,6 +323,10 @@ export function createPlay(ctx) {
     else if (a === 'flip') { flip = !flip; }
     else if (a === 'draw') { if (board) board.setDrawMode(!board.drawMode()); }
     else if (a === 'erase') { if (board) board.clearDrawing(); }
+    else if (a === 'takeback') {
+      askTakeback(g);
+      return;
+    }
     else if (a === 'resign') { confirmResign(); return; }
     else if (a === 'offer') { g.offerDraw().then(function () { toast('Ничья предложена.'); }, function (err) { toast(errText(err)); }); return; }
     else if (a === 'accept' || a === 'decline') { g.answerDraw(a === 'accept').catch(function (err) { toast(errText(err)); }); return; }
@@ -305,6 +334,46 @@ export function createPlay(ctx) {
     else if (a === 'home') { stopGame(); screen = 'home'; render(); return; }
     else if (a === 'tohall') { screen = 'hall'; render(); return; }
     updateGame();
+  }
+  // «Попросить вернуть ход»: a request, not a button that undoes by itself. With a coach in the online lesson
+  // the coach answers (a window with «Принять» / «Отклонить»); with nobody to ask the engine agrees by itself,
+  // within the limit of the game (the number of takebacks goes to the coach with the game).
+  var tbReq = null; // {id, timer} of the request that waits for the coach
+  function tbClear() { if (tbReq) { clearTimeout(tbReq.timer); tbReq = null; } }
+  function afterTakeback() { viewPly = null; if (board) board.cancelPremove(); }
+  function askTakeback(g) {
+    if (!g || !g.takebackInfo) return;
+    var ti = g.takebackInfo();
+    if (!ti.can) { toast(ti.pending ? 'Запрос уже отправлен. Ждём ответа.' : 'Вернуть ход нельзя.'); return; }
+    var live = ctx.live;
+    if (live && live.reachable()) {
+      var id = 'tb' + Math.random().toString(36).slice(2, 10);
+      if (g.takebackAsk(id)) {
+        if (!live.ask(g.state.id, g.state.ucis.length)) { g.takebackExpire(id); toast('Не удалось отправить запрос. Попробуйте ещё раз.'); return; }
+        tbReq = { id: id, timer: setTimeout(function () { var r = tbReq; tbReq = null; if (r && game && game.takebackExpire) game.takebackExpire(r.id); }, 90000) };
+        toast('Запрос отправлен тренеру.');
+      }
+      return;
+    }
+    if (g.takeback()) { afterTakeback(); toast('Тренера нет на связи: движок согласился. Ход возвращён, ваш ход.'); updateGame(); }
+  }
+  // the student's side: the coach's answer came over the lesson channel
+  function takebackAnswered(a) {
+    if (!tbReq || !game || gameKind !== 'engine' || !game.state || game.state.id !== a.g) return;
+    var id = tbReq.id; tbClear();
+    if (game.takebackAnswer(id, !!a.ok)) { if (a.ok) afterTakeback(); toast(a.ok ? 'Тренер разрешил. Ход возвращён.' : 'Тренер отклонил просьбу вернуть ход.'); }
+  }
+  // the coach's side: a student asks, whatever screen the coach is on
+  var tbAsked = {};
+  function takebackAsked(r) {
+    var key = r.k + ':' + r.g;
+    if (tbAsked[key]) tbAsked[key].close();
+    var m = openModal('<h3>Просьба вернуть ход</h3><p><b>' + esc(r.n || 'Ученик') + '</b> играет с движком и просит вернуть свой последний ход' + (r.ply ? ' (ход № ' + Math.ceil(r.ply / 2) + ')' : '') + '. Если разрешить, ход и ответ движка откатятся.</p>' +
+      '<div class="modal-act"><button class="btn" id="tb-no">Отклонить</button><button class="btn primary" id="tb-yes">Принять</button></div>');
+    tbAsked[key] = m;
+    function answer(ok) { delete tbAsked[key]; m.close(); if (ctx.live) ctx.live.answer(r.k, r.g, ok); toast(ok ? 'Ход ученику возвращён.' : 'Просьба отклонена.'); }
+    m.el.querySelector('#tb-yes').addEventListener('click', function () { answer(true); });
+    m.el.querySelector('#tb-no').addEventListener('click', function () { answer(false); });
   }
   function confirmResign() {
     var m = openModal('<h3>Сдаться?</h3><p>Партия закончится, победа — сопернику.</p><div class="modal-act"><button class="btn" data-close>Играть дальше</button><button class="btn danger" id="gm-resign-yes">Сдаться</button></div>');
@@ -347,6 +416,8 @@ export function createPlay(ctx) {
       '<p class="hint-note pl-level-name" id="pl-level-name">Уровень ' + p.level + ': ' + esc(LEVEL_NAMES[p.level]) + '</p>' +
       '<p class="hint-note">Вы играете:</p>' + segHTML('color', [['w', 'Белыми'], ['b', 'Чёрными'], ['r', 'Случайно']], p.color) +
       '<label class="pl-field"><span class="hint-note">Часы:</span>' + tcSelect('pl-tc', p.tc) + '</label>' +
+      (role() === 'student' ? '' : '<label class="pl-field"><span class="hint-note">Вернуть ход:</span><select id="pl-tb" class="pl-tc" aria-label="Сколько раз можно вернуть ход">' +
+        [['inf', 'без ограничений'], ['3', 'до 3 раз за партию'], ['1', '1 раз за партию'], ['0', 'нельзя']].map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === String(p.takebacks) ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></label>') +
       '<button class="btn primary" id="pl-engine-go">Начать партию</button>' +
       (role() === 'student' ? '<p class="hint-note">Партия придёт тренеру, когда закончится.</p>' : '') + '</section>';
   }
@@ -427,7 +498,9 @@ export function createPlay(ctx) {
       var p = prefs(), tc = tcById(($('#pl-tc') || {}).value || p.tc);
       setPrefs({ tc: tc.id });
       var color = p.color === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : p.color;
-      beforeNewGame(function () { startEngine({ level: p.level, color: color, base: tc.base, inc: tc.inc }); });
+      var tbv = role() === 'student' ? '3' : String(($('#pl-tb') || {}).value || p.takebacks);
+      setPrefs({ takebacks: tbv });
+      beforeNewGame(function () { startEngine({ level: p.level, color: color, base: tc.base, inc: tc.inc, takebacks: tbv === 'inf' ? null : +tbv }); });
       return;
     }
     if (e.target.closest('#pl-challenge-go')) { sendChallenge(e.target.closest('#pl-challenge-go')); return; }
@@ -776,6 +849,8 @@ export function createPlay(ctx) {
         if (role() === 'coach' && students === null && shown() && (screen === 'home' || screen === 'hallsetup')) { loadStudents(); render(); }
       }
     },
+    takebackAsked: takebackAsked,
+    takebackAnswered: takebackAnswered,
     _ticker: function () { return ticker; }
   };
 }
