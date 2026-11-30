@@ -6,6 +6,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- Diagram recognition: SquareNet v4 (same size, 0.52 MB). Fine-tuned v1 on old-scan synthetic boards and on
+  diagrams of public-domain books (1881-1926). Blind test on 10 such books: pieces 84.7% -> 98.2%, boards without
+  an error 18 -> 63 of 89; every older check is the same or better. The previous model stays in
+  `src/recognition/model/squarenet-v1.onnx` for a rollback (not bundled).
+
 ### Added
 - «Играть»: premove (a move made in advance while the opponent or the engine is to move; played by
   itself when its turn comes if still legal, otherwise dropped; a click on the board or a right click

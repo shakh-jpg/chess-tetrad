@@ -21,7 +21,7 @@ It ships the Stockfish chess engine (GPL-3.0), so the whole app is open source.
 | Literata (via @fontsource) | 5.3.0 | SIL Open Font License 1.1 | Bundled font files. |
 | Noto Sans Symbols 2, "symbols" subset (via @fontsource) | 5.3.0 | SIL Open Font License 1.1 | Bundled; chess glyphs for figurine notation and diagram recognition. |
 | onnxruntime-web (Microsoft) — WASM build, `onnxruntime-web/wasm` | 1.31.1 | MIT | Runs the square classifier network. Bundled as a lazy chunk + `.wasm` (~15 MB, coach's tool: diagram and scan recognition); loaded on the first recognition and cached then, not in the first offline download. |
-| SquareNet square classifier (`src/recognition/model/squarenet.onnx`) | trained 2026-11-21 | GPL-3.0-or-later (part of this app) | Our own small CNN, trained only on synthetic boards drawn by `ml/synth.py` (see `ml/README.md`). Its training images used the free piece sets listed below; they are not shipped. |
+| SquareNet square classifier (`src/recognition/model/squarenet.onnx`, v4) | trained 2026-12-01 (v1: 2026-11-21) | GPL-3.0-or-later (part of this app) | Our own small CNN (see `ml/README.md`). v1 was trained only on synthetic boards drawn by `ml/synth.py`; v4 is v1 fine-tuned on the same synthetic set, on synthetic "old scans" and on about 70 labelled diagrams of public-domain books (list and status in `ml/data_sources.md`). Training images are not shipped. `squarenet-v1.onnx` next to it is the previous model, kept for a rollback; it is not bundled. |
 
 Nothing is loaded from a CDN any more (stage 2): engine, fonts, pdf.js and JSZip are all served by the app and cached for offline use.
 
@@ -58,9 +58,12 @@ lila's `COPYING.md` lists under **"Exceptions (free)"** with a free licence are 
 
 Not used: sets under non-commercial licences (CC BY-NC-SA: horsey, california, maestro, staunty, …), sets listed as
 non-free (alpha, leipzig, companion, chess7, …), `mono` (one colour for both sides), and the novelty sets letter / pixel / shapes / kiwen-suwi.
-Also used: the chess glyphs of Noto Sans Symbols 2 and the coordinate glyphs of IBM Plex Sans and Literata (all SIL OFL 1.1, already bundled).
-The rendered training pictures are used only to train the network and are not distributed. No pages of books are used for training;
-hand-labelled diagrams from the coach's books are used only to measure the quality, locally (`local-e2e/`, not committed).
+Also used: the chess glyphs of Noto Sans Symbols 2 and the coordinate glyphs of IBM Plex Sans and Literata (all SIL OFL 1.1, already bundled),
+and (model v4) the chess glyphs of DejaVu Sans (Bitstream Vera licence, DejaVu changes public domain; the font file of matplotlib, not shipped).
+The rendered training pictures are used only to train the network and are not distributed.
+Model v4 is also trained on squares cut from diagrams of public-domain books (published 1881-1926, archive.org; see `ml/data_sources.md`);
+the books, pages and squares are kept locally and not distributed. Diagrams from the coach's own (modern) books are used only to
+measure the quality, locally (`local-e2e/`, not committed), never for training.
 
 ## Content
 
