@@ -154,3 +154,47 @@ describe('online game between two apps', () => {
     C4.close();
   });
 });
+
+describe('online game: «Попросить вернуть ход» (client over the real SQL)', () => {
+  let id, net, A, Bk;
+  it('only the one who has just moved can ask; the opponent sees the request; nobody moves meanwhile', async () => {
+    const r = await P.rpc(U.coach, 'play_start_hall', { p_title: 'Возврат', p_base: 0, p_inc: 0, p_pairs: [{ w: sa, b: sb }] });
+    id = r.games[0].id; net = network();
+    A = app(U.a, net, id, 'a'); Bk = app(U.b, net, id, 'b');
+    await A.start(); await Bk.start();
+    expect(A.view().takeback).toMatchObject({ supported: true, can: false });
+    expect(await A.move('e2e4')).toBe(true);
+    await wait(() => Bk.view().sans.length === 1);
+    expect(A.view().takeback.can).toBe(true);
+    expect(Bk.view().takeback.can).toBe(false);
+    expect(await A.askTakeback()).toEqual({ ok: true });
+    await wait(() => Bk.view().takeback.incoming);
+    expect(A.view().takeback).toMatchObject({ pending: true, can: false });
+    expect(await Bk.move('e7e5')).toBe(false); // the server says takeback_pending
+    expect((await P.sql('select moves from public.play_games where id = $1', [id])).rows[0].moves).toEqual(['e2e4']);
+  });
+  it('declined: the asker is told and waits; accepted: both apps show the position before the move', async () => {
+    expect(await Bk.answerTakeback(false)).toEqual({ ok: true });
+    await wait(() => !A.view().takeback.pending && A.view().takeback.note);
+    expect(A.view().takeback.note).toMatch(/отклонил/);
+    expect(A.view().takeback.wait).toBeGreaterThan(0);
+    expect((await A.askTakeback()).ok).toBe(false); // the pause
+    await P.sql("update public.play_games set tb_wait_until = null where id = $1", [id]);
+    await A.refresh();
+    expect(await A.askTakeback()).toEqual({ ok: true });
+    await wait(() => Bk.view().takeback.incoming);
+    expect(await Bk.answerTakeback(true)).toEqual({ ok: true });
+    await wait(() => A.view().sans.length === 0 && Bk.view().sans.length === 0);
+    expect(A.view()).toMatchObject({ turn: 'w', takeback: { left: 2 } });
+    expect(Bk.view().fen).toBe(A.view().fen);
+    expect(await A.move('d2d4')).toBe(true);
+    await wait(() => Bk.view().sans.join() === 'd4');
+  });
+  it('an old server without the update: no takeback at all', async () => {
+    const backend = testPlayBackend({ rpc: async (fn, args) => { const r = await P.rpc(U.a, fn, args); if (fn === 'play_get' && r) delete r.tb_ok; return r; }, bus: net.busFor(U.a) });
+    const old = createOnlineGame({ backend, id, me: { k: 'old', n: 'old' } });
+    await old.start();
+    expect(old.view().takeback).toMatchObject({ supported: false, can: false });
+    old.close();
+  });
+});

@@ -48,6 +48,12 @@ export function isId(v) { return typeof v === 'string' && UUID_RE.test(v); }
  * @property {number|null} last_move_ms
  * @property {'w'|'b'|null} draw_offer
  * @property {'w'|'b'|null} my_side
+ * @property {boolean} tb_ok the cloud has the takeback update (migration 20261130000001)
+ * @property {'w'|'b'|null} tb_by who asked for a takeback (an open request)
+ * @property {number} tb_left_ms
+ * @property {number} tb_wait_ms
+ * @property {number} tb_w
+ * @property {number} tb_b
  * @property {string} white_name
  * @property {string} black_name
  * @property {number|null} now_ms
@@ -73,6 +79,8 @@ export function cleanGame(r) {
     moves: moves, sans: sans,
     white_ms: num(r.white_ms), black_ms: num(r.black_ms), last_move_ms: num(r.last_move_ms),
     draw_offer: side(r.draw_offer), my_side: side(r.my_side),
+    tb_ok: r.tb_ok === true, tb_by: side(r.tb_by), tb_left_ms: Math.max(0, num(r.tb_left_ms) || 0), tb_wait_ms: Math.max(0, num(r.tb_wait_ms) || 0),
+    tb_w: Math.max(0, Math.min(99, num(r.tb_w) || 0)), tb_b: Math.max(0, Math.min(99, num(r.tb_b) || 0)),
     white_name: cleanName(r.white_name) || '?', black_name: cleanName(r.black_name) || '?', now_ms: num(r.now_ms)
   };
 }

@@ -15,6 +15,13 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a student with no coach on line cannot ask (button off, «Тренера нет на связи — вернуть ход нельзя»);
   a coach or a person without an account plays for himself: no request, only the limit chosen before
   the game (a student has 3); the number of takebacks goes to the coach in the game's title.
+- «Играть»: «Попросить вернуть ход» in live games between people (student - student, hall, coach -
+  student). Only the player who has just moved can ask; the opponent gets «Принять» / «Отклонить»; the
+  server takes the move back for both in one statement after «Принять» (function `play_takeback`,
+  migration `20261130000001_takeback.sql`, run by hand in the Supabase SQL Editor, idempotent). Nobody
+  moves while a request is open (60 s), 10 s pause after a refusal, 3 takebacks per player and game. Until
+  the migration is run the button is simply absent. A premove is played only when the opponent made
+  exactly one move (a takeback drops it).
 - «Назначить набор»: a small board with who is to move for every task (hover, keyboard focus, a tap on
   the eye, a long press on a phone).
 - Book import: the number of the page of every diagram is kept, a picture of that page is saved on the

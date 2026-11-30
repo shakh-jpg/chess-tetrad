@@ -25,6 +25,8 @@ export function createOnlineGame(o) {
   var clock = o.clock || createServerClock(dev);
   var row = null, rep = null, chan = null, status = 'connecting', pending = null, closed = false;
   var flagAt = 0, refreshing = null, again = false, ended = false, opponentHere = false, illegal = false;
+  // takeback: the time (this device) the open request ends / the pause after a «no» ends; the last answer for the player
+  var tbEnd = 0, tbWaitEnd = 0, tbNote = '';
   // grows with every change made here before the server copy is read again (a move sent, a move
   // from the channel): a read started earlier must not overwrite it
   var epoch = 0;
@@ -37,7 +39,13 @@ export function createOnlineGame(o) {
   function load(r) {
     var g = cleanGame(r);
     if (!g || g.id !== id) return false;
+    var prev = row;
     row = g;
+    tbEnd = g.tb_by ? dev() + g.tb_left_ms : 0; tbWaitEnd = g.tb_wait_ms ? dev() + g.tb_wait_ms : 0;
+    // what happened to my request: the opponent said yes (the move is gone) or no (a pause follows) or did not answer
+    if (prev && prev.tb_by && prev.tb_by === g.my_side && !g.tb_by) {
+      tbNote = g.moves.length < prev.moves.length ? 'Соперник разрешил. Ход возвращён.' : g.tb_wait_ms > 0 ? 'Соперник отклонил просьбу вернуть ход.' : 'Соперник не ответил на просьбу вернуть ход.';
+    } else if (prev && g.moves.length > prev.moves.length) tbNote = '';
     rep = replay(g.start_fen, g.moves);
     illegal = rep.badAt >= 0;
     // the SAN list shown is the one replayed here, not the one stored
@@ -69,7 +77,8 @@ export function createOnlineGame(o) {
     if (evt === 'mv') {
       var m = cleanMoveMsg(payload);
       if (!m) return;
-      if (pending || m.ply !== row.moves.length || illegal) { if (m.ply >= row.moves.length) refresh(); return; }
+      // not the next move (a takeback or a lost message changed the game): read it from the server
+      if (pending || m.ply !== row.moves.length || illegal) { refresh(); return; }
       var mover = turn();
       if (mover === mySide()) { refresh(); return; } // never "my" move from the channel
       var mv = playUci(rep.g, m.uci);
@@ -93,11 +102,32 @@ export function createOnlineGame(o) {
       live: isLive(), status: row ? row.status : 'loading', result: row ? row.result : '*', reason: row ? row.reason : null,
       loaded: !!row, pending: !!pending, illegal: illegal, net: status, opponentHere: opponentHere,
       clock: row ? clockView({ base_s: row.base_s, white_ms: row.white_ms, black_ms: row.black_ms, last_move_ms: row.last_move_ms, turn: g.turn(), live: isLive() && !illegal }, clock.now()) : { on: false, w: 0, b: 0, running: null },
-      base_s: row ? row.base_s : 0, inc_s: row ? row.inc_s : 0, drawOffer: row ? row.draw_offer : null,
+      base_s: row ? row.base_s : 0, inc_s: row ? row.inc_s : 0, drawOffer: row ? row.draw_offer : null, takeback: takebackView(),
       whiteName: row ? row.white_name : '', blackName: row ? row.black_name : '', hallId: row ? row.hall_id : null
     };
   }
 
+  // «Попросить вернуть ход»: only when the cloud has the update (tb_ok); the player who has just moved can ask
+  function takebackView() {
+    var me = mySide();
+    if (!row || !row.tb_ok || !me) return { supported: false, pending: false, incoming: false, can: false, left: 0, wait: 0, note: '' };
+    var used = me === 'w' ? row.tb_w : row.tb_b, left = Math.max(0, 3 - used);
+    var wait = Math.max(0, Math.ceil((tbWaitEnd - dev()) / 1000));
+    var lastMover = row.moves.length % 2 === 1 ? 'w' : 'b';
+    var pend = row.tb_by === me, incoming = !!row.tb_by && row.tb_by !== me;
+    return {
+      supported: true, pending: pend, incoming: incoming, left: left, wait: wait, note: tbNote,
+      can: isLive() && !illegal && !pending && !row.tb_by && row.moves.length > 0 && lastMover === me && left > 0 && wait === 0
+    };
+  }
+  var TB_ERRORS = {
+    not_last: 'Просить можно только сразу после своего хода.', pending: 'Соперник уже просит вернуть ход: ответьте ему.', too_many: 'В этой партии возвраты хода закончились.',
+    no_history: 'Эту партию начали до обновления: вернуть ход нельзя.', over: 'Партия уже закончена.', flag: 'Время вышло.', no_request: 'Запрос уже не действует.'
+  };
+  function tbError(r) {
+    if (r && r.error === 'wait') return 'Подождите ' + (r.wait_s || 10) + ' с и попросите снова.';
+    return TB_ERRORS[r && r.error] || 'Не получилось. Попробуйте ещё раз.';
+  }
   async function act(fn, args) {
     try {
       var r = await B.rpc(fn, Object.assign({ p_game: id }, args || {}));
@@ -160,6 +190,7 @@ export function createOnlineGame(o) {
         }
         rep = before;
         if (r && r.error === 'flag' && o.toast) o.toast('Время вышло.');
+        if (r && r.error === 'takeback_pending' && o.toast) o.toast('Соперник просит вернуть ход: сначала ответьте на просьбу.');
         await refresh(); send('sync');
         return false;
       } catch (e) {
@@ -171,10 +202,26 @@ export function createOnlineGame(o) {
     },
     resign: function () { return act('play_resign'); },
     offerDraw: function () { return act('play_draw', { p_action: 'offer' }); },
+    /** Resolves to {ok} or {ok: false, text}. */
+    askTakeback: async function () {
+      if (!takebackView().can) return { ok: false, text: 'Сейчас вернуть ход нельзя.' };
+      tbNote = '';
+      var r = await act('play_takeback', { p_action: 'ask' });
+      return r && r.ok ? { ok: true } : { ok: false, text: tbError(r) };
+    },
+    cancelTakeback: function () { return act('play_takeback', { p_action: 'cancel' }); },
+    answerTakeback: async function (yes) {
+      var r = await act('play_takeback', { p_action: yes ? 'accept' : 'decline' });
+      return r && r.ok ? { ok: true } : { ok: false, text: tbError(r) };
+    },
     answerDraw: function (yes) { return act('play_draw', { p_action: yes ? 'accept' : 'decline' }); },
     // every ~200 ms from the screen: a clock at zero asks the server to decide (it uses its own time)
     tick: function () {
-      if (!row || !isLive() || !row.base_s || illegal) return;
+      if (!row || !isLive() || illegal) return;
+      // an open request ran out (60 s): read the game again; the pause after a «no» is over: show the button
+      if (row.tb_by && tbEnd && dev() > tbEnd + 300) { tbEnd = 0; refresh(); }
+      if (tbWaitEnd && dev() > tbWaitEnd) { tbWaitEnd = 0; changed(); }
+      if (!row.base_s) return;
       var c = view().clock;
       if (c.running && c[c.running] <= 0 && dev() - flagAt > FLAG_RETRY_MS) {
         flagAt = dev();

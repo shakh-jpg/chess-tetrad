@@ -9,7 +9,7 @@ import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
 const MIGRATIONS = ['20261114000001_init.sql', '20261116000001_student_password.sql', '20261118000001_live_lessons.sql',
   '20261122000001_attempts.sql', '20261122000002_parent_consent.sql', '20261122000003_cleanup.sql', '20261123000001_student_games.sql',
-  '20261126000001_play.sql'];
+  '20261126000001_play.sql', '20261130000001_takeback.sql'];
 
 export async function createPlayDb() {
   const db = await PGlite.create({ extensions: { pgcrypto } });

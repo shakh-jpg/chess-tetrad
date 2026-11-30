@@ -148,8 +148,9 @@ export function createPlayBoard(wrap, o) {
       v = next;
       if (pre && next.key !== pre.key) {
         // the position changed: the turn came (play the premove if it is still legal) or the player went away from the live position
+        // played only when the opponent has made exactly one move; a takeback or a jump in history drops it
         var p0 = pre; setPre(null);
-        if (o.canMove()) {
+        if (next.key === p0.key + 1 && o.canMove()) {
           var mv = resolvePremove(next.fen, p0);
           if (mv) setTimeout(function () { if (o.canMove()) o.onMove(premoveUci(mv)); }, 0);
         }

@@ -168,7 +168,7 @@ export function createPlay(ctx) {
       '<div class="gm-act" id="gm-act">' +
       '<button class="btn" data-gm="draw" id="gm-drawmode" aria-pressed="false" title="Стрелки и отметки только для вас: сопернику они не видны">Рисовать</button>' +
       '<button class="btn" data-gm="erase">Стереть</button>' +
-      (!watching && v.kind === 'engine' ? '<button class="btn" data-gm="takeback" id="gm-takeback" hidden title="Тренер решит, можно ли вернуть ваш последний ход (и ответ движка, если он был). Без тренера на связи вернуть ход нельзя.">' +
+      (!watching ? '<button class="btn" data-gm="takeback" id="gm-takeback" hidden title="Тренер решит, можно ли вернуть ваш последний ход (и ответ движка, если он был). Без тренера на связи вернуть ход нельзя.">' +
         '<span id="gm-takeback-t">Попросить вернуть ход</span> <span class="gm-tb-n" id="gm-takeback-n"></span></button>' : '') +
       '<button class="btn" data-gm="flip">Перевернуть</button>' +
       (watching ? '' : '<button class="btn" data-gm="offer" id="gm-offer-btn">Предложить ничью</button><button class="btn danger" data-gm="resign" id="gm-resign">Сдаться</button>') +
@@ -194,7 +194,8 @@ export function createPlay(ctx) {
     var g = new Chess(v.fen), check = g.in_check() ? ' Шах!' : '';
     var t;
     if (watching || !v.myColor) t = 'Ход ' + (v.turn === 'w' ? 'белых' : 'чёрных') + '.';
-    else if (v.takeback && v.takeback.pending) t = 'Просьба вернуть ход отправлена тренеру. Ждём ответа…';
+    else if (v.takeback && v.takeback.pending) t = 'Просьба вернуть ход отправлена ' + (v.kind === 'engine' ? 'тренеру' : 'сопернику') + '. Ждём ответа…';
+    else if (v.takeback && v.takeback.incoming) t = 'Соперник просит вернуть ход. Ответьте: «Принять» или «Отклонить».';
     else if (v.turn === v.myColor) t = v.pending ? 'Отправляю ход…' : 'Ваш ход.';
     else t = v.thinking ? 'Движок думает…' : 'Ход соперника.';
     if (v.net && v.net !== 'online' && v.net !== 'connecting') t += ' Нет связи, переподключаюсь…';
@@ -226,13 +227,13 @@ export function createPlay(ctx) {
       canMove: function () {
         var cg = currentGame(); if (watching || !cg) return false;
         var v = cg.view();
-        return v.live && viewPly == null && v.turn === v.myColor && !v.pending && !v.thinking && !v.illegal && !(v.takeback && v.takeback.pending);
+        return v.live && viewPly == null && v.turn === v.myColor && !v.pending && !v.thinking && !v.illegal && !(v.takeback && (v.takeback.pending || v.takeback.incoming));
       },
       // a premove: the opponent is to move (the engine thinks / the other player), the live position is on the board
       canPremove: function () {
         var cg = currentGame(); if (watching || !cg) return false;
         var v = cg.view();
-        return v.live && viewPly == null && !!v.myColor && v.turn !== v.myColor && v.loaded !== false && !v.illegal;
+        return v.live && viewPly == null && !!v.myColor && v.turn !== v.myColor && v.loaded !== false && !v.illegal && !(v.takeback && (v.takeback.pending || v.takeback.incoming));
       },
       onPremove: function () { refreshStatus(); },
       onBlocked: function () {
@@ -274,9 +275,21 @@ export function createPlay(ctx) {
       oh = v.drawOffer === v.myColor ? '<p class="gm-offer-t">Вы предложили ничью. Ждём ответа.</p>'
         : '<div class="ban gm-offer-ban"><strong>Соперник предлагает ничью</strong><div class="ban-act"><button class="btn primary" data-gm="accept">Принять ничью</button><button class="btn" data-gm="decline">Отклонить</button></div></div>';
     } else if (watching && v.live && v.drawOffer) oh = '<p class="gm-offer-t">' + (v.drawOffer === 'w' ? 'Белые' : 'Чёрные') + ' предложили ничью.</p>';
+    if (v.live && !watching && v.takeback && v.takeback.incoming && v.kind !== 'engine') {
+      oh += '<div class="ban gm-offer-ban"><strong>Соперник просит вернуть ход</strong><div class="ban-act"><button class="btn primary" data-gm="tbyes">Принять</button><button class="btn" data-gm="tbno">Отклонить</button></div></div>';
+    }
     if (offer.getAttribute('data-h') !== oh) { offer.innerHTML = oh; offer.setAttribute('data-h', oh); }
     var ob = $('#gm-offer-btn'); if (ob) { ob.hidden = v.kind === 'engine' || !v.live; ob.disabled = !!v.drawOffer || !v.loaded; }
     var tb = $('#gm-takeback');
+    if (tb && v.kind !== 'engine') {
+      // a game with a person: shown only when the cloud has the update (v.takeback.supported)
+      var ot = v.takeback || { supported: false };
+      tb.hidden = !v.live || !ot.supported;
+      tb.disabled = !ot.can;
+      tb.title = 'Соперник решит, можно ли вернуть ваш последний ход. Просить можно сразу после своего хода.';
+      $('#gm-takeback-t').textContent = ot.pending ? 'Запрос отправлен…' : 'Попросить вернуть ход';
+      $('#gm-takeback-n').textContent = !ot.supported ? '' : ot.wait > 0 ? '(через ' + ot.wait + ' с)' : '(осталось ' + ot.left + ')';
+    }
     if (tb && g.takebackInfo) {
       var ti = g.takebackInfo();
       tb.hidden = !v.live || ti.max === 0;
@@ -326,6 +339,11 @@ export function createPlay(ctx) {
     else if (a === 'flip') { flip = !flip; }
     else if (a === 'draw') { if (board) board.setDrawMode(!board.drawMode()); }
     else if (a === 'erase') { if (board) board.clearDrawing(); }
+    else if (a === 'tbyes' || a === 'tbno') {
+      var yes = a === 'tbyes';
+      g.answerTakeback(yes).then(function (r) { if (!r.ok) toast(r.text); else if (yes) { viewPly = null; if (board) board.cancelPremove(); toast('Ход возвращён.'); } updateGame(); }, function () { toast('Нет связи с облаком. Попробуйте ещё раз.'); });
+      return;
+    }
     else if (a === 'takeback') {
       askTakeback(g);
       return;
@@ -346,6 +364,12 @@ export function createPlay(ctx) {
   function tbClear() { if (tbReq) { clearTimeout(tbReq.timer); tbReq = null; } }
   function afterTakeback() { viewPly = null; if (board) board.cancelPremove(); }
   function askTakeback(g) {
+    if (g && !g.takebackInfo && g.askTakeback) {
+      // a game with a person: a request to the opponent (the server takes the move back after «Принять»)
+      if (board) board.cancelPremove();
+      g.askTakeback().then(function (r) { toast(r.ok ? 'Просьба отправлена сопернику.' : r.text); updateGame(); }, function () { toast('Нет связи с облаком. Попробуйте ещё раз.'); });
+      return;
+    }
     if (!g || !g.takebackInfo) return;
     var ti = g.takebackInfo();
     if (!ti.can) { toast(ti.pending ? 'Запрос уже отправлен. Ждём ответа.' : 'Вернуть ход нельзя.'); return; }
