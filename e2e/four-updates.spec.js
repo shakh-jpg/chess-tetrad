@@ -84,12 +84,12 @@ test('puzzle solving has no premove: while the reply is on its way the board doe
   expect(errors).toEqual([]);
 });
 
-test('takeback: a request; with nobody to ask the engine agrees by itself, within the limit', async ({ page }) => {
+test('takeback without an account (plays for himself): no request, only the limit of the game', async ({ page }) => {
   const errors = await startEngineGame(page, { test: { botMoves: ['e7e5', 'b8c6', 'g8f6'] }, tb: '1' });
   const btn = page.locator('#gm-takeback');
   await expect(btn).toBeVisible();
   await expect(btn).toBeDisabled(); // nothing to take back yet
-  await expect(btn).toContainText('Попросить вернуть ход');
+  await expect(btn).toContainText('Вернуть ход');
   await expect(btn).toContainText('осталось 1');
   await playMove(page, 'e2', 'e4');
   await expect(page.locator('#gm-moves .gm-mv')).toHaveText(['e4', 'e5']);
@@ -134,6 +134,26 @@ async function livePage(browser, R, cfg, init) {
 const COACH = { role: 'coach', profile: { display_name: 'Тренер' }, students: [{ id: 's1', nick: 'Петя', bound_at: 'x' }] };
 const STUDENT = { role: 'student', profile: { nick: 'Петя', student_id: 's1' } };
 
+test('takeback of a student with no coach on line is refused: the button is off and says why', async ({ browser }) => {
+  const R = makeRelay();
+  const St = await livePage(browser, R, STUDENT, () => { window.__tetradPlayTest = { botMoves: ['e7e5'] }; });
+  const errors = await openApp(St);
+  await goSection(St, 'play');
+  await St.locator('#pl-engine-go').click();
+  await expect(St.locator('#gm-wrap svg')).toBeVisible();
+  await playMove(St, 'e2', 'e4');
+  await expect(St.locator('#gm-moves .gm-mv')).toHaveText(['e4', 'e5']);
+  const btn = St.locator('#gm-takeback');
+  await expect(btn).toBeVisible();
+  await expect(btn).toContainText('Попросить вернуть ход');
+  await expect(btn).toBeDisabled();
+  await expect(btn).toHaveAttribute('title', /Тренера нет на связи/);
+  // the engine does not agree by itself: nothing changes
+  await btn.evaluate((b) => b.click());
+  await expect(St.locator('#gm-moves .gm-mv')).toHaveText(['e4', 'e5']);
+  expect(errors).toEqual([]);
+});
+
 test('takeback in the lesson: the coach gets «Принять» / «Отклонить», the student waits and sees the answer', async ({ browser }) => {
   test.setTimeout(120000);
   const R = makeRelay();
@@ -156,6 +176,15 @@ test('takeback in the lesson: the coach gets «Принять» / «Отклон
   await playMove(St, 'e2', 'e4');
   await expect(St.locator('#gm-moves .gm-mv')).toHaveText(['e4', 'e5']);
 
+  // one open question per student: a second request of the same student replaces the window
+  await St.evaluate(() => {
+    const b = window.__tetradLiveTest.bus;
+    ['g1', 'g2'].forEach((g) => b.post({ ch: 's', evt: 'tbq', payload: { k: 'zz', g, ply: 2, n: 'Гость' }, from: 'zz', role: 's' }));
+  });
+  await expect(C.locator('.modal h3', { hasText: 'Просьба вернуть ход' })).toHaveCount(1);
+  await C.locator('#tb-no').click();
+  await expect(C.locator('.modal')).toHaveCount(0);
+
   // asked: the button is off, the moves wait, the coach sees the question
   await St.locator('#gm-takeback').click();
   await expect(St.locator('#gm-takeback')).toBeDisabled();
@@ -173,7 +202,8 @@ test('takeback in the lesson: the coach gets «Принять» / «Отклон
   await C.locator('#tb-no').click();
   await expect(St.locator('#gm-status')).toContainText('отклонил');
   await expect(St.locator('#gm-moves .gm-mv')).toHaveText(['e4', 'e5']);
-  await expect(St.locator('#gm-takeback')).toBeEnabled();
+  await expect(St.locator('#gm-takeback')).toBeDisabled(); // a pause after «no»
+  await expect(St.locator('#gm-takeback')).toBeEnabled({ timeout: 15000 });
   await expect(C.locator('.modal')).toHaveCount(0);
 
   // asked again, accepted: the move and the answer are taken back

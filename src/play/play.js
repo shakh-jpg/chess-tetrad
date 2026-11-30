@@ -168,7 +168,7 @@ export function createPlay(ctx) {
       '<div class="gm-act" id="gm-act">' +
       '<button class="btn" data-gm="draw" id="gm-drawmode" aria-pressed="false" title="Стрелки и отметки только для вас: сопернику они не видны">Рисовать</button>' +
       '<button class="btn" data-gm="erase">Стереть</button>' +
-      (!watching && v.kind === 'engine' ? '<button class="btn" data-gm="takeback" id="gm-takeback" hidden title="Тренер решит, можно ли вернуть ваш последний ход (и ответ движка, если он был). Если тренера нет на связи, движок соглашается сам.">' +
+      (!watching && v.kind === 'engine' ? '<button class="btn" data-gm="takeback" id="gm-takeback" hidden title="Тренер решит, можно ли вернуть ваш последний ход (и ответ движка, если он был). Без тренера на связи вернуть ход нельзя.">' +
         '<span id="gm-takeback-t">Попросить вернуть ход</span> <span class="gm-tb-n" id="gm-takeback-n"></span></button>' : '') +
       '<button class="btn" data-gm="flip">Перевернуть</button>' +
       (watching ? '' : '<button class="btn" data-gm="offer" id="gm-offer-btn">Предложить ничью</button><button class="btn danger" data-gm="resign" id="gm-resign">Сдаться</button>') +
@@ -280,8 +280,11 @@ export function createPlay(ctx) {
     if (tb && g.takebackInfo) {
       var ti = g.takebackInfo();
       tb.hidden = !v.live || ti.max === 0;
-      tb.disabled = !ti.can;
-      $('#gm-takeback-t').textContent = ti.pending ? 'Запрос отправлен…' : 'Попросить вернуть ход';
+      var noCoach = role() === 'student' && !(ctx.live && ctx.live.reachable());
+      tb.disabled = !ti.can || noCoach;
+      tb.title = noCoach ? NO_COACH + ' Кнопка включится, когда тренер подключится к уроку.' : 'Тренер решит, можно ли вернуть ваш последний ход (и ответ движка, если он был).';
+      if (role() !== 'student') tb.title = 'Откатить ваш последний ход (и ответ движка, если он был).';
+      $('#gm-takeback-t').textContent = ti.pending ? 'Запрос отправлен…' : role() === 'student' ? 'Попросить вернуть ход' : 'Вернуть ход';
       $('#gm-takeback-n').textContent = ti.left === null ? '' : '(осталось ' + ti.left + ')';
     }
     var rb = $('#gm-resign'); if (rb) { rb.hidden = !v.live; rb.disabled = v.kind !== 'engine' && !v.loaded; }
@@ -338,6 +341,7 @@ export function createPlay(ctx) {
   // «Попросить вернуть ход»: a request, not a button that undoes by itself. With a coach in the online lesson
   // the coach answers (a window with «Принять» / «Отклонить»); with nobody to ask the engine agrees by itself,
   // within the limit of the game (the number of takebacks goes to the coach with the game).
+  var NO_COACH = 'Тренера нет на связи — вернуть ход нельзя.';
   var tbReq = null; // {id, timer} of the request that waits for the coach
   function tbClear() { if (tbReq) { clearTimeout(tbReq.timer); tbReq = null; } }
   function afterTakeback() { viewPly = null; if (board) board.cancelPremove(); }
@@ -346,7 +350,9 @@ export function createPlay(ctx) {
     var ti = g.takebackInfo();
     if (!ti.can) { toast(ti.pending ? 'Запрос уже отправлен. Ждём ответа.' : 'Вернуть ход нельзя.'); return; }
     var live = ctx.live;
-    if (live && live.reachable()) {
+    // a student needs the coach's answer; without the coach on line the request is refused
+    if (role() === 'student' && !(live && live.reachable())) { toast(NO_COACH); return; }
+    if (live && live.reachable() && role() === 'student') {
       var id = 'tb' + Math.random().toString(36).slice(2, 10);
       if (g.takebackAsk(id)) {
         if (!live.ask(g.state.id, g.state.ucis.length)) { g.takebackExpire(id); toast('Не удалось отправить запрос. Попробуйте ещё раз.'); return; }
@@ -355,7 +361,8 @@ export function createPlay(ctx) {
       }
       return;
     }
-    if (g.takeback()) { afterTakeback(); toast('Тренера нет на связи: движок согласился. Ход возвращён, ваш ход.'); updateGame(); }
+    // a coach, or a person without an account, plays for himself: no request, only the limit of the game
+    if (g.takeback()) { afterTakeback(); toast('Ход возвращён. Ваш ход.'); updateGame(); }
   }
   // the student's side: the coach's answer came over the lesson channel
   function takebackAnswered(a) {
@@ -366,7 +373,7 @@ export function createPlay(ctx) {
   // the coach's side: a student asks, whatever screen the coach is on
   var tbAsked = {};
   function takebackAsked(r) {
-    var key = r.k + ':' + r.g;
+    var key = r.k; // one open question per student: a new one replaces the old window
     if (tbAsked[key]) tbAsked[key].close();
     var m = openModal('<h3>Просьба вернуть ход</h3><p><b>' + esc(r.n || 'Ученик') + '</b> играет с движком и просит вернуть свой последний ход' + (r.ply ? ' (ход № ' + Math.ceil(r.ply / 2) + ')' : '') + '. Если разрешить, ход и ответ движка откатятся.</p>' +
       '<div class="modal-act"><button class="btn" id="tb-no">Отклонить</button><button class="btn primary" id="tb-yes">Принять</button></div>');

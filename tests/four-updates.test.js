@@ -109,6 +109,21 @@ describe('takeback is a request', () => {
   });
 });
 
+describe('takeback: pause after «no»', () => {
+  it('cannot ask again for 10 s after a refusal, then can', async () => {
+    let t = 0;
+    const gm = createEngineGame({ bot: scriptedBot(['e7e5']), color: 'w', takebacks: null, now: () => t });
+    gm.start(); gm.move('e2e4'); await flush();
+    gm.takebackAsk('a'); t = 1000;
+    gm.takebackAnswer('a', false);
+    expect(gm.takebackInfo()).toMatchObject({ can: false, wait: 10 });
+    expect(gm.takebackAsk('b')).toBe(false);
+    t = 6000; expect(gm.takebackInfo()).toMatchObject({ can: false, wait: 5 });
+    t = 11000; expect(gm.takebackInfo()).toMatchObject({ can: true, wait: 0 });
+    expect(gm.takebackAsk('b')).toBe(true);
+  });
+});
+
 describe('lesson messages for the takeback request', () => {
   it('a request from a student is checked', () => {
     expect(parseStudentMsg('tbq', { k: 's1abc', g: 'e1234', ply: 4, n: 'Аян' })).toEqual({ t: 'tbq', k: 's1abc', g: 'e1234', ply: 4, n: 'Аян' });

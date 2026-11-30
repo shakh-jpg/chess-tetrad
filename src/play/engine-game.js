@@ -22,6 +22,8 @@ export function createEngineGame(o) {
   var g = replay(st.startFen, st.ucis).g, thinking = false, stopped = false, gen = 0;
   // a takeback asked of the coach and not answered yet / the last answer (not stored: a request does not survive a reload)
   var tb = { status: 'idle', id: null, note: '' };
+  var coolUntil = 0; // after a «no» the player waits before asking again
+  var COOL_MS = 10000;
 
   function changed() { if (o.onChange) o.onChange(); }
   function turn() { return g.turn(); }
@@ -91,8 +93,8 @@ export function createEngineGame(o) {
     takebackInfo: function () {
       var mine = st.ucis.filter(function (_, i) { return (i % 2 === 0) === (st.myColor === 'w'); }).length;
       var left = st.takebackMax == null ? null : Math.max(0, st.takebackMax - (st.takebacks || 0));
-      return { left: left, max: st.takebackMax == null ? null : st.takebackMax, used: st.takebacks || 0, pending: tb.status === 'pending', note: tb.note,
-        can: st.live && mine > 0 && (left === null || left > 0) && tb.status !== 'pending' };
+      return { left: left, max: st.takebackMax == null ? null : st.takebackMax, used: st.takebacks || 0, pending: tb.status === 'pending', note: tb.note, wait: Math.max(0, Math.ceil((coolUntil - now()) / 1000)),
+        can: st.live && mine > 0 && (left === null || left > 0) && tb.status !== 'pending' && now() >= coolUntil };
     },
     /** The player asks for a takeback and waits for the answer (the player's own moves are locked meanwhile). @param {string} id */
     takebackAsk: function (id) {
@@ -107,7 +109,10 @@ export function createEngineGame(o) {
       if (!st.live) { tb = { status: 'idle', id: null, note: '' }; return false; }
       tb = { status: 'idle', id: null, note: '' };
       if (ok) { this.takeback(); tb.note = 'Тренер разрешил вернуть ход.'; changed(); }
-      else { tb.note = 'Тренер отклонил просьбу вернуть ход.'; changed(); }
+      else {
+        tb.note = 'Тренер отклонил просьбу вернуть ход. Спросить снова можно через 10 секунд.'; coolUntil = now() + COOL_MS; changed();
+        setTimeout(function () { if (!stopped) changed(); }, COOL_MS + 50); // the button comes back
+      }
       return true;
     },
     /** No answer came: the player may move again. @param {string} id */

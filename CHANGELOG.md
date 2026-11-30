@@ -12,8 +12,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   takes it back; the two squares are highlighted). Games only: none in puzzle solving.
 - «Играть → С движком»: «Попросить вернуть ход». It is a request: in an online lesson the coach gets
   a window «Принять» / «Отклонить» and the student waits (button off, moves locked, status shown);
-  with nobody to ask the engine agrees by itself. Limit per game (the coach / no account chooses it
-  before the game, a student has 3); the number of takebacks goes to the coach in the game's title.
+  a student with no coach on line cannot ask (button off, «Тренера нет на связи — вернуть ход нельзя»);
+  a coach or a person without an account plays for himself: no request, only the limit chosen before
+  the game (a student has 3); the number of takebacks goes to the coach in the game's title.
 - «Назначить набор»: a small board with who is to move for every task (hover, keyboard focus, a tap on
   the eye, a long press on a phone).
 - Book import: the number of the page of every diagram is kept, a picture of that page is saved on the
