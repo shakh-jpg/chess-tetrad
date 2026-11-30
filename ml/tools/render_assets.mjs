@@ -1,3 +1,4 @@
+/* global process */
 // Renders the assets of the synthetic data generator (ml/synth.py) into ml/data/ (not committed):
 //  - pieces-png/<set>/<wK..bP>.png   256x256 RGBA, from the Lichess SVG sets (ml/tools/fetch_pieces.py)
 //    and from the chess glyphs of Noto Sans Symbols 2 (OFL, already a dependency of the app);
@@ -44,18 +45,32 @@ font('ibm-plex-sans', /latin-400-normal\.woff2$/, 'Plex');
 font('literata', /latin-400-normal\.woff2$/, 'Literata');
 
 const OUT = { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘', P: '♙' }, FILLED = { K: '♚', Q: '♛', R: '♜', B: '♝', N: '♞', P: '♟' };
-fs.mkdirSync(path.join(pngDir, 'noto'), { recursive: true });
-for (const p of PIECES) {
-  const cv = createCanvas(SIZE, SIZE), ctx = cv.getContext('2d');
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = Math.round(SIZE * 0.86) + 'px NotoChess';
-  const t = p[1], y = SIZE * 0.54;
-  if (p[0] === 'w') {
-    ctx.fillStyle = '#fff'; ctx.fillText(FILLED[t] + '︎', SIZE / 2, y);
-    ctx.fillStyle = '#000'; ctx.fillText(OUT[t] + '︎', SIZE / 2, y);
-  } else { ctx.fillStyle = '#000'; ctx.fillText(FILLED[t] + '︎', SIZE / 2, y); }
-  fs.writeFileSync(path.join(pngDir, 'noto', p + '.png'), cv.toBuffer('image/png'));
+function unicodeSet(name, family, scale) {
+  fs.mkdirSync(path.join(pngDir, name), { recursive: true });
+  for (const p of PIECES) {
+    const cv = createCanvas(SIZE, SIZE), ctx = cv.getContext('2d');
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = Math.round(SIZE * scale) + 'px ' + family;
+    const t = p[1], y = SIZE * 0.54;
+    if (p[0] === 'w') {
+      ctx.fillStyle = '#fff'; ctx.fillText(FILLED[t] + '︎', SIZE / 2, y);
+      ctx.fillStyle = '#000'; ctx.fillText(OUT[t] + '︎', SIZE / 2, y);
+    } else { ctx.fillStyle = '#000'; ctx.fillText(FILLED[t] + '︎', SIZE / 2, y); }
+    fs.writeFileSync(path.join(pngDir, name, p + '.png'), cv.toBuffer('image/png'));
+  }
+  sets++;
 }
-sets++;
+unicodeSet('noto', 'NotoChess', 0.86);
+
+// Optional (opt-in, 01.12): the chess glyphs of DejaVu Sans (Bitstream Vera licence + public domain
+// changes; the font ships with matplotlib). Another drawing of the pieces for books. (The Bold face
+// has the same chess glyphs, so it is not rendered.)
+//   node ml/tools/render_assets.mjs --dejavu <folder with DejaVuSans.ttf>
+const dj = process.argv.indexOf('--dejavu');
+if (dj > 0) {
+  const dir = process.argv[dj + 1];
+  GlobalFonts.registerFromPath(path.join(dir, 'DejaVuSans.ttf'), 'DejaVuChess');
+  unicodeSet('dejavu', 'DejaVuChess', 0.82);
+}
 
 // coordinates: white glyph on transparent background, cropped to a 64x64 box
 let glyphs = 0;

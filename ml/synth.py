@@ -55,6 +55,13 @@ PHOTO_THEMES = [  # red-orange and wooden boards of sites (light, dark)
     ((236, 226, 212), (214, 112, 52)), ((240, 228, 208), (205, 98, 45)), ((233, 212, 170), (196, 146, 96)),
     ((238, 220, 185), (180, 120, 70)), ((245, 235, 215), (190, 90, 50)), ((225, 205, 165), (160, 110, 65)),
 ]
+# Model v4 experiment (01.12): other piece drawings and old scans (public-domain books of 1880-1930).
+# Extra book set: DejaVu Sans chess glyphs. Extra scan looks: yellowed / stained paper, halftone
+# screen, show-through of the other side, low resolution, broken or swollen strokes.
+# All extra random draws happen only when the flag is on, so with OLD_SCANS = False the generator
+# gives the v1 boards byte for byte.
+OLD_SCANS = False
+OLD_BOOK_SETS = {'dejavu': 2}
 FRAME_COLOURS = [(110, 20, 25), (130, 30, 30), (170, 110, 60), (140, 95, 55), (235, 235, 235), (30, 30, 30), (60, 40, 30)]
 HIGHLIGHTS = [(246, 246, 105), (205, 210, 106), (170, 162, 58), (155, 199, 0), (130, 151, 105), (100, 170, 230)]
 
@@ -81,6 +88,15 @@ def glyph(font, ch):
 def weighted(rng, d):
     keys = [k for k in d if os.path.isdir(os.path.join(DATA, 'pieces-png', k))]
     return rng.choices(keys, weights=[d[k] for k in keys])[0]
+
+
+def book_sets():
+    """Weights of the piece sets of the book look (v1, or v1 + the OLD_SCANS sets)."""
+    if not OLD_SCANS:
+        return BOOK_SETS
+    d = dict(BOOK_SETS)
+    d.update(OLD_BOOK_SETS)
+    return d
 
 
 # ---------- positions ----------
@@ -264,7 +280,7 @@ def draw_board(rng, position, look, photo=None):
             dr.rectangle([x0 - 1, y0 - 1, x0 + side, y0 + side], outline=(0, 0, 0), width=1)
         img = np.asarray(pil, np.float32).copy() / 255
     # pieces
-    sets = BOOK_SETS if look == 'book' else APP_SETS
+    sets = book_sets() if look == 'book' else APP_SETS
     set_name = weighted(rng, sets)
     if rng.random() < 0.1:  # occasionally two sets on one board (more shapes per board)
         set2 = weighted(rng, sets)
@@ -444,6 +460,9 @@ def cut_photo(prng, gray, rect, cell):
 def degrade_source(rng, img, look, cell, texture='lines'):
     """Print/scan or screenshot defects at the source resolution. Returns gray float (H, W)."""
     g = img[..., 0] * 0.299 + img[..., 1] * 0.587 + img[..., 2] * 0.114
+    old = OLD_SCANS and look == 'book' and rng.random() < 0.5
+    if old:
+        g = old_paper(rng, g, cell)
     if look == 'book':
         pil = Image.fromarray((np.clip(g, 0, 1) * 255).astype(np.uint8))
         k = rng.random()
@@ -471,10 +490,73 @@ def degrade_source(rng, img, look, cell, texture='lines'):
     else:
         if rng.random() < 0.3:
             g = g + np.random.default_rng(rng.randrange(1 << 30)).normal(0, 0.015, g.shape).astype(np.float32)
+    if old:
+        g = old_print(rng, g, cell, texture)
     # contrast / brightness
     lo, hi = rng.uniform(0, 0.25), rng.uniform(0.8, 1.0)
     g = lo + np.clip(g, 0, 1) * (hi - lo)
     return np.clip(g, 0, 1)
+
+
+def old_paper(rng, g, cell):
+    """OLD_SCANS, before printing defects: yellowed or stained paper (gray after the scan) and the
+    other side of the page showing through (faint lines of text)."""
+    H, W = g.shape
+    if rng.random() < 0.7:  # paper darker than white, stains
+        tone = rng.uniform(0.72, 0.95)
+        field = np.random.default_rng(rng.randrange(1 << 30)).normal(0, 1, (max(2, H // 40), max(2, W // 40))).astype(np.float32)
+        field = np.asarray(Image.fromarray(field).resize((W, H), Image.BICUBIC), np.float32)
+        g = g * (tone + field * rng.uniform(0.0, 0.05))
+    if rng.random() < 0.35:  # show-through: rows of blurred dashes, mirrored text of the other side
+        layer = Image.new('L', (W, H), 0)
+        dr = ImageDraw.Draw(layer)
+        lh = cell * rng.uniform(0.25, 0.45)
+        y = rng.uniform(0, lh)
+        while y < H:
+            x = rng.uniform(-cell, 0)
+            while x < W:
+                wlen = cell * rng.uniform(0.3, 1.6)
+                dr.rectangle([x, y, x + wlen, y + lh * 0.55], fill=255)
+                x += wlen + cell * rng.uniform(0.1, 0.3)
+            y += lh
+        layer = layer.filter(ImageFilter.GaussianBlur(cell * rng.uniform(0.03, 0.08)))
+        g = g * (1 - np.asarray(layer, np.float32) / 255 * rng.uniform(0.06, 0.2))
+    return g
+
+
+def old_print(rng, g, cell, texture):
+    """OLD_SCANS, after printing defects: a low-resolution scan of a small diagram, a halftone screen,
+    broken thin strokes or swollen ink. No halftone over a grey tone: it turns the dark squares solid
+    black and hides the pieces on them (a label the network could not see)."""
+    H, W = g.shape
+    k = rng.random()
+    if k < 0.35:  # low resolution: down to 14..24 px per square and back
+        f = rng.uniform(14, 24) / cell
+        if f < 1:
+            pil = Image.fromarray((np.clip(g, 0, 1) * 255).astype(np.uint8))
+            small = pil.resize((max(8, int(W * f)), max(8, int(H * f))), Image.BILINEAR if rng.random() < 0.5 else Image.LANCZOS)
+            g = np.asarray(small.resize((W, H), Image.BICUBIC), np.float32) / 255
+    elif k < 0.55 and texture != 'tone':  # halftone screen at 45 degrees (old magazines, cheap reprints)
+        period = cell * rng.uniform(0.07, 0.13)
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        u, v = (xx + yy) / math.sqrt(2), (xx - yy) / math.sqrt(2)
+        screen = (np.cos(2 * np.pi * u / period) * np.cos(2 * np.pi * v / period) + 1) / 2
+        g = np.where(np.clip(g, 0, 1) > screen * rng.uniform(0.7, 1.0) + rng.uniform(0, 0.15), 1.0, 0.0).astype(np.float32)
+        if rng.random() < 0.6:
+            g = np.asarray(Image.fromarray((g * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(period * 0.4)), np.float32) / 255
+    elif k < 0.75:  # broken strokes: thin print with dropouts
+        pil = Image.fromarray((np.clip(g, 0, 1) * 255).astype(np.uint8))
+        if cell > 40:
+            pil = pil.filter(ImageFilter.MaxFilter(3))
+        a = np.asarray(pil, np.float32) / 255
+        drop = np.random.default_rng(rng.randrange(1 << 30)).random(a.shape) < rng.uniform(0.02, 0.12)
+        g = np.where(drop & (a < 0.5), np.minimum(1.0, a + 0.6), a).astype(np.float32)
+    else:  # swollen ink, blotchy (only on big squares: on small ones the hatching closes into black)
+        pil = Image.fromarray((np.clip(g, 0, 1) * 255).astype(np.uint8))
+        if cell >= 50:
+            pil = pil.filter(ImageFilter.MinFilter(3))
+        g = np.asarray(pil.filter(ImageFilter.GaussianBlur(cell * 0.02)), np.float32) / 255
+    return g
 
 
 def jpeg(rng, pil, qmin, qmax):
@@ -539,9 +621,10 @@ def make_board(seed):
     return cells, labels, look
 
 
-def _set_photo(on):
-    global PHOTO
+def _set_photo(on, old=False):
+    global PHOTO, OLD_SCANS
     PHOTO = on
+    OLD_SCANS = old
 
 
 def make_dataset(n_boards, seed, keep_empty=0.35, workers=4, progress=True):
@@ -549,8 +632,8 @@ def make_dataset(n_boards, seed, keep_empty=0.35, workers=4, progress=True):
     seeds = [seed * 1_000_003 + i for i in range(n_boards)]
     if workers > 1:
         from multiprocessing import Pool
-        # worker processes start fresh on Windows (spawn): pass the PHOTO flag explicitly
-        with Pool(workers, initializer=_set_photo, initargs=(PHOTO,)) as pool:
+        # worker processes start fresh on Windows (spawn): pass the PHOTO / OLD_SCANS flags explicitly
+        with Pool(workers, initializer=_set_photo, initargs=(PHOTO, OLD_SCANS)) as pool:
             out = []
             for i, r in enumerate(pool.imap(make_board, seeds, chunksize=8)):
                 out.append(r)
