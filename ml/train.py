@@ -35,7 +35,7 @@ REAL_DIR = os.path.join(HERE, '..', 'local-e2e', 'cells')
 
 def dataset(n_boards, seed, workers):
     os.makedirs(os.path.join(synth.DATA, 'cache'), exist_ok=True)
-    tag = 'photo_' if synth.PHOTO else ''
+    tag = ('photo_' if synth.PHOTO else '') + ('old_' if synth.OLD_SCANS else '')
     path = os.path.join(synth.DATA, 'cache', tag + 'boards%d_seed%d.npz' % (n_boards, seed))
     if os.path.exists(path):
         d = np.load(path)
@@ -55,6 +55,16 @@ def load_real():
     x = np.fromfile(x_p, np.uint8).reshape(-1, 48, 48)
     y = np.array([synth.CLASSES.index(m['label']) for m in meta])
     return x, y, meta
+
+
+def load_cells(prefix, part=None):
+    """Labelled real squares dumped by local-e2e/ob/dump-cells.mjs (<prefix>.u8 + <prefix>.json);
+    boards whose label I was not sure about are left out."""
+    meta = json.load(open(prefix + '.json', encoding='utf-8'))
+    x = np.fromfile(prefix + '.u8', np.uint8).reshape(-1, 48, 48)
+    idx = np.array([i for i, m in enumerate(meta) if (part is None or m.get('part') == part) and m.get('sure', True)], np.int64)
+    y = np.array([synth.CLASSES.index(meta[i]['label']) for i in idx], np.int64)
+    return x[idx], y, [meta[i] for i in idx]
 
 
 def augment(xb):
@@ -116,8 +126,15 @@ def main():
     ap.add_argument('--export', default=os.path.join(HERE, '..', 'public', 'models', 'squarenet.onnx'))
     ap.add_argument('--small', action='store_true', help='tutorial mode: 600 boards, 3 epochs')
     ap.add_argument('--photo', action='store_true', help='model v3: also photos of screens and pages (synth.PHOTO)')
+    ap.add_argument('--old-scans', action='store_true', help='v4 experiment: other piece drawings and old scans (synth.OLD_SCANS)')
+    ap.add_argument('--init', default='', help='start from these weights (model.pt), e.g. ml/runs/full1/model.pt = v1')
+    ap.add_argument('--keep-synth', default='', help='also train on this cached synthetic set (npz), e.g. the v1 set')
+    ap.add_argument('--real-train', default='', help='prefix of real labelled squares (local-e2e/ob/cells/train) mixed into training')
+    ap.add_argument('--real-mult', type=int, default=3, help='how many times the real squares are repeated per epoch')
+    ap.add_argument('--real-val', default='', help='prefix of real labelled validation squares (shown in the log, part=val)')
     a = ap.parse_args()
     synth.PHOTO = a.photo
+    synth.OLD_SCANS = a.old_scans
     if a.small:
         a.boards, a.val_boards, a.epochs = 600, 100, 3
     torch.set_num_threads(a.threads)
@@ -128,11 +145,25 @@ def main():
 
     xtr, ytr, _ = dataset(a.boards, a.seed, a.workers)
     xva, yva, lva = dataset(a.val_boards, 10_000 + a.seed, a.workers)
+    if a.keep_synth:
+        d = np.load(a.keep_synth)
+        xtr, ytr = np.concatenate([xtr, d['x']]), np.concatenate([ytr, d['y']])
+        print('+ kept synthetic set', a.keep_synth, len(d['y']), flush=True)
+    if a.real_train:
+        xr, yr, mr = load_cells(a.real_train, 'train')
+        keep = (yr > 0) | (np.random.default_rng(a.seed).random(len(yr)) < 0.35)
+        xr, yr = xr[keep], yr[keep]
+        xtr, ytr = np.concatenate([xtr] + [xr] * a.real_mult), np.concatenate([ytr] + [yr] * a.real_mult)
+        print('+ real train squares %d x %d (books: %s)' % (len(yr), a.real_mult, sorted(set(m['book'] for m in mr))), flush=True)
+    rval = load_cells(a.real_val, 'val') if a.real_val else None
     real = load_real()
     print('train %d, val %d, real %s' % (len(ytr), len(yva), len(real[1]) if real else '-'), flush=True)
     print('class counts', np.bincount(ytr, minlength=13).tolist(), flush=True)
 
     model = SquareNet(width=a.width)
+    if a.init:
+        model.load_state_dict(torch.load(a.init, map_location='cpu'))
+        print('init from', a.init, flush=True)
     print('weights', count_params(model), flush=True)
     opt = torch.optim.Adam(model.parameters(), lr=a.lr, weight_decay=1e-5)
     steps = a.epochs * (len(ytr) // a.batch)
@@ -174,6 +205,11 @@ def main():
             msg += '  | real pieces %d/%d, squares %.3f' % (r['pieces'], r['of'], r['squares'])
             if 'screenshot' in rep:
                 msg += ', shot %d/%d' % (rep['screenshot']['pieces'], rep['screenshot']['of'])
+        if rval is not None:
+            pr = predict(model, rval[0]).argmax(1)
+            pcs = rval[1] > 0
+            hist.setdefault('real_val', []).append(float((pr == rval[1]).mean()))
+            msg += '  | ob val squares %.4f, pieces %d/%d' % (float((pr == rval[1]).mean()), int((pr[pcs] == rval[1][pcs]).sum()), int(pcs.sum()))
         print(msg, flush=True)
         if acc > best:
             best, best_state = acc, {k: v.clone() for k, v in model.state_dict().items()}
