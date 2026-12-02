@@ -133,11 +133,14 @@ import { savePageImages } from '../pdf-import/page-images.js';
     return { g: g, m: m, sol: sol, ok: ok, altMate: !ok && g.in_checkmate() };
   }
   // a solving move that the online lesson's counter sees (who: the student's nick, null: this board's own move)
+  // returns the verdict (true: right, false: wrong), null for an illegal move
   function countedSolveMove(mv, who) {
     var v = solveVerdict(mv);
-    if (!v) return;
-    Live.solveAttempt(who, v.ok || v.altMate); // before solveMove: the last move finishes the puzzle
+    if (!v) return null;
+    var ok = v.ok || v.altMate;
+    Live.solveAttempt(who, ok); // before solveMove: the last move finishes the puzzle
     solveMove(mv);
+    return ok;
   }
   function solveMove(mv) {
     var v = solveVerdict(mv);
@@ -173,10 +176,10 @@ import { savePageImages } from '../pdf-import/page-images.js';
   }
   function solvingNow() { return S.mode === 'solve' && !!S.solve && !S.solve.done; }
   // a student's move while the coach is solving: an attempt on the coach's board
+  // -> true / false: the verdict (sent to the lesson without a name); null: not taken now
   function lessonSolveMove(san, who) {
-    if (!solvingNow() || S.solve.busy) return false;
-    countedSolveMove(san, who || 'Ученик');
-    return true;
+    if (!solvingNow() || S.solve.busy) return null;
+    return countedSolveMove(san, who || 'Ученик');
   }
   // the student's board takes the coach's solving state (no local solving during the lesson)
   function applyLiveSolve(sv) {

@@ -82,20 +82,33 @@ describe('tally: what counts as solved', () => {
   });
 });
 
-describe('protocol: the counter messages', () => {
-  it('"sc" (coach -> one student) is checked; the student\'s move may say who made it', () => {
-    const r = [['abcd1234', 'clean', 0, 0], ['abcd1235', 'help', 2, 1], ['bad id!', 'clean', 0, 0], ['abcd1236', 'win', 0, 0], ['abcd1237', 'fail', -1, 0]];
-    expect(P.parseCoachMsg('sc', { k: 'sx1', t: 9, s: 7, f: 5, r })).toEqual({ t: 'sc', k: 'sx1', total: 9, s: 7, f: 5, r: r.slice(0, 2) });
-    expect(P.parseCoachMsg('sc', { k: 'sx1', t: 3, s: 4, f: 0 })).toBeNull(); // more solved than total
-    expect(P.parseCoachMsg('sc', { k: 'sx1', t: 3, s: 2, f: 3 })).toBeNull();
-    expect(P.parseCoachMsg('sc', { t: 3, s: 2, f: 1 })).toBeNull();          // no key
-    expect(P.parseCoachMsg('sc', { k: 'sx1', t: 3, s: 2, f: 1 }).r).toEqual([]);
+describe('protocol: the counter messages carry no student\'s numbers', () => {
+  it('"pz" (facts about a puzzle) and "av" (verdict on a move) are checked; "sc" no longer exists', () => {
+    expect(P.parseCoachMsg('pz', { t: 3 })).toEqual({ t: 'pz', total: 3 });
+    expect(P.parseCoachMsg('pz', { t: 3, d: 'abcd1234', how: 'solved', h: 1, c: true })).toEqual({ t: 'pz', total: 3, d: 'abcd1234', how: 'solved', h: 1, c: true });
+    expect(P.parseCoachMsg('pz', { t: 3, d: 'abcd1234', how: 'won' })).toBeNull();
+    expect(P.parseCoachMsg('pz', { t: -1 })).toBeNull();
+    expect(P.parseCoachMsg('av', { d: 'abcd1234', at: [0, 1], san: 'Rd8+', ok: false })).toEqual({ t: 'av', d: 'abcd1234', at: [0, 1], san: 'Rd8+', ok: false });
+    expect(P.parseCoachMsg('av', { d: 'abcd1234', at: [0], san: '<b>', ok: true })).toBeNull();
+    expect(P.parseCoachMsg('av', { d: 'abcd1234', at: [0], san: 'e4', ok: 'yes' })).toBeNull();
+    expect(P.parseCoachMsg('sc', { k: 'sx1', t: 9, s: 7, f: 5, r: [] })).toBeNull();
     expect(P.parseStudentMsg('mv', { d: 'abcd1234', rev: 1, at: [], san: 'e4', k: 'sx1', n: 'Аня\u0007' })).toEqual({ t: 'mv', d: 'abcd1234', rev: 1, at: [], san: 'e4', k: 'sx1', n: 'Аня' });
     expect(P.cleanPresence({ r: 's', n: 'Аня', k: 'sx1' })).toEqual({ r: 's', n: 'Аня', k: 'sx1' });
   });
+  it('a student\'s device counts its own line from own verdicts and the shared facts', () => {
+    const me = createTally();
+    me.open(F(1)); me.move(F(1).id, 'me', false); me.move(F(1).id, 'me', true);
+    me.close(F(1).id, 'solved', { hints: 0 });
+    me.open(F(2)); me.move(F(2).id, 'me', true);
+    me.close(F(2).id, 'solved', { hints: 0, coach: true }); // the coach helped: not first try
+    me.close(F(3).id, 'solved');                             // a puzzle I did not touch: nothing
+    expect(me.forStudent('me')).toMatchObject({ t: 2, s: 2, f: 0 });
+    expect(me.finished(F(2).id)).toEqual({ how: 'solved', hints: 0, coach: true });
+    expect(me.finished(F(3).id)).toBeNull();
+  });
 });
 
-// ---------------------------------------------------------------- the session carries who moved and the scores
+// ---------------------------------------------------------------- the session: who moved, verdicts without names
 function makeS(mt, fen) {
   const r = Core.parseMovetext(fen || Core.START, mt || '');
   return { root: r.root, cur: r.root, item: { id: 'x1', type: 'puzzle', title: 'Задача', startFen: fen || Core.START, text: mt || '' }, flipped: false, mode: 'analyse', solve: null, sel: null, dots: [] };
@@ -104,21 +117,25 @@ function hooks(extra) {
   return Object.assign({ applied: vi.fn(), info: vi.fn(), toast: vi.fn(), engineOff: vi.fn(), applyDraw: vi.fn(), drawPayload: () => undefined, isOwnItem: () => true, ended: vi.fn() }, extra);
 }
 
-describe('lesson session: who moved, and each student gets own counter', () => {
+describe('lesson session: who moved; the coach\'s channel has no student\'s numbers or names', () => {
   const FEN = '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1';
-  let bus, cS, coach, kids, solveMove, stateSent;
+  let bus, cS, coach, kids, solveMove, stateSent, wire;
   beforeEach(async () => {
     vi.useFakeTimers();
     bus = createMemoryBus();
+    wire = [];
+    const post = bus.post;
+    bus.post = (m) => { if (m.ch === 'c' && m.evt) wire.push(m.evt + ' ' + JSON.stringify(m.payload)); post(m); };
     cS = makeS('1. Rd8# 1-0', FEN);
-    solveMove = vi.fn(() => true);
+    solveMove = vi.fn((san) => san === 'Rd8#');
     stateSent = vi.fn();
-    coach = createLessonSession({ role: 'c', transport: createBusTransport(bus), S: cS, me: { k: 'c', n: 'Т' }, hooks: hooks({ solving: () => true, solveMove, stateSent }) });
+    const sv = { done: false, wrong: 0, hints: 0, msg: '', hint: null };
+    coach = createLessonSession({ role: 'c', transport: createBusTransport(bus), S: cS, me: { k: 'c', n: 'Т' }, hooks: hooks({ solving: () => true, solveMove, stateSent, solvePayload: () => sv }) });
     await coach.start();
     kids = [];
     for (const [k, n] of [['sa1', 'Аня'], ['sb2', 'Боря']]) {
       const S = makeS('');
-      const h = hooks();
+      const h = hooks({ applySolve: vi.fn(), myAttempt: vi.fn(), puzzleDone: vi.fn() });
       const s = createLessonSession({ role: 's', transport: createBusTransport(bus), S, me: { k, n }, hooks: h });
       await s.start();
       kids.push({ s, S, h, k, n });
@@ -128,20 +145,28 @@ describe('lesson session: who moved, and each student gets own counter', () => {
   });
   afterEach(() => { vi.useRealTimers(); });
 
-  it('a solving move reaches the coach with the nick from the presence list', () => {
-    kids[1].s.proposeMove('Rd8#');
-    expect(solveMove).toHaveBeenLastCalledWith('Rd8#', 'Боря');
-    expect(coach.state.members.filter((m) => m.r === 's').map((m) => m.k).sort()).toEqual(['sa1', 'sb2']);
-    expect(stateSent).toHaveBeenCalled(); // the coach sends the counters after the state
+  it('a solving move reaches the coach with the nick; only the device that made it counts the verdict', () => {
+    kids[1].s.proposeMove('h3');                                   // Боря: wrong
+    expect(solveMove).toHaveBeenLastCalledWith('h3', 'Боря');
+    expect(kids[1].h.myAttempt).toHaveBeenLastCalledWith(coach.state.doc.id, false);
+    kids[0].s.proposeMove('Rd8#');                                 // Аня: right
+    expect(solveMove).toHaveBeenLastCalledWith('Rd8#', 'Аня');
+    expect(kids[0].h.myAttempt).toHaveBeenCalledTimes(1);
+    expect(kids[0].h.myAttempt).toHaveBeenLastCalledWith(coach.state.doc.id, true);
+    expect(kids[1].h.myAttempt).toHaveBeenCalledTimes(1);            // Боря does not get Аня's verdict
+    expect(stateSent).toHaveBeenCalled();
   });
 
-  it('the coach sends each student the own numbers; others ignore them', () => {
-    coach.sendScores([{ k: 'sa1', t: 2, s: 1, f: 1, r: [['abcd1234', 'clean', 0, 0]] }, { k: 'sb2', t: 2, s: 0, f: 0, r: [] }]);
-    expect(kids[0].s.state.score).toEqual({ t: 2, s: 1, f: 1, r: [['abcd1234', 'clean', 0, 0]] });
-    expect(kids[1].s.state.score).toEqual({ t: 2, s: 0, f: 0, r: [] });
-    expect(kids[0].h.applied).toHaveBeenCalledWith('score');
-    // a student cannot send counters (only the coach writes on the coach's channel)
-    kids[1].s.sendScores([{ k: 'sa1', t: 9, s: 9, f: 9, r: [] }]);
-    expect(kids[0].s.state.score.t).toBe(2);
+  it('the facts about a puzzle reach everyone; nothing on the coach\'s channel names a student or carries a key', () => {
+    kids[1].s.proposeMove('h3');
+    kids[0].s.proposeMove('Rd8#');
+    coach.sendPuzzle({ t: 1, d: coach.state.doc.id, how: 'solved', h: 0, c: false });
+    for (const k of kids) expect(k.h.puzzleDone).toHaveBeenLastCalledWith({ t: 'pz', total: 1, d: coach.state.doc.id, how: 'solved', h: 0, c: false });
+    expect(wire.some((w) => w.startsWith('av '))).toBe(true);
+    for (const w of wire) for (const bad of ['Аня', 'Боря', 'sa1', 'sb2']) expect(w).not.toContain(bad);
+    expect(wire.some((w) => w.startsWith('sc '))).toBe(false);
+    // a student cannot send on the coach's channel
+    kids[1].s.sendPuzzle({ t: 9 });
+    expect(kids[0].h.puzzleDone).toHaveBeenCalledTimes(1);
   });
 });

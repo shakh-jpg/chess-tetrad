@@ -15,6 +15,7 @@ import { createTally, scoreLine, lessonSection } from './tally.js';
 var OWN_BOOKS = [LESSONS_BOOK, RECORD_BOOK, 'Мои позиции'];
 var STORE_KEY = 'st.lesson';
 var ATT_KEY = 'st.lesson.att'; // a student: lesson puzzles already sent to the coach's statistics
+var MINE_KEY = 'st.lesson.me'; // a student: the own counter of the lesson (kept on this device only)
 var POLL_MS = 45000;
 var NOT_ENABLED = 'Онлайн-урок ещё не включён в облаке. Нужно обновление облака (инструкция «Обновление: онлайн-урок»).';
 
@@ -23,6 +24,8 @@ export function createLive(ctx) {
   var backend = null, session = null, lesson = null, offer = null, resume = null;
   var inited = false, pollTimer = null, saveTimer = null, engineToastShown = false, polling = false, leaveMsg = '', endedIds = {}, peek = false;
   var tally = null; // the coach: the lesson's puzzle counter (tally.js)
+  // a student: the own counter, counted on this device from own moves and the coach's facts
+  var mine = null, mineId = null, myTotal = 0;
 
   function role() { return backend ? backend.role() : 'none'; }
   function studentIn() { return !!(session && session.state.role === 's' && session.state.open); }
@@ -36,7 +39,7 @@ export function createLive(ctx) {
       if (!session || !lesson) return;
       var v = { id: lesson.id, role: lesson.role, snap: session.snapshot() };
       if (lesson.role === 'c' && tally) v.tally = tally.toJSON();
-      if (lesson.role === 's' && session.state.score) v.score = session.state.score;
+      if (lesson.role === 's') v.score = myScore();
       lsSet(STORE_KEY, v);
     }, 1500);
   }
@@ -99,7 +102,8 @@ export function createLive(ctx) {
     lsSet(STORE_KEY, null);
     // the puzzle on the board when the lesson ends counts as not solved (if its solving was started)
     if (l.role === 'c' && tally && s.state.doc) tally.close(s.state.doc.id, 'left');
-    var score = l.role === 's' ? (s.state.score || (stored && stored.id === l.id ? stored.score : null)) : null;
+    var score = l.role === 's' ? myScore() : null;
+    if (l.role === 's' && reason === 'ended') lsSet(MINE_KEY, null);
     var r = saveSnap(snap, l.role === 'c', l.role === 'c' ? { tally: tally } : { score: score });
     if (l.role === 's') sendAttempts(l.id, snap, score);
     tally = null;
@@ -125,7 +129,6 @@ export function createLive(ctx) {
   function hooks(asCoach) {
     return {
       applied: function (kind) {
-        if (kind === 'score') { bar(); storeSoon(); return; } // a student: the own counter from the coach
         if (asCoach && kind === 'move') ctx.saveItem();
         if (!asCoach && kind === 'state') { engineToastShown = false; if (window.innerWidth < 900) S.pane = 'board'; }
         ctx.renderAll(); ctx.scheduleEngine();
@@ -133,7 +136,7 @@ export function createLive(ctx) {
         storeSoon();
       },
       // the coach: a student who (re)joined gets the own counter (the presence list may come after the state)
-      info: asCoach ? function () { if (hasNewKey()) sendScores(); bar(); } : bar,
+      info: bar,
       toast: toast,
       engineOff: function () {
         if (asCoach || !S.engineOn) return;
@@ -149,7 +152,9 @@ export function createLive(ctx) {
       solveMove: asCoach ? ctx.solveMove : undefined,
       applySolve: asCoach ? undefined : ctx.applySolve,
       ended: function (reason) { finishLesson(reason); },
-      stateSent: asCoach ? sendScores : undefined,
+      stateSent: asCoach ? function () { sendPuzzle(null); } : undefined,
+      myAttempt: asCoach ? undefined : myAttempt,
+      puzzleDone: asCoach ? undefined : puzzleDone,
       // «Попросить вернуть ход»: the coach's side asks the play screen, the student's side gets the answer
       takebackAsked: asCoach && ctx.onTakebackAsked ? ctx.onTakebackAsked : undefined,
       takebackAnswer: !asCoach && ctx.onTakebackAnswer ? ctx.onTakebackAnswer : undefined
@@ -206,6 +211,7 @@ export function createLive(ctx) {
     try { await backend.prepare(); } catch (e) { toast('Нет связи с облаком. Проверьте интернет.'); return; }
     var p = backend.profile();
     lesson = { id: offer.lesson_id, role: 's' };
+    loadMine(offer.lesson_id);
     session = createLessonSession({ role: 's', transport: backend.transport(offer.lesson_id), S: S, me: { k: 's' + Math.random().toString(36).slice(2, 10), n: p.nick || 'Ученик' }, coachName: offer.coach_name || '', hooks: hooks(false) });
     await session.start();
     bar();
@@ -243,29 +249,55 @@ export function createLive(ctx) {
     var d = session.state.doc;
     if (!d || !S.item || S.item.type !== 'puzzle' || S.mode !== 'solve' || !S.solve) return;
     tally.open({ id: d.id, fen: d.fen });
-    if (S.solve.done && tally.close(d.id, S.solve.shown ? 'shown' : 'solved', { hints: S.solve.hints })) scoreChanged();
+    if (S.solve.done && tally.close(d.id, S.solve.shown ? 'shown' : 'solved', { hints: S.solve.hints })) scoreChanged(d.id);
   }
   // coach: the record on the board is replaced: an unfinished puzzle counts as not solved
-  function closeCurrent() {
+  // now: the lesson is ending — the facts go out at once, before 'end'
+  function closeCurrent(now) {
     if (!coachIn() || !tally || !session.state.doc) return;
-    if (tally.close(session.state.doc.id, 'left')) scoreChanged();
+    if (tally.close(session.state.doc.id, 'left')) scoreChanged(session.state.doc.id, now);
   }
-  function scoreChanged() { sendScores(); storeSoon(); bar(); }
-  var scoreKeys = {};
-  function hasNewKey() {
-    return !!(session && tally) && session.state.members.some(function (m) { return m.r === 's' && m.k && !scoreKeys[m.k]; });
+  // the puzzle docId was finished: everyone gets the facts. A tick later: the verdict on the move that
+  // finished it ('av', sent when the coach's app returns from checking the move) must arrive first.
+  function scoreChanged(docId, now) {
+    if (now) sendPuzzle(docId); else setTimeout(function () { sendPuzzle(docId); }, 0);
+    storeSoon(); bar();
   }
-  // coach: each student in the lesson gets the own numbers (by the key in the presence list)
-  function sendScores() {
+  // coach -> everyone: how many puzzles are counted, and (docId) how this one ended. No names, no
+  // student's numbers: each student's device counts its own line (puzzleDone / myAttempt below).
+  function sendPuzzle(docId) {
     if (!coachIn() || !tally) return;
-    var list = [], done = {};
-    session.state.members.forEach(function (m) {
-      if (m.r !== 's' || !m.k || done[m.k]) return;
-      done[m.k] = true; scoreKeys[m.k] = true;
-      var x = tally.forStudent(m.n);
-      list.push({ k: m.k, t: x.t, s: x.s, f: x.f, r: x.r });
-    });
-    if (list.length) session.sendScores(list);
+    var x = { t: tally.summary().total }, f = docId ? tally.finished(docId) : null;
+    if (f) { x.d = docId; x.how = f.how; x.h = f.hints; x.c = f.coach; }
+    session.sendPuzzle(x);
+  }
+  // ---- a student's own counter (only on this device; after a reconnection it is read back by lesson id)
+  function loadMine(id) {
+    var v = lsGet(MINE_KEY, null);
+    mine = createTally(v && v.id === id ? v.tally : null);
+    myTotal = v && v.id === id ? Math.max(0, Math.floor(Number(v.t) || 0)) : 0;
+    mineId = id;
+  }
+  function saveMine() { if (mine && mineId) lsSet(MINE_KEY, { id: mineId, tally: mine.toJSON(), t: myTotal }); }
+  // the coach's verdict on my own solving move
+  function myAttempt(docId, ok) {
+    if (!mine) return;
+    var d = session && session.state.doc && session.state.doc.id === docId ? session.state.doc : { id: docId, fen: '' };
+    mine.open({ id: docId, fen: d.fen });
+    mine.move(docId, 'me', ok);
+    saveMine(); bar();
+  }
+  // a puzzle of the lesson is finished (or just the lesson's total after joining)
+  function puzzleDone(m) {
+    if (!mine) return;
+    if (m.d) mine.close(m.d, m.how, { hints: m.h, coach: m.c });
+    myTotal = Math.max(myTotal, m.total || 0);
+    saveMine(); bar(); storeSoon();
+  }
+  function myScore() {
+    if (!mine) return null;
+    var x = mine.forStudent('me');
+    return { t: Math.max(myTotal, x.t), s: x.s, f: x.f, r: x.r };
   }
   // a student, after the lesson: a lesson puzzle that is also in a coach's set the student has goes to
   // the coach's statistics as one attempt (the attempts log only; the spaced repetition is not touched).
@@ -338,7 +370,7 @@ export function createLive(ctx) {
       else if (t.status !== 'online') msg.push('Нет связи, переподключаюсь…');
       else if (!t.coachHere) msg.push('Тренер сейчас не на связи.');
       html = '<span class="dot-live"></span><strong>Идёт урок' + (t.coach ? ' · ' + esc(t.coach) : '') + '</strong><span class="lv-who">' + esc(msg.join(' ')) + '</span>' +
-        (t.score && t.score.t ? '<span class="lv-score" data-score="me">' + esc(scoreLine(t.score)) + '</span>' : '') +
+        (myScore() && myScore().t ? '<span class="lv-score" data-score="me">' + esc(scoreLine(myScore())) + '</span>' : '') +
         '<div class="ban-act"><button class="btn" data-live="leave">Выйти из урока</button></div>';
     } else if (r === 'student' && offer) {
       html = '<span class="dot-live"></span><strong>Тренер' + (offer.coach_name ? ' ' + esc(cleanText(offer.coach_name, 60)) : '') + ' начал урок</strong><span>Его доска появится у вас на экране.</span>' +
@@ -369,7 +401,7 @@ export function createLive(ctx) {
     } else if (a === 'peek') {
       if (!coachIn()) return;
       peek = !peek; ctx.renderAll(); bar();
-    } else if (a === 'end') { if (coachIn()) { closeCurrent(); session.end(); } }
+    } else if (a === 'end') { if (coachIn()) { closeCurrent(true); session.end(); } }
     else if (a === 'leave') { if (studentIn()) session.end(); }
     else if (a === 'join') { join().catch(function () { toast('Не удалось подключиться к уроку.'); }); }
     else if (a === 'resume') {
@@ -387,7 +419,7 @@ export function createLive(ctx) {
   }
   function toggleLesson() {
     if (role() !== 'coach') return;
-    if (coachIn()) { closeCurrent(); session.end(); } else openStart();
+    if (coachIn()) { closeCurrent(true); session.end(); } else openStart();
   }
 
   // ------------------------------------------------------------ app hooks

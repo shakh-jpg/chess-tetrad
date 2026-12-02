@@ -22,7 +22,7 @@ import * as P from './protocol.js';
  * @param {{ role: 'c'|'s', transport: any, S: any, me: {k: string, n: string}, coachName?: string, hooks: any }} o
  * hooks: applied(kind), info(), toast(text), engineOff(), applyDraw(dw), drawPayload(), isOwnItem(), ended(reason),
  *   coach: solvePayload() -> the solving state or undefined, solving() -> a puzzle is being solved,
- *          solveMove(san) -> false if the attempt cannot be taken now;
+ *          solveMove(san, nick) -> true / false: the verdict (sent to everyone without a name), null: not taken now;
  *   student: applySolve(sv|null) -> puts the board into (or out of) the coach's solving mode
  */
 var CUR_MS = 60, DRAW_MS = 120;
@@ -33,9 +33,10 @@ export function createLessonSession(o) {
   var st = {
     role: o.role, status: 'connecting', open: false, members: [], coachHere: false,
     lock: true, eng: false, hide: false, rev: 0, doc: null, synced: false, coach: o.coachName || '', ended: false,
-    solve: null,
-    score: null // a student: the own puzzle counter from the coach {t, s, f, r} (null: none yet)
+    solve: null
   };
+  // a student: own solving moves waiting for the coach's verdict ('av'), matched by document, position and move
+  var pending = [];
   var mirror = null, lastMt = '', bookComments = null, applying = false;
   // "Решение: скрыто": nodes present when the record was opened, and the copy last sent
   var original = {}, view = null;
@@ -176,7 +177,11 @@ export function createLessonSession(o) {
     // the coach is solving a puzzle: no free navigation; a move is an attempt at the current position
     // (the coach's app checks it against the solution, plays the reply and tells everyone)
     if (H.solving && H.solving()) {
-      if (m.t === 'mv' && at === S.cur && H.solveMove) H.solveMove(m.san, who(m));
+      if (m.t === 'mv' && at === S.cur && H.solveMove) {
+        var ok = H.solveMove(m.san, who(m));
+        // the verdict goes to everyone without a name: only the device that made this move counts it
+        if (typeof ok === 'boolean') T.sendCoach('av', { d: st.doc.id, at: m.at, san: m.san, ok: ok });
+      }
       return;
     }
     if (m.t === 'go') {
@@ -233,7 +238,12 @@ export function createLessonSession(o) {
     if (!m || isCoach) return;
     if (m.t === 'end') { finish('ended'); return; }
     if (m.t === 'tba') { if (m.k === myKey && H.takebackAnswer) H.takebackAnswer({ g: m.g, ok: m.ok }); return; }
-    if (m.t === 'sc') { if (m.k === myKey) { st.score = { t: m.total, s: m.s, f: m.f, r: m.r }; H.applied('score'); } return; }
+    if (m.t === 'av') {
+      var key = m.d + ' ' + m.at.join('.') + ' ' + m.san, i = pending.indexOf(key);
+      if (i >= 0) { pending.splice(i, 1); if (H.myAttempt) H.myAttempt(m.d, m.ok); }
+      return;
+    }
+    if (m.t === 'pz') { if (H.puzzleDone) H.puzzleDone(m); return; }
     if (m.t === 'mode') { applyMode(m); H.applied('mode'); return; }
     if (m.t === 'state') { applyState(m); return; }
     if (!st.synced || !st.doc || m.d !== st.doc.id) { resync(); return; }
@@ -259,7 +269,12 @@ export function createLessonSession(o) {
   function proposeMove(mv) {
     if (isCoach || !st.open || !st.synced || st.lock) return false;
     var g = new Chess(S.cur.fen), m = g.move(mv);
-    if (m) T.sendStudent('mv', { d: st.doc.id, rev: st.rev, at: P.nodePath(S.cur), san: m.san, k: myKey, n: P.cleanText(o.me && o.me.n, P.LIMITS.nick) });
+    if (m) {
+      var at = P.nodePath(S.cur);
+      // a solving attempt: remember it, the coach's verdict ('av') tells whether it was right
+      if (st.solve && !st.solve.done) { pending.push(st.doc.id + ' ' + at.join('.') + ' ' + m.san); if (pending.length > 20) pending.shift(); }
+      T.sendStudent('mv', { d: st.doc.id, rev: st.rev, at: at, san: m.san, k: myKey, n: P.cleanText(o.me && o.me.n, P.LIMITS.nick) });
+    }
     return true;
   }
 
@@ -324,11 +339,8 @@ export function createLessonSession(o) {
       T.sendStudent('tbq', { k: myKey, g: String(game).slice(0, 40), ply: ply, n: P.cleanText(o.me && o.me.n, P.LIMITS.nick) });
       return true;
     },
-    // the coach: the puzzle counter of each student in the lesson: [{k, t, s, f, r}]
-    sendScores: function (list) {
-      if (!isCoach || !st.open) return;
-      (list || []).forEach(function (x) { T.sendCoach('sc', { k: x.k, t: x.t, s: x.s, f: x.f, r: x.r }); });
-    },
+    // the coach: facts about the lesson's puzzles for everyone (never a student's numbers): {t, d?, how?, h?, c?}
+    sendPuzzle: function (x) { if (isCoach && st.open) T.sendCoach('pz', x); },
     // the coach: the answer for the student with this key
     answerTakeback: function (key, game, ok) { if (isCoach && st.open) T.sendCoach('tba', { k: key, g: game, ok: !!ok }); },
     coachHere: function () { return !isCoach && st.open && st.coachHere; },

@@ -187,18 +187,28 @@ export function parseCoachMsg(evt, payload) {
       sv: cleanSolve(p.sv)
     };
   }
-  if (n > (evt === 'tree' || evt === 'view' || evt === 'sc' ? LIMITS.bigMsg : LIMITS.smallMsg)) return null;
+  if (n > (evt === 'tree' || evt === 'view' ? LIMITS.bigMsg : LIMITS.smallMsg)) return null;
   if (evt === 'mode') return { t: 'mode', lock: p.lock !== false, eng: p.eng === true, flip: p.flip === true };
   if (evt === 'end') return { t: 'end' };
-  // the puzzle counter of the student with this key: t total, s solved, f first try;
-  // r: [document, 'clean'|'help'|'fail', wrong moves, hints] for the puzzles the student made a move in
-  if (evt === 'sc') {
-    var ks = cleanText(p.k, 24);
-    if (!ks || !isInt(p.t, 0, 9999) || !isInt(p.s, 0, 9999) || !isInt(p.f, 0, 9999) || p.s > p.t || p.f > p.s) return null;
-    var rs = Array.isArray(p.r) ? p.r.slice(0, 150).filter(function (/** @type {any} */ x) {
-      return Array.isArray(x) && x.length === 4 && DOC_ID.test(x[0]) && ['clean', 'help', 'fail'].indexOf(x[1]) >= 0 && isInt(x[2], 0, 999) && isInt(x[3], 0, 999);
-    }).map(function (/** @type {any} */ x) { return [x[0], x[1], x[2], x[3]]; }) : [];
-    return { t: 'sc', k: ks, total: p.t, s: p.s, f: p.f, r: rs };
+  // The puzzle counter. Nothing personal travels here (everyone in the lesson reads this channel):
+  // 'pz' — facts about the lesson: t = puzzles counted so far; with d: this puzzle is finished
+  //        (how: solved / shown / left, h: hints, c: the coach played a solving move);
+  // 'av' — the verdict on a solving move made at a position (at, san): right or wrong. It names no
+  //        student: each student's device matches it with its own move and keeps its own numbers.
+  if (evt === 'pz') {
+    if (!isInt(p.t, 0, 9999)) return null;
+    /** @type {any} */
+    var pz = { t: 'pz', total: p.t };
+    if (p.d !== undefined) {
+      if (!DOC_ID.test(p.d) || ['solved', 'shown', 'left'].indexOf(p.how) < 0) return null;
+      pz.d = p.d; pz.how = p.how; pz.h = isInt(p.h, 0, 999) ? p.h : 0; pz.c = p.c === true;
+    }
+    return pz;
+  }
+  if (evt === 'av') {
+    var atv = cleanPath(p.at);
+    if (!DOC_ID.test(p.d) || !atv || typeof p.san !== 'string' || !SAN.test(p.san) || typeof p.ok !== 'boolean') return null;
+    return { t: 'av', d: p.d, at: atv, san: p.san, ok: p.ok };
   }
   // the coach's answer to a takeback request (for the student with this key)
   if (evt === 'tba') {

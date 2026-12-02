@@ -10,11 +10,13 @@ const PHONE = { viewport: { width: 375, height: 812 }, deviceScaleFactor: 2, isM
 
 function makeRelay() {
   const pages = [];
+  const coachWire = []; // everything on the coach's channel (every student in the lesson reads it)
   const relay = async (from, msg) => {
     if (msg.ch === 'c' && msg.role !== 'c') return; // only the coach may send on the coach's channel
+    if (msg.ch === 'c' && msg.evt) coachWire.push(msg.evt + ' ' + JSON.stringify(msg.payload));
     for (const p of pages) if (p !== from) await p.evaluate((m) => window.__relayDeliver(m), msg).catch(() => {});
   };
-  return { pages, relay };
+  return { pages, relay, coachWire };
 }
 async function livePage(browser, R, cfg, ctxOpts, cloud) {
   const context = await browser.newContext(ctxOpts || {});
@@ -183,7 +185,15 @@ test('lesson counter: two students — each counted by own moves, each sees only
   await C.screenshot({ path: 'test-results/lesson-counter-group-coach.png' });
   await B.screenshot({ path: 'test-results/lesson-counter-group-student-phone.png' });
 
-  // the coach reloads nothing, but Маша reconnects (leaves and joins again): her numbers come back
+  // privacy: the coach's channel carries no student's numbers, no names and no keys of students
+  expect(R.coachWire.some((w) => w.startsWith('av '))).toBe(true);
+  expect(R.coachWire.some((w) => w.startsWith('pz '))).toBe(true);
+  expect(R.coachWire.some((w) => w.startsWith('sc '))).toBe(false);
+  for (const w of R.coachWire) for (const bad of ['Петя', 'Маша']) expect(w).not.toContain(bad);
+  const keys = await Promise.all([A, B].map((p) => p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('st.lesson')))));
+  expect(keys[1]).toContain('st.lesson.me'); // Маша's own counter lives on her device only
+
+  // the coach reloads nothing, but Маша reconnects (leaves and joins again): her numbers come back from her device
   await B.locator('[data-live="leave"]').click();
   await join(B);
   await expect(B.locator('#livebar .lv-score')).toHaveText('Решено: 0 из 1 · с первой попытки: 0');

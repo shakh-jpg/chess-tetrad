@@ -83,6 +83,7 @@ export function createTally(saved) {
       if (!d || d.final) return false;
       d.final = true; d.how = how;
       d.hints = int(o && o.hints);
+      if (o && o.coach) d.coach = true; // a student's device learns it from the coach's 'pz'
       return true;
     },
     /** The whole lesson: {total, solved, first, students: [{n, solved, first, tried}]} (students who made a move) */
@@ -126,6 +127,11 @@ export function createTally(saved) {
         if (b) r.push([id, f ? 'clean' : s ? 'help' : 'fail', b.wrong, d.hints]);
       });
       return { t: total, s: ok, f: first, r: r };
+    },
+    /** Facts about a finished puzzle for everyone ('pz'): how, hints, the coach's help; null if not finished. @param {string} id */
+    finished: function (id) {
+      var d = docs[id];
+      return d && d.final ? { how: d.how, hints: d.hints, coach: d.coach } : null;
     },
     /** A short line about one puzzle for the record saved in «Уроки» ('' if it was not counted). @param {string} id */
     docNote: function (id) {
