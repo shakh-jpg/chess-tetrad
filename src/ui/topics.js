@@ -154,6 +154,12 @@ export function createTopics(ctx) {
     });
   }
 
+  // The topic has no room for all the chosen links (300 links / the cloud's size limit): say so.
+  function fullNote(t, added, asked) {
+    if (added >= asked || !M.linksFull(t)) return false;
+    ctx.toast('В теме «' + t.title + '» больше нет места: добавлено ' + added + ' из ' + asked + '. Разделите тему на две или уберите лишние привязки.', 'bad');
+    return true;
+  }
   // picker: puzzles and games of the coach's books (links)
   function pickItems(t) {
     var type = '', q = '', found = [], picked = {};
@@ -195,7 +201,7 @@ export function createTopics(ctx) {
       });
       var n = M.addLinks(data, t.id, links, now());
       save(); m.close(); render();
-      ctx.toast('Добавлено в тему: ' + countLabel(n, 'запись', 'записи', 'записей') + '.');
+      if (!fullNote(t, n, links.length)) ctx.toast('Добавлено в тему: ' + countLabel(n, 'запись', 'записи', 'записей') + '.');
     });
     m.onclose = function () { if (pv) pv.destroy(); };
     draw();
@@ -213,7 +219,7 @@ export function createTopics(ctx) {
       var links = Array.prototype.filter.call(m.el.querySelectorAll('[data-i]'), function (c) { return c.checked && !c.disabled; }).map(function (c) { var x = list[+c.getAttribute('data-i')]; return { k: 'sec', b: x.book.id, s: x.section, t: x.book.name }; });
       var n = M.addLinks(data, t.id, links, now());
       save(); m.close(); render();
-      if (n) ctx.toast('Добавлено наборов: ' + n + '.');
+      if (!fullNote(t, n, links.length) && n) ctx.toast('Добавлено наборов: ' + n + '.');
     });
   }
   function pickBooks(t) {
@@ -229,7 +235,7 @@ export function createTopics(ctx) {
       var links = Array.prototype.filter.call(m.el.querySelectorAll('[data-i]'), function (c) { return c.checked && !c.disabled; }).map(function (c) { var bk = list[+c.getAttribute('data-i')]; return { k: 'book', b: bk.id, t: bk.name }; });
       var n = M.addLinks(data, t.id, links, now());
       save(); m.close(); render();
-      if (n) ctx.toast('Книга привязана к теме.');
+      if (!fullNote(t, n, links.length) && n) ctx.toast('Книга привязана к теме.');
     });
     // the usual «Добавить → Книга»; the book that appears is linked when the coach comes back to «Темы»
     m.el.querySelector('#tp-upload').addEventListener('click', function () {

@@ -3,6 +3,10 @@
 -- Кавычки оставьте. Пример: select set_config('tetrad.admin_email', 'name@example.com', false);
 -- Если почту не вписать, всё остальное всё равно установится, только приглашения тренеров
 -- будут недоступны (их можно включить позже: вписать почту и выполнить блок ещё раз).
+-- ШАГ 2. Supabase покажет предупреждение «potential destructive operation» (в блоке есть
+-- drop policy / alter table) — это нормально: нажмите «Run this query». Данные не удаляются.
+-- ШАГ 3. Проверьте: Supabase → Authentication → Sign In / Providers → Email → «Confirm email»
+-- включено (без подтверждения почты ни приглашение, ни вход тренера не сработают).
 select set_config('tetrad.admin_email', 'ВПИШИТЕ_СВОЮ_ПОЧТУ', false);
 -- =====================================================================================
 --
@@ -16,7 +20,9 @@ select set_config('tetrad.admin_email', 'ВПИШИТЕ_СВОЮ_ПОЧТУ', fa
 --    here (they stay on the coach's device). The coach reads own rows only; writes only through
 --    push_topics() (last change wins: changed_at = the device's time of the change; a deleted topic
 --    is kept as a row with deleted = true so other devices delete it too).
---    Limits: 500 live topics and 3000 rows per coach, 300 links per topic, 600 rows per call.
+--    Limits: 500 live topics and 3000 rows per coach, 300 links per topic (128 KB at most), 600 rows
+--    per call. A row over a limit is skipped and named in the answer (too_big / limit); the other rows
+--    of the same call are saved.
 -- 2. sets.topic: the topic name of an assigned set (null for older sets). The student reads it with
 --    the set (existing RLS: only own assigned sets).
 -- 3. Coach invitations. app_admins: the administrator's e-mail (step 1). The administrator creates a
@@ -28,8 +34,10 @@ select set_config('tetrad.admin_email', 'ВПИШИТЕ_СВОЮ_ПОЧТУ', fa
 --    an unused one. The administrator does NOT get access to other coaches' students: there is no
 --    function or policy for that. The old way (coach_allowlist + become_coach) still works.
 --    app_admins, coach_invites, coach_invite_attempts: no API access (RLS on, no policies, no grants).
--- 4. Isolation fix: become_coach() refuses a session that is already a student's device (an e-mail
---    user who joined with a student's code must not become a coach with that student attached).
+-- 4. become_coach() (the old way through coach_allowlist): refuses a session that is already a
+--    student's device (an e-mail user who joined with a student's code must not become a coach with
+--    that student attached) and, for a NEW coach, an unconfirmed e-mail (as the invitations do).
+--    A user who is a coach already keeps working (no new check for them).
 -- =====================================================================================
 
 create extension if not exists pgcrypto with schema extensions;
@@ -93,6 +101,8 @@ declare
   v_title text;
   v_exists boolean;
   v_live boolean;
+  v_links jsonb;
+  v_big jsonb := '[]'::jsonb;
 begin
   if not public.is_coach() then return jsonb_build_object('ok', false, 'error', 'not_a_coach'); end if;
   if jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) > 600 then
@@ -112,6 +122,11 @@ begin
     if not v_del and v_title = '' then v_skipped := v_skipped + 1; continue; end if;
     select true, not t.deleted into v_exists, v_live from public.coach_topics t where t.coach_id = auth.uid() and t.id = v_id;
     v_exists := coalesce(v_exists, false);
+    -- links over the size limit: this row is skipped (the whole call must not fail on one big topic)
+    v_links := case when v_del then '[]'::jsonb else public._topic_links(r -> 'links') end;
+    if pg_column_size(v_links) > 131072 then
+      v_big := v_big || to_jsonb(v_id); v_skipped := v_skipped + 1; continue;
+    end if;
     -- a new live topic: within the limits
     if not v_del and not coalesce(v_live, false)
        and (select count(*) from public.coach_topics t where t.coach_id = auth.uid() and not t.deleted) >= 500 then
@@ -126,8 +141,7 @@ begin
             case when v_del then '' else v_title end,
             case when v_del then '' else left(btrim(regexp_replace(coalesce(r ->> 'note', ''), '[[:cntrl:]]', ' ', 'g')), 200) end,
             case when coalesce(r ->> 'tpl', '') ~ '^[A-Za-z0-9_-]{1,64}$' then r ->> 'tpl' end,
-            case when v_del then '[]'::jsonb else public._topic_links(r -> 'links') end,
-            v_del, v_at, now())
+            v_links, v_del, v_at, now())
     on conflict (coach_id, id) do update
       set level = excluded.level, section = excluded.section, position = excluded.position, title = excluded.title,
           note = excluded.note, tpl = excluded.tpl, links = excluded.links, deleted = excluded.deleted,
@@ -136,7 +150,7 @@ begin
     get diagnostics v_n = row_count;
     if v_n = 0 then v_skipped := v_skipped + 1; else v_saved := v_saved + 1; end if;
   end loop;
-  return jsonb_build_object('ok', true, 'saved', v_saved, 'skipped', v_skipped, 'limit', v_limit);
+  return jsonb_build_object('ok', true, 'saved', v_saved, 'skipped', v_skipped, 'limit', v_limit, 'too_big', v_big);
 end $$;
 
 -- ------------------------------------------------------------------ 2. sets.topic
@@ -293,7 +307,7 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
--- ------------------------------------------------------------------ 4. become_coach (old way, unchanged + one check)
+-- ------------------------------------------------------------------ 4. become_coach (old way + two checks for a new coach)
 create or replace function public.become_coach(p_display_name text default null) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -306,8 +320,13 @@ begin
   if not exists (select 1 from public.coach_allowlist a where a.email = v_email) then
     return jsonb_build_object('ok', false, 'error', 'not_allowed');
   end if;
-  if not public.is_coach() and public.my_student_id() is not null then
-    return jsonb_build_object('ok', false, 'error', 'student_cannot_coach');
+  if not public.is_coach() then
+    if public.my_student_id() is not null then
+      return jsonb_build_object('ok', false, 'error', 'student_cannot_coach');
+    end if;
+    if not exists (select 1 from auth.users u where u.id = auth.uid() and u.email_confirmed_at is not null) then
+      return jsonb_build_object('ok', false, 'error', 'email_not_confirmed');
+    end if;
   end if;
   insert into public.coaches (user_id, display_name) values (auth.uid(), coalesce(left(v_name, 60), 'Тренер'))
   on conflict (user_id) do update set display_name = coalesce(left(v_name, 60), public.coaches.display_name);

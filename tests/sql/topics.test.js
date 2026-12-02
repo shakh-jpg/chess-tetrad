@@ -59,7 +59,7 @@ beforeAll(async () => {
 describe('coach_topics: own rows, last change wins', () => {
   it('a coach pushes topics and reads only own ones; a student and a stranger read nothing', async () => {
     expect(await push(U.admin, [topic({ links: [{ k: 'item', b: 'bk1', i: 'it1', t: 'Задача 1' }, { k: 'sec', b: 'bk1', s: 'Глава 2', extra: 'x' }, { k: 'book', b: 'bk1', t: 'Книга' }, { k: 'evil', b: 'x' }, 'str'] })]))
-      .toEqual({ ok: true, saved: 1, skipped: 0, limit: false });
+      .toEqual({ ok: true, saved: 1, skipped: 0, limit: false, too_big: [] });
     expect(await push(U.coach2, [topic({ title: 'Чужая', changed_at: 5 })])).toMatchObject({ ok: true, saved: 1 });
     const mine = await rows(U.admin, 'select id, title, links, deleted, changed_at from public.coach_topics');
     expect(mine).toHaveLength(1);
@@ -89,7 +89,7 @@ describe('coach_topics: own rows, last change wins', () => {
   });
   it('bad rows are skipped, the good ones in the same call are saved', async () => {
     const r = await push(U.admin, [topic({ id: 'bad id!' }), topic({ id: 'x2', level: 'gm' }), topic({ id: 'x3', changed_at: -1 }), topic({ id: 'x4', title: '  ' }), 'str', topic({ id: 'ok-2', changed_at: 1 })]);
-    expect(r).toEqual({ ok: true, saved: 1, skipped: 5, limit: false });
+    expect(r).toEqual({ ok: true, saved: 1, skipped: 5, limit: false, too_big: [] });
     expect(await push(U.admin, { not: 'array' })).toEqual({ ok: false, error: 'bad_rows' });
     expect(await push(U.admin, Array.from({ length: 601 }, (_, i) => topic({ id: 'm' + i })))).toEqual({ ok: false, error: 'bad_rows' });
   });
@@ -104,6 +104,14 @@ describe('coach_topics: own rows, last change wins', () => {
     // a deletion is still accepted at the limit, and frees a place
     expect(await push(U.coach2, [{ id: 'n0', level: 'novice', section: 'tactics', deleted: true, changed_at: 20 }])).toMatchObject({ saved: 1 });
     expect(await push(U.coach2, [topic({ id: 'fresh', changed_at: 20 })])).toMatchObject({ saved: 1, limit: false });
+  });
+  it('a topic whose links are over 128 KB is skipped and named; the other topics of the call are saved', async () => {
+    const big = Array.from({ length: 300 }, (_, i) => ({ k: 'sec', b: 'b'.repeat(100), s: 'Раздел ' + 'ж'.repeat(280) + i, t: 'Т'.repeat(120) }));
+    const r = await push(U.admin, [topic({ id: 'small1', changed_at: 7 }), topic({ id: 'huge', links: big, changed_at: 7 }), topic({ id: 'small2', changed_at: 7 })]);
+    expect(r).toEqual({ ok: true, saved: 2, skipped: 1, limit: false, too_big: ['huge'] });
+    expect((await rows(U.admin, "select id from public.coach_topics where id in ('small1', 'huge', 'small2') order by id")).map((x) => x.id)).toEqual(['small1', 'small2']);
+    // the same topic with fewer links fits
+    expect(await push(U.admin, [topic({ id: 'huge', links: big.slice(0, 100), changed_at: 8 })])).toMatchObject({ saved: 1, too_big: [] });
   });
   it('coach A cannot touch coach B\'s topic with the same id (the key is coach + id)', async () => {
     await push(U.coach2, [{ id: 'n1', level: 'novice', section: 'tactics', deleted: true, changed_at: 20 }, topic({ id: 'shared', title: 'B', changed_at: 10 })]);
@@ -211,6 +219,15 @@ describe('coach invitations', () => {
     let last;
     for (let i = 0; i < 21; i++) last = await rpc(U.admin, 'admin_create_coach_invite', {});
     expect(last).toEqual({ ok: false, error: 'too_many' });
+  });
+  it('the old way needs a confirmed e-mail for a NEW coach; a coach already there keeps working', async () => {
+    await db.exec("insert into public.coach_allowlist (email) values ('unconf@example.com')");
+    expect(await rpc(U.unconfirmed, 'become_coach', {})).toEqual({ ok: false, error: 'email_not_confirmed' });
+    expect(await rpc(U.unconfirmed, 'is_coach', {})).toBe(false);
+    // a coach whose address is not marked confirmed (e.g. registered before the check): still signs in
+    await db.query('update auth.users set email_confirmed_at = null where id = $1', [U.coach2.sub]);
+    expect(await rpc(U.coach2, 'become_coach', { p_display_name: 'Второй' })).toEqual({ ok: true });
+    await db.query('update auth.users set email_confirmed_at = now() where id = $1', [U.coach2.sub]);
   });
   it('the old way through coach_allowlist still works', async () => {
     await db.exec("insert into public.coach_allowlist (email) values ('late@example.com')");

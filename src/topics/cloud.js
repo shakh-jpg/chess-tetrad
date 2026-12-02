@@ -15,12 +15,14 @@ import { cleanLinks } from './model.js';
  * }} o
  */
 export function createTopicsCloud(o) {
-  var running = null, again = false, timer = null, state = 'off';
+  var running = null, again = false, timer = null, state = 'off', tooBig = [];
   var online = o.online || function () { return typeof navigator === 'undefined' || navigator.onLine !== false; };
 
   function line(data) {
     if (state === 'off') return '';
     if (state === 'nosql') return 'Темы хранятся только на этом устройстве: облако для тем ещё не включено.';
+    var big = tooBig.map(function (id) { var t = data.topics.filter(function (/** @type {any} */ x) { return x.id === id; })[0]; return t ? '«' + t.title + '»' : ''; }).filter(Boolean);
+    if (big.length) return 'Не помещается в облако (слишком много привязок): ' + big.join(', ') + '. Уберите часть привязок или разделите тему; остальные темы сохранены.';
     var n = pendingCount(data);
     if (state === 'error' || state === 'offline') return n ? 'Нет связи с облаком: изменений ждут отправки — ' + n + '.' : 'Нет связи с облаком.';
     return n ? 'Облако: отправляю изменения (' + n + ')…' : 'Облако: темы сохранены и есть на других ваших устройствах.';
@@ -41,12 +43,16 @@ export function createTopicsCloud(o) {
       if (rows === null) { state = 'nosql'; o.topics.setCloud(line(data)); return state; }
       var changed = mergeRows(data, rows, cleanLinks);
       var out = rowsToPush(data);
+      tooBig = [];
       for (var i = 0; i < out.length; i += 500) {
         var part = out.slice(i, i + 500);
         var r = await api.pushTopics(part);
         if (r === null) { state = 'nosql'; break; }
         if (!r || !r.ok) throw new Error((r && r.error) || 'push_topics');
-        ackPushed(data, part);
+        // rows the cloud did not take because of the size: stay to be sent, the coach is told
+        var big = Array.isArray(r.too_big) ? r.too_big : [];
+        tooBig = tooBig.concat(big);
+        ackPushed(data, part.filter(function (x) { return big.indexOf(x.id) < 0; }));
       }
       if (state !== 'nosql') state = 'ok';
       await o.topics.persist();
@@ -75,6 +81,6 @@ export function createTopicsCloud(o) {
     if (timer) clearTimeout(timer);
     timer = setTimeout(function () { timer = null; sync(); }, o.delay == null ? 2000 : o.delay);
   }
-  function stop() { if (timer) clearTimeout(timer); timer = null; state = 'off'; o.topics.setCloud(''); }
+  function stop() { if (timer) clearTimeout(timer); timer = null; state = 'off'; tooBig = []; o.topics.setCloud(''); }
   return { sync: sync, soon: soon, stop: stop, state: function () { return state; } };
 }

@@ -322,3 +322,43 @@ describe('API before and after the 20261203 migration', () => {
     await expect(bad.pushTopics([])).rejects.toThrow(/JWT/);
   });
 });
+
+describe('links over the cloud\'s size limit', () => {
+  const bigLink = (i) => ({ k: 'sec', b: 'b'.repeat(100), s: 'Раздел ' + 'ж'.repeat(280) + i, t: 'Т'.repeat(120) });
+  it('a topic does not grow over the limit: the rest is not added and the topic says it is full', () => {
+    const d = M.fromTemplate(T);
+    const n = M.addLinks(d, first, Array.from({ length: 300 }, (_, i) => bigLink(i)), T + 1);
+    const t = d.topics.find((x) => x.id === first);
+    expect(n).toBeGreaterThan(50);
+    expect(n).toBeLessThan(300);
+    expect(M.linksBytes(t.links)).toBeLessThanOrEqual(M.LINKS_MAX_BYTES);
+    expect(M.linksFull(t)).toBe(true);
+    expect(M.addLinks(d, first, [bigLink(999)], T + 2)).toBe(0);
+    // small links still fit into an ordinary topic
+    expect(M.addLinks(d, TPL[1].id, [{ k: 'item', b: 'b1', i: 'i1', t: 'Вилка' }], T + 3)).toBe(1);
+    expect(M.linksFull(d.topics.find((x) => x.id === TPL[1].id))).toBe(false);
+    // from the cloud / a file: cut to the same size
+    expect(M.linksBytes(M.cleanLinks(Array.from({ length: 300 }, (_, i) => bigLink(i))))).toBeLessThanOrEqual(M.LINKS_MAX_BYTES);
+  });
+  it('the cloud refuses one topic (too_big): the others are saved, that one waits and the coach is told', async () => {
+    const api = server();
+    const push = api.pushTopics;
+    api.pushTopics = async (list) => {
+      const r = await push(list.filter((x) => x.id !== first));
+      return { ...r, skipped: r.skipped + (list.some((x) => x.id === first) ? 1 : 0), too_big: list.some((x) => x.id === first) ? [first] : [] };
+    };
+    const A = device(api);
+    M.editTopic(A.data, first, { title: 'Огромная' }, T + 1);
+    M.editTopic(A.data, TPL[1].id, { title: 'Обычная' }, T + 2);
+    expect(await A.cloud.sync()).toBe('ok');
+    expect(api.rows.has(TPL[1].id)).toBe(true);
+    expect(Object.keys(A.data.dirty)).toEqual([first]);
+    expect(A.line).toMatch(/Не помещается в облако.*«Огромная»/);
+    // the coach removes links: the next round sends it, the line is calm again
+    api.pushTopics = push;
+    M.editTopic(A.data, first, { note: 'меньше' }, T + 3);
+    await A.cloud.sync();
+    expect(pendingCount(A.data)).toBe(0);
+    expect(A.line).toMatch(/сохранены/);
+  });
+});

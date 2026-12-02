@@ -20,6 +20,17 @@ import { LEVELS, SECTIONS, templateTopics } from './template.js';
 
 export var RECORD_ID = '__topics';
 var MAX_TOPICS = 500, MAX_LINKS = 300;
+// The cloud keeps at most 128 KB of links per topic (coach_topics_links_check). The app stops well
+// before it (JSON text in UTF-8; the stored jsonb is about the same size).
+export var LINKS_MAX_BYTES = 96 * 1024;
+/** Size of the links as UTF-8 JSON. @param {any[]} links */
+export function linksBytes(links) {
+  var s = JSON.stringify(links || []), n = 0;
+  for (var i = 0; i < s.length; i++) { var c = s.charCodeAt(i); n += c < 0x80 ? 1 : c < 0x800 ? 2 : (c >= 0xd800 && c < 0xdc00) ? 2 : 3; }
+  return n;
+}
+/** No more links fit into this topic (count or size). @param {any} topic */
+export function linksFull(topic) { return topic.links.length >= MAX_LINKS || linksBytes(topic.links) > LINKS_MAX_BYTES - 1024; }
 var LEVEL_IDS = LEVELS.map(function (l) { return l.id; }), SECTION_IDS = SECTIONS.map(function (s) { return s.id; });
 
 /** @param {unknown} v @param {number} max */
@@ -239,11 +250,13 @@ export function resetTemplate(data, now) {
 export function addLinks(data, id, links, now) {
   var t = find(data, id);
   if (!t) return 0;
-  var have = {}, n = 0;
+  var have = {}, n = 0, size = linksBytes(t.links);
   t.links.forEach(function (l) { have[linkKey(l)] = true; });
   (links || []).forEach(function (l) {
     var c = cleanLink(l); if (!c || have[linkKey(c)] || t.links.length >= MAX_LINKS) return;
-    have[linkKey(c)] = true; t.links.push(c); n++;
+    var add = linksBytes([c]) - 1; // one more element: its JSON and a comma
+    if (size + add > LINKS_MAX_BYTES) return; // the topic is full: the rest is not added (the screen says so)
+    have[linkKey(c)] = true; t.links.push(c); n++; size += add;
   });
   if (n) { mark(data, t, now); touched(data, now); }
   return n;
@@ -336,10 +349,12 @@ export function linkCounts(topic) {
 
 /** Links from outside (the cloud): checked, without duplicates, at most 300. @param {any[]} list */
 export function cleanLinks(list) {
-  var out = [], seen = {};
+  var out = [], seen = {}, size = 2;
   (Array.isArray(list) ? list : []).slice(0, MAX_LINKS).forEach(function (l) {
     var c = cleanLink(l); if (!c) return;
-    var k = linkKey(c); if (seen[k]) return; seen[k] = true; out.push(c);
+    var k = linkKey(c); if (seen[k]) return;
+    var add = linksBytes([c]) - 1; if (size + add > LINKS_MAX_BYTES) return;
+    seen[k] = true; out.push(c); size += add;
   });
   return out;
 }
