@@ -8,7 +8,9 @@
 //     order on screen: the array order (kept sorted by level, section, pos);
 //     upd: the time of the last change of this topic on any device (ms; 0 = the untouched template);
 //   gone: deleted topics (the time of the deletion), so other devices delete them too;
-//   dirty: topics / deletions not sent to the cloud yet (topics/sync.js).
+//   dirty: topics / deletions not sent to the cloud yet (topics/sync.js);
+//   owner: the coach account (user id) the record belongs to, set at the first sync. Another coach
+//   signing in on this device gets their own record; the previous one is kept as '__topics-<owner>'.
 //   Link:  { k: 'item', b: bookId, i: itemId, t? }   — one puzzle or game of the notebook (a reference, not a copy)
 //          { k: 'sec',  b: bookId, s: section, t? }  — a set: a section of a book (all its items)
 //          { k: 'book', b: bookId, t? }              — a book the topic is studied from (stays with the coach)
@@ -116,7 +118,11 @@ export function load(rec, now) {
       if (rec.dirty && rec.dirty[id]) dirty[id] = true;
     });
   }
-  return sortTopics({ id: RECORD_ID, v: 1, updated: Number(rec.updated) || now, topics: topics, gone: gone, dirty: dirty });
+  /** @type {any} */
+  var out = sortTopics({ id: RECORD_ID, v: 1, updated: Number(rec.updated) || now, topics: topics, gone: gone, dirty: dirty });
+  // the coach account these topics belong to (set at the first sync; another coach on this device gets their own)
+  if (typeof rec.owner === 'string' && rec.owner && rec.owner.length <= 64) out.owner = rec.owner;
+  return out;
 }
 
 /** @param {any} l */

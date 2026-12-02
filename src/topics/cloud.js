@@ -8,7 +8,7 @@ import { cleanLinks } from './model.js';
 
 /**
  * @param {{
- *   topics: {data: () => Promise<any>, persist: () => any, redraw: () => void, setCloud: (t: string) => void},
+ *   topics: {data: () => Promise<any>, persist: () => any, redraw: () => void, setCloud: (t: string) => void, useOwner?: (uid: string) => Promise<boolean>},
  *   api: () => any,               // the cloud API while a coach is signed in, else null
  *   online?: () => boolean,
  *   delay?: number
@@ -32,6 +32,11 @@ export function createTopicsCloud(o) {
     var data = await o.topics.data();
     if (!online()) { state = 'offline'; o.topics.setCloud(line(data)); return state; }
     try {
+      // whose topics: another coach signed in on this device gets their own record
+      if (o.topics.useOwner && api.session) {
+        var s = await api.session();
+        if (s && s.user && s.user.id && await o.topics.useOwner(s.user.id)) data = await o.topics.data();
+      }
       var rows = await api.fetchTopics();
       if (rows === null) { state = 'nosql'; o.topics.setCloud(line(data)); return state; }
       var changed = mergeRows(data, rows, cleanLinks);
@@ -65,6 +70,8 @@ export function createTopicsCloud(o) {
   /** After a local change: a round in a moment (many quick changes → one round). */
   function soon() {
     if (!o.api()) return;
+    // the line shows at once that something waits («отправляю…»), not the state of the last round
+    if (state === 'ok') o.topics.data().then(function (d) { if (state === 'ok') o.topics.setCloud(line(d)); });
     if (timer) clearTimeout(timer);
     timer = setTimeout(function () { timer = null; sync(); }, o.delay == null ? 2000 : o.delay);
   }

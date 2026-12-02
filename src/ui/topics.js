@@ -284,7 +284,7 @@ export function createTopics(ctx) {
     if (a === 'assign') {
       var bk = M.assignBook(t, S.books);
       if (!bk) { ctx.toast('Сначала привяжите к теме задачи или набор.'); return; }
-      if (!ctx.assign) { ctx.toast('Назначать ученикам можно после входа тренера в облако («Профиль → Аккаунт»). В прототипе без облака эта кнопка только показывает, что уйдёт: ' + countLabel(bk.items.length, 'запись', 'записи', 'записей') + '.'); return; }
+      if (!ctx.assign) { ctx.toast('Назначать ученикам можно после входа тренера в облако («Профиль → Аккаунт»). Сейчас ушло бы: ' + countLabel(bk.items.length, 'запись', 'записи', 'записей') + '.'); return; }
       ctx.assign(bk, t.title);
     }
   }
@@ -303,6 +303,23 @@ export function createTopics(ctx) {
     _data: function () { return data; },
     // for topics/cloud.js: the record (loaded on demand), saving it without a new upload, a redraw
     data: ensure,
+    // the coach account of this device (topics/cloud.js, before every round). The first coach takes
+    // the local topics (the one-time upload); another coach gets their own record and the previous
+    // one is kept on the device as '__topics-<owner>' (back when that coach signs in again).
+    useOwner: async function (uid) {
+      await ensure();
+      if (!uid || data.owner === uid) return false;
+      if (!data.owner) { data.owner = uid; await persist(); return false; }
+      var keep = JSON.parse(JSON.stringify(data));
+      keep.id = M.RECORD_ID + '-' + data.owner;
+      await ctx.Store.put(keep);
+      var mine = await ctx.Store.get(M.RECORD_ID + '-' + uid);
+      data = mine ? M.load(Object.assign({}, mine, { id: M.RECORD_ID }), now()) : M.fromTemplate(now());
+      data.owner = uid; sel = null;
+      await persist();
+      if (ctx.nav.section && ctx.nav.section() === 'topics') render();
+      return true;
+    },
     // «Данные»: the record for the library copy (null when this device never opened «Темы»)
     exportRecord: async function () {
       var rec = data || await ctx.Store.get(M.RECORD_ID);

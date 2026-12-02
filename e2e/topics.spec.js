@@ -191,7 +191,7 @@ test('coach with the cloud: «Назначить ученику» from a topic u
   const errors = await openApp(page);
   await page.evaluate(() => {
     const a = window.__tetradCloudTest.api, log = window.__cloudLog;
-    a.createSetAndAssign = async (coachId, set, sids) => { log.push(['assign', set.title, set.source, set.rows.length, set.rows.map((r) => r.kind), sids]); return 'set-new'; };
+    a.createSetAndAssign = async (coachId, set, sids) => { log.push(['assign', set.title, set.source, set.rows.length, set.rows.map((r) => r.kind), sids, set.topic]); return 'set-new'; };
   });
   await expect(page.locator('.secnav-i[data-sec="topics"]')).toBeVisible();
   await goTopics(page);
@@ -211,6 +211,6 @@ test('coach with the cloud: «Назначить ученику» from a topic u
   await expect(page.locator('#toast')).toContainText('Назначено: 2 записи');
   await expect(dlg).toHaveCount(0);
   const log = await page.evaluate(() => window.__cloudLog.filter((x) => x[0] === 'assign'));
-  expect(log).toEqual([['assign', 'Мат на последней горизонтали', 'Пример (можно удалить)', 2, ['puzzle', 'puzzle'], ['s1']]]);
+  expect(log).toEqual([['assign', 'Мат на последней горизонтали', 'Пример (можно удалить)', 2, ['puzzle', 'puzzle'], ['s1'], 'Мат на последней горизонтали']]);
   expect(errors).toEqual([]);
 });

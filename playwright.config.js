@@ -6,7 +6,8 @@
 //   npm run e2e:webkit
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = 4174;
+// E2E_PORT: another port when 4174 is busy (e.g. a second working copy runs its tests)
+const PORT = Number(process.env.E2E_PORT) || 4174;
 export default defineConfig({
   testDir: 'e2e',
   timeout: 60000,
