@@ -38,6 +38,7 @@ function pageAll(client, table, cols, orders) {
 }
 
 // the students' games in the coach's overview (without the moves)
+var TOPIC_COLS = 'id, level, section, position, title, note, tpl, links, deleted, changed_at';
 var GAME_COLS = 'id, student_id, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at';
 
 export function createApi(client, opts) {
@@ -98,7 +99,11 @@ export function createApi(client, opts) {
       var row = { coach_id: coachId, title: set.title, source: set.source };
       // allow_solution comes with the 20261118 migration; it is sent only when the coach ticks it
       if (set.allowSolution) row.allow_solution = true;
-      var created = unwrap(await client.from('sets').insert(row).select('id').single());
+      // topic (the name of a «Темы» topic) comes with the 20261203 migration: without it the set is created without the name
+      if (set.topic) row.topic = String(set.topic).slice(0, 120);
+      var res = await client.from('sets').insert(row).select('id').single();
+      if (res.error && row.topic && /topic/.test(res.error.message || '')) { delete row.topic; res = await client.from('sets').insert(row).select('id').single(); }
+      var created = unwrap(res);
       var setId = created.id;
       if (set.rows.length) unwrap(await client.from('set_items').insert(set.rows.map(function (r) { return Object.assign({ set_id: setId }, r); })));
       if (studentIds.length) unwrap(await client.from('assignments').insert(studentIds.map(function (sid) { return { set_id: setId, student_id: sid }; })));
@@ -153,24 +158,27 @@ export function createApi(client, opts) {
       var page = function (table, cols, orders) { return pageAll(client, table, cols, orders); };
       var optional = async function (table, cols, fallbackCols, orders) {
         var r = await page(table, cols, orders);
-        if (r.error && fallbackCols && /consent_at|has_password|allow_solution|source|engine_level/.test(r.error.message || '')) r = await page(table, fallbackCols, orders);
+        if (r.error && fallbackCols && /consent_at|has_password|allow_solution|source|engine_level|topic/.test(r.error.message || '')) r = await page(table, fallbackCols, orders);
+        if (r.error && fallbackCols && /allow_solution/.test(r.error.message || '') && table === 'sets') r = await page(table, 'id, title, source, created_at', orders);
         if (r.error && isMissing(r.error, table)) return [];
         return unwrap(r);
       };
       var r = await Promise.all([
         page('coaches', 'display_name', ['user_id']),
         optional('students', 'id, nick, created_at, bound_at, last_seen_at, has_password, consent_at', 'id, nick, created_at, bound_at, last_seen_at', ['created_at', 'id']),
-        optional('sets', 'id, title, source, created_at, allow_solution', 'id, title, source, created_at', ['created_at', 'id']),
+        optional('sets', 'id, title, source, created_at, allow_solution, topic', 'id, title, source, created_at, allow_solution', ['created_at', 'id']),
         page('set_items', 'id, set_id, position, kind, title, start_fen, movetext, created_at', ['set_id', 'position', 'id']),
         page('assignments', 'set_id, student_id, assigned_at', ['set_id', 'student_id']),
         page('progress', 'student_id, item_id, n, ok, clean, fail, box, last_at, due_at, res, updated_at', ['student_id', 'item_id']),
         optional('attempts', 'id, student_id, item_id, result, mistakes, hints, seconds, at', null, ['at', 'id']),
         optional('lessons', 'id, students, status, started_at, ended_at', null, ['started_at', 'id']),
         optional('student_games', 'id, student_id, start_fen, movetext, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at, source, engine_level',
-          'id, student_id, start_fen, movetext, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at', ['created_at', 'id'])
+          'id, student_id, start_fen, movetext, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at', ['created_at', 'id']),
+        // «Темы» (20261203): titles, notes and links (ids and names) only
+        optional('coach_topics', TOPIC_COLS, null, ['id'])
       ]);
       var coach = unwrap(r[0]);
-      return { coach: (coach && coach[0]) || {}, students: r[1], sets: r[2], items: unwrap(r[3]), assignments: unwrap(r[4]), progress: unwrap(r[5]), attempts: r[6], lessons: r[7], games: r[8] };
+      return { coach: (coach && coach[0]) || {}, students: r[1], sets: r[2], items: unwrap(r[3]), assignments: unwrap(r[4]), progress: unwrap(r[5]), attempts: r[6], lessons: r[7], games: r[8], topics: r[9] };
     },
 
     // ---- student ----
@@ -199,9 +207,11 @@ export function createApi(client, opts) {
     fetchAssigned: async function () {
       var items = 'set_items(id, position, kind, title, start_fen, movetext)';
       var r = await Promise.all([
-        client.from('sets').select('id, title, source, created_at, allow_solution, ' + items),
+        client.from('sets').select('id, title, source, created_at, allow_solution, topic, ' + items),
         client.from('progress').select('item_id, n, ok, clean, fail, box, last_at, due_at, res')
       ]);
+      // before the 20261203 migration there is no topic column (the set has no topic name)
+      if (r[0].error && /topic/.test(r[0].error.message || '')) r[0] = await client.from('sets').select('id, title, source, created_at, allow_solution, ' + items);
       // before the 20261118 migration there is no allow_solution column (the solution stays hidden)
       if (r[0].error && /allow_solution/.test(r[0].error.message || '')) r[0] = await client.from('sets').select('id, title, source, created_at, ' + items);
       return { sets: unwrap(r[0]) || [], progress: unwrap(r[1]) || [] };
@@ -210,6 +220,31 @@ export function createApi(client, opts) {
     pushAttempts: function (rows) { return rpc('push_attempts', { p_rows: rows }); },
     // the student's own recorded games: [{id, start_fen, movetext, opponent, event, result, color, played_on, updated_at}] or {id, deleted}
     pushGames: function (rows) { return rpc('push_student_games', { p_rows: rows }); },
+
+    // ---- «Темы» in the cloud (migration 20261203000001) ----
+    // All rows of the coach (live and deleted): null when the cloud has no such table yet.
+    fetchTopics: async function () {
+      var r = await pageAll(client, 'coach_topics', TOPIC_COLS, ['id']);
+      if (r.error && isMissing(r.error, 'coach_topics')) return null;
+      return unwrap(r) || [];
+    },
+    // {ok, saved, skipped, limit} | null when the cloud has no push_topics yet
+    pushTopics: async function (rows) {
+      try { return await rpc('push_topics', { p_rows: rows }); }
+      catch (e) { if (isMissing(e, 'push_topics')) return null; throw e; }
+    },
+
+    // ---- coach invitations (migration 20261203000001) ----
+    // false also when the cloud has no such function yet
+    isAdmin: async function () { try { return (await rpc('is_admin', {})) === true; } catch (e) { if (isMissing(e, 'is_admin')) return false; throw e; } },
+    adminCoaches: function () { return rpc('admin_coaches', {}); },
+    adminCreateInvite: function (note) { return rpc('admin_create_coach_invite', { p_note: note || null }); },
+    adminRevokeInvite: function (id) { return rpc('admin_revoke_coach_invite', { p_id: id }); },
+    // {ok, already?} | {ok: false, error}; error 'no_invites' when the cloud has no such function yet
+    acceptCoachInvite: async function (token, name) {
+      try { return await rpc('accept_coach_invite', { p_token: token, p_display_name: name || null }); }
+      catch (e) { if (isMissing(e, 'accept_coach_invite')) return { ok: false, error: 'no_invites' }; throw e; }
+    },
 
     // ---- online lesson (migration 20261118000001) ----
     startLesson: function (studentIds) { return rpc('start_lesson', { p_students: studentIds }); },

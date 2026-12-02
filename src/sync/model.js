@@ -57,6 +57,7 @@ export function setFromBook(book, items, opts) {
     title: clip(opts.title || book.name || 'Набор', 120) || 'Набор',
     source: clip(book.remote && book.remote.source ? book.remote.source : book.name, 200),
     allowSolution: !!opts.allowSolution,
+    topic: clip(opts.topic || '', 120),
     rows: items.map(function (it, i) { return itemToRow(it, i, opts); })
   };
 }
@@ -141,6 +142,9 @@ export function mergeRemoteSet(local, set, progressRows, now) {
     remote: { setId: set.id, source: set.source || '', allowSolution: set.allow_solution === true },
     items: items
   };
+  // «Темы»: the topic the coach assigned the set from (migration 20261203; absent before it)
+  var topic = clip(set.topic || '', 120);
+  if (topic) /** @type {any} */ (book.remote).topic = topic;
   return { book: book, toPush: toPush };
 }
 

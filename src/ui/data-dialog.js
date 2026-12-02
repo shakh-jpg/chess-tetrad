@@ -15,6 +15,9 @@ import { parseCloudBackup, backupSetsToBooks } from '../coach/backup.js';
 // { available(): boolean, html(): string, bind(root) }
 var cloudCopy = null;
 export function setCloudCopy(c) { cloudCopy = c; }
+// «Темы» in the library copy (registered by main.js): { get(): Promise<record|null>, restore(record|rows): Promise<number> }
+var topicsCopy = null;
+export function setTopicsCopy(c) { topicsCopy = c; }
 
 export function createDataDialog(ctx) {
   var renderAll = ctx.renderAll;
@@ -29,9 +32,9 @@ export function createDataDialog(ctx) {
   }
   // backup/PGN helpers: ui/backup.js (input from backup files is sanitized there)
   function exportBackup() {
-    var obj = makeBackup(S.books, Samples.exportAll());
-    return saveFile('shakhmatnaya-tetrad-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(obj), 'application/json')
-      .then(function () { lsSet('st.backupAt', Date.now()); });
+    return (topicsCopy ? topicsCopy.get().catch(function () { return null; }) : Promise.resolve(null)).then(function (topics) {
+      return saveFile('shakhmatnaya-tetrad-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(makeBackup(S.books, Samples.exportAll(), Date.now(), topics)), 'application/json');
+    }).then(function () { lsSet('st.backupAt', Date.now()); });
   }
   function importBackup(text) {
     var r = parseBackup(text);
@@ -39,8 +42,10 @@ export function createDataDialog(ctx) {
     if (r.err) {
       var c = /"app"\s*:\s*"shakhmatnaya-tetrad-cloud"/.test(String(text).slice(0, 400)) ? parseCloudBackup(text) : null;
       if (!c || !c.ok) return c ? { err: c.error } : r;
-      r = { books: backupSetsToBooks(c.backup, Date.now()), samples: null, skipped: 0 };
+      r = { books: backupSetsToBooks(c.backup, Date.now()), samples: null, skipped: 0, topics: c.backup.topics.length ? { rows: c.backup.topics } : null };
     }
+    // «Темы»: merged (the later change of every topic wins), never just replaced
+    var topicsP = r.topics && topicsCopy ? topicsCopy.restore(r.topics).catch(function () { return 0; }) : Promise.resolve(0);
     var add = 0, rep = 0;
     r.books.forEach(function (b) {
       var i = -1; S.books.forEach(function (x, k) { if (x.id === b.id) i = k; });
@@ -51,7 +56,7 @@ export function createDataDialog(ctx) {
     S.books.sort(function (a, b) { return (a.created || 0) - (b.created || 0); });
     if (!S.book || !S.books.some(function (x) { return x === S.book; })) S.book = S.books[0] || null;
     renderAll();
-    return { add: add, rep: rep, skipped: r.skipped };
+    return { add: add, rep: rep, skipped: r.skipped, topics: topicsP };
   }
   function openData() {
     // a coach's set with hidden solutions is not exported to PGN (it would show the solutions)
@@ -97,6 +102,7 @@ export function createDataDialog(ctx) {
         var r = importBackup(t);
         st.className = 'status ' + (r.err ? 'bad' : 'good');
         st.textContent = r.err || 'Загружено. Новых книг: ' + r.add + ', заменено: ' + r.rep + '.' + (r.skipped ? ' Пропущено записей с ошибками: ' + r.skipped + '.' : '');
+        if (!r.err && r.topics) r.topics.then(function (n) { if (n) st.textContent += ' Темы: обновлено ' + n + '.'; });
       });
     });
     $('#dt-pgn-book', m.el).addEventListener('click', function () {

@@ -26,6 +26,7 @@ import { playHooks } from '../play/play.js';
 
 import { STUDENT_GAMES_BOOK, studentDataBooks } from '../coach/local-data.js';
 import { attachPreview } from './preview.js';
+import { pendingInvite, clearInvite, openCoachesDialog } from './coach-invites.js';
 export { STUDENT_GAMES_BOOK };
 var RULES_URL = './rules.html'; // template page (public/rules.html), the coach edits the text
 
@@ -62,6 +63,38 @@ export function initAccount(ctx) {
     var sub = document.getElementById('pf-account-sub');
     if (sub) sub.textContent = role === 'coach' ? 'Вы тренер' + (sync.state.profile && sync.state.profile.display_name ? ': ' + sync.state.profile.display_name : '') + ' · облако' : role === 'student' ? 'Вы ученик' + (sync.state.profile && sync.state.profile.nick ? ': ' + sync.state.profile.nick : '') + ' · логин и пароль' : 'Вход тренера или ученика, облако';
     roleListeners.forEach(function (f) { try { f(role); } catch (e) { /* a listener must not break sync */ } });
+    showAdmin(role);
+  }
+  // «Профиль → Тренеры»: only for the administrator (migration 20261203; hidden before it)
+  var adminRow = document.getElementById('btn-coaches'), adminAsked = '';
+  function showAdmin(role) {
+    if (!adminRow) return;
+    if (role !== 'coach' || !api || !api.isAdmin) { adminRow.hidden = true; adminAsked = ''; return; }
+    var who = (sync && sync.state.profile && sync.state.profile.display_name) || 'coach';
+    if (adminAsked === who) return;
+    adminAsked = who;
+    api.isAdmin().then(function (yes) { adminRow.hidden = !(yes && nav.role() === 'coach'); }, function () { adminAsked = ''; });
+  }
+  if (adminRow) adminRow.addEventListener('click', function () { openCoachesDialog({ api: api, openModal: ctx.openModal, toast: ctx.toast, esc: esc, base: location.origin + location.pathname }); });
+
+  // A coach invitation (link #coach-invite=…, kept by coach-invites.js): spent after the e-mail sign-in.
+  // Returns null (no invitation), {ok: true} or {ok: false, error}.
+  async function useInvite() {
+    var tok = pendingInvite();
+    if (!tok) return null;
+    var r = await api.acceptCoachInvite(tok, null);
+    if (r && (r.ok || /^invite_|student_cannot_coach/.test(r.error || ''))) clearInvite();
+    return r;
+  }
+  // after a sign-in that happened outside the dialog (the e-mail confirmation link): a signed-in
+  // e-mail user who is not a coach yet uses the invitation
+  async function inviteAfterSignIn() {
+    if (!pendingInvite() || !sync || sync.state.role !== 'none') return;
+    var s = await api.session();
+    if (!s || !s.user || s.user.is_anonymous) return;
+    var r = await useInvite();
+    if (r && r.ok) { ctx.lsSet('st.cloud', true); await sync.refreshRole(); ctx.toast('Готово: вы тренер. Добавьте учеников в разделе «Ученики».'); }
+    else if (r && r.error !== 'email_not_confirmed') ctx.toast(errorText(r.error), 'bad');
   }
 
   function putBook(book) {
@@ -104,7 +137,7 @@ export function initAccount(ctx) {
     if (!ctx.lsGet('st.cloud', false) || !navigator.onLine) return;
     if (!force && Date.now() - lastAuto < 60000) return;
     lastAuto = Date.now();
-    try { await ensure(); await sync.syncNow(); } catch (e) { /* offline or not configured: stay local */ }
+    try { await ensure(); await sync.syncNow(); await inviteAfterSignIn(); } catch (e) { /* offline or not configured: stay local */ }
   }
 
   // ---------------------------------------------------------------- «Аккаунт» dialog
@@ -139,6 +172,7 @@ export function initAccount(ctx) {
       '<button class="btn primary" id="acc-login-go">Войти</button><p id="acc-login-st" class="status"></p>' +
       '<p class="hint-note">Забыли пароль? Попросите у тренера новый код, войдите по нему и придумайте новый пароль.</p></div></section>' +
       '<section class="acc-card"><h4>Я тренер</h4>' +
+      (pendingInvite() ? '<p class="status good" id="acc-invited">Вас пригласили тренером. Зарегистрируйтесь по почте (или войдите, если уже регистрировались) — после входа вы станете тренером.</p>' : '') +
       '<label class="fld">Почта<input id="acc-email" type="email" autocomplete="username"></label>' +
       '<label class="fld">Пароль<input id="acc-pass" type="password" autocomplete="current-password"></label>' +
       '<div class="seg wrap"><button class="btn primary" id="acc-in">Войти</button><button class="btn" id="acc-up">Зарегистрироваться</button><button class="btn" id="acc-link">Ссылка на почту</button></div>' +
@@ -179,8 +213,10 @@ export function initAccount(ctx) {
     var est = body.querySelector('#acc-coach-st');
     function creds() { return { email: body.querySelector('#acc-email').value.trim(), pass: body.querySelector('#acc-pass').value }; }
     async function afterCoachLogin() {
-      var r = await api.becomeCoach(null);
-      if (!r || !r.ok) { status(est, 'bad', errorText(r && r.error)); return; }
+      // an invitation first; without it (or if it did not work) the old way: the allowlist
+      var inv = await useInvite();
+      var r = inv && inv.ok ? inv : await api.becomeCoach(null);
+      if (!r || !r.ok) { status(est, 'bad', errorText(inv && !inv.ok && inv.error !== 'no_invites' ? inv.error : r && r.error)); return; }
       ctx.lsSet('st.cloud', true);
       await sync.refreshRole();
       renderCoachAccount(m, body);
@@ -196,7 +232,7 @@ export function initAccount(ctx) {
       try {
         var d = await api.coachSignUp(c.email, c.pass);
         if (d && d.session) await afterCoachLogin();
-        else status(est, 'good', 'Письмо отправлено. Подтвердите почту по ссылке и войдите.');
+        else status(est, 'good', 'Письмо отправлено. Подтвердите почту по ссылке' + (pendingInvite() ? ' (откройте её в этом же браузере)' : '') + ' и войдите.');
       } catch (e) { status(est, 'bad', errMsg(e)); }
     });
     body.querySelector('#acc-link').addEventListener('click', async function () {
@@ -573,7 +609,7 @@ export function initAccount(ctx) {
       var items = Array.prototype.filter.call(panel.querySelectorAll('[data-i]'), function (c) { return c.checked; }).map(function (c) { return book.items[+c.getAttribute('data-i')]; });
       var sids = Array.prototype.filter.call(panel.querySelectorAll('[data-s]'), function (c) { return c.checked; }).map(function (c) { return c.getAttribute('data-s'); });
       if (!items.length || !sids.length) { status(st, 'bad', 'Выберите задачи и хотя бы одного ученика.'); return; }
-      var set = setFromBook(book, items, { title: panel.querySelector('#as-title').value, includeComments: panel.querySelector('#as-cm').checked, allowSolution: panel.querySelector('#as-sol').checked });
+      var set = setFromBook(book, items, { title: panel.querySelector('#as-title').value, includeComments: panel.querySelector('#as-cm').checked, allowSolution: panel.querySelector('#as-sol').checked, topic: (opts && opts.topic) || '' });
       // one set per press: a second tap while it is being sent must not assign it twice
       var go = this;
       if (go.disabled) return;
@@ -599,7 +635,7 @@ export function initAccount(ctx) {
         var file = makeCloudBackup(await api.coachBackup(), Date.now());
         await ctx.saveFile('tetrad-cloud-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(file, null, 1), 'application/json');
         ctx.lsSet('st.cloudBackupAt', Date.now());
-        ctx.toast('Копия облака сохранена: учеников ' + file.students.length + ', наборов ' + file.sets.length + ', партий учеников ' + file.games.length + '. Храните файл в надёжном месте: в нём ники, прогресс и партии учеников.');
+        ctx.toast('Копия облака сохранена: учеников ' + file.students.length + ', наборов ' + file.sets.length + ', партий учеников ' + file.games.length + (file.topics.length ? ', тем ' + file.topics.filter(function (t) { return !t.deleted; }).length : '') + '. Храните файл в надёжном месте: в нём ники, прогресс и партии учеников.');
       } catch (e) { ctx.toast(errMsg(e), 'bad'); }
       finally { b.disabled = false; }
     });
@@ -608,7 +644,7 @@ export function initAccount(ctx) {
   setCloudCopy({
     available: function () { return nav.role() === 'coach'; },
     html: function () {
-      return '<h4>Копия облака</h4><p class="hint-note">Всё, что у вас в облаке: ученики (ники), наборы, назначения, прогресс, попытки, партии учеников. Без паролей и кодов.</p>' +
+      return '<h4>Копия облака</h4><p class="hint-note">Всё, что у вас в облаке: ученики (ники), наборы, назначения, прогресс, попытки, партии учеников, ваши темы. Без паролей и кодов.</p>' +
         '<div class="data-list"><button class="btn" id="acc-backup">Скачать копию облака</button><button class="btn" id="acc-restore">Открыть копию облака</button></div><div id="acc-panel"></div>';
     },
     bind: cloudCopyBind
@@ -634,7 +670,7 @@ export function initAccount(ctx) {
   function showCloudCopy(panel, r) {
     var b = r.backup, sm = r.summary, st = coachStats(backupToData(b), Date.now());
     panel.innerHTML = '<div class="acc-card cv-copy"><h4>Копия облака от ' + esc(new Date(b.created).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })) + '</h4>' +
-      '<p class="hint-note">Учеников: ' + sm.students + ', наборов: ' + sm.sets + ' (записей ' + sm.items + '), назначений: ' + sm.assignments + ', строк прогресса: ' + sm.progress + ', попыток: ' + sm.attempts + ', партий учеников: ' + sm.games + '. Это просмотр: в облако ничего не записывается.</p>' +
+      '<p class="hint-note">Учеников: ' + sm.students + ', наборов: ' + sm.sets + ' (записей ' + sm.items + '), назначений: ' + sm.assignments + ', строк прогресса: ' + sm.progress + ', попыток: ' + sm.attempts + ', партий учеников: ' + sm.games + (sm.topics ? ', тем: ' + sm.topics : '') + '. Это просмотр: в облако ничего не записывается.</p>' +
       groupHTML(st) +
       (st.students.length ? '<div class="acc-list">' + st.students.map(function (s) { return studentRowHTML(s); }).join('') + '</div>' : '') +
       '<div class="seg wrap"><button class="btn primary" id="cc-import"' + (sm.sets ? '' : ' disabled') + '>Добавить наборы в библиотеку</button><button class="btn" id="cc-close">Закрыть</button></div>' +
@@ -664,6 +700,8 @@ export function initAccount(ctx) {
   if (/[?&]code=/.test(location.search) || ctx.lsGet('st.cloud', false)) {
     ensure().then(function () { ctx.lsSet('st.cloud', true); return autoSync(true); }).catch(function () {});
   }
+  // Opened by an invitation link and not signed in yet: the account dialog right away
+  if (pendingInvite() && !ctx.lsGet('st.cloud', false) && !/[?&]code=/.test(location.search)) setTimeout(open, 0);
 
   return {
     onProgress: function (book, item, attempt) {
@@ -684,7 +722,7 @@ export function initAccount(ctx) {
           await ensure();
           if (nav.role() !== 'coach') { panel.innerHTML = '<p class="status warn">Назначать может только тренер, вошедший в облако.</p>'; return; }
           var got = lastGot || (lastGot = await loadCoachData());
-          renderAssign(panel, got.data, { book: book, title: title }, function () { m.close(); });
+          renderAssign(panel, got.data, { book: book, title: title, topic: title }, function () { m.close(); });
           var c = panel.querySelector('#as-cancel'); if (c) c.addEventListener('click', function () { m.close(); });
         } catch (e) { panel.innerHTML = '<p class="status bad">' + esc(errMsg(e)) + '</p>'; }
       })();
@@ -695,6 +733,9 @@ export function initAccount(ctx) {
       if (!item || !item.shared || nav.role() !== 'student') return;
       ensure().then(function (s) { s.onGame(item, deleted); }).catch(function () {});
     },
+    // «Темы» in the cloud: the API while a coach is signed in (else null); role changes
+    coachApi: function () { return api && sync && sync.state.role === 'coach' ? api : null; },
+    onRole: function (cb) { roleListeners.push(cb); },
     // for the online lesson (not in the fake-cloud tests: the lesson has its own test backend)
     cloud: testCloud ? undefined : {
       ready: function () { return ensure().then(function () { return { api: api, client: client }; }); },

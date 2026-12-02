@@ -465,6 +465,7 @@ a.btn { text-decoration: none; color: inherit; }
 .task-set .pg-bar { display: block; width: 100%; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .task-set .pg-bar i { display: block; height: 100%; background: var(--good); }
 .ts-note { color: var(--muted); font-size: 14px; }
+.ts-topic { color: var(--muted); font-size: 13px; margin-top: -2px; }
 .due-strip { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--accent-soft); }
 .bk-tag { font-size: 12px; font-weight: 500; color: var(--good); white-space: nowrap; }
 .lib-shared, .lib-lesson { margin: -4px 0 0; }

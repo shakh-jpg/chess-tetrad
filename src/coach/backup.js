@@ -10,14 +10,17 @@ export var CLOUD_BACKUP_VERSION = 1;
 
 var F = {
   student: ['id', 'nick', 'created_at', 'bound_at', 'last_seen_at', 'has_password', 'consent_at'],
-  set: ['id', 'title', 'source', 'created_at', 'allow_solution'],
+  set: ['id', 'title', 'source', 'created_at', 'allow_solution', 'topic'],
   item: ['id', 'set_id', 'position', 'kind', 'title', 'start_fen', 'movetext', 'created_at'],
   assignment: ['set_id', 'student_id', 'assigned_at'],
   progress: ['student_id', 'item_id', 'n', 'ok', 'clean', 'fail', 'box', 'last_at', 'due_at', 'res', 'updated_at'],
   attempt: ['id', 'student_id', 'item_id', 'result', 'mistakes', 'hints', 'seconds', 'at'],
   lesson: ['id', 'students', 'status', 'started_at', 'ended_at'],
-  game: ['id', 'student_id', 'start_fen', 'movetext', 'opponent', 'event', 'result', 'color', 'played_on', 'created_at', 'updated_at', 'reviewed_at', 'source', 'engine_level']
+  game: ['id', 'student_id', 'start_fen', 'movetext', 'opponent', 'event', 'result', 'color', 'played_on', 'created_at', 'updated_at', 'reviewed_at', 'source', 'engine_level'],
+  // «Темы» (20261203): titles, notes, order and links (ids and titles); deleted ones as tombstones
+  topic: ['id', 'level', 'section', 'position', 'title', 'note', 'tpl', 'links', 'deleted', 'changed_at']
 };
+var LINK_KEYS = ['k', 'b', 'i', 's', 't'];
 
 /** @param {any} o @param {string[]} keys */
 function pick(o, keys) {
@@ -31,7 +34,7 @@ function pick(o, keys) {
 function list(a, keys) { return Array.isArray(a) ? a.filter(function (x) { return x && typeof x === 'object'; }).map(function (x) { return pick(x, keys); }) : []; }
 
 /**
- * raw: { coach: {display_name}, students, sets, items, assignments, progress, attempts, lessons, games }
+ * raw: { coach: {display_name}, students, sets, items, assignments, progress, attempts, lessons, games, topics }
  * @returns {Record<string, any>}
  */
 export function makeCloudBackup(raw, now) {
@@ -53,8 +56,25 @@ export function makeCloudBackup(raw, now) {
     progress: list(raw.progress, F.progress),
     attempts: list(raw.attempts, F.attempt),
     lessons: list(raw.lessons, F.lesson),
-    games: list(raw.games, F.game)
+    games: list(raw.games, F.game),
+    topics: list(raw.topics, F.topic)
   };
+}
+
+/** A topic row of a file: every field checked (links: known keys, strings clipped). @param {any} t */
+function topicRow(t) {
+  if (!t || typeof t.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(t.id)) return null;
+  if (['novice', 'r34', 'r12', 'cms'].indexOf(t.level) < 0 || ['tactics', 'endgame', 'strategy', 'opening', 'calc'].indexOf(t.section) < 0) return null;
+  var links = (Array.isArray(t.links) ? t.links : []).slice(0, 300).filter(function (l) { return l && typeof l === 'object' && ['item', 'sec', 'book'].indexOf(l.k) >= 0; })
+    .map(function (l) {
+      /** @type {Record<string, string>} */
+      var o = {};
+      LINK_KEYS.forEach(function (k) { if (typeof l[k] === 'string' && l[k]) o[k] = l[k].slice(0, k === 's' ? 300 : k === 't' ? 120 : 100); });
+      return o;
+    });
+  return { id: t.id, level: t.level, section: t.section, position: num(t.position, 0, 100000), title: str(t.title, 120), note: str(t.note, 200),
+    tpl: typeof t.tpl === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(t.tpl) ? t.tpl : null, links: t.deleted === true ? [] : links,
+    deleted: t.deleted === true, changed_at: num(t.changed_at, 0, 1e15) };
 }
 
 function str(v, max) { return typeof v === 'string' ? v.slice(0, max) : ''; }
@@ -80,7 +100,7 @@ export function parseCloudBackup(text) {
         last_seen_at: date(s && s.last_seen_at), has_password: !!(s && s.has_password), consent_at: date(s && s.consent_at) };
     }).filter(function (s) { return s.id; }),
     sets: (Array.isArray(o.sets) ? o.sets : []).map(function (s) {
-      return { id: id(s && s.id), title: str(s && s.title, 120) || 'Набор', source: str(s && s.source, 200), created_at: date(s && s.created_at), allow_solution: !!(s && s.allow_solution) };
+      return { id: id(s && s.id), title: str(s && s.title, 120) || 'Набор', source: str(s && s.source, 200), created_at: date(s && s.created_at), allow_solution: !!(s && s.allow_solution), topic: str(s && s.topic, 120) || null };
     }).filter(function (s) { return s.id; }),
     items: [].concat.apply([], (Array.isArray(o.sets) ? o.sets : []).map(function (s) {
       return (s && Array.isArray(s.items) ? s.items : []).map(function (i) {
@@ -110,11 +130,13 @@ export function parseCloudBackup(text) {
         color: g && g.color === 'b' ? 'b' : 'w', played_on: g && typeof g.played_on === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(g.played_on) ? g.played_on : null,
         created_at: date(g && g.created_at), updated_at: date(g && g.updated_at), reviewed_at: date(g && g.reviewed_at),
         source: g && ['engine', 'coach', 'room'].indexOf(g.source) >= 0 ? g.source : 'otb', engine_level: g && g.source === 'engine' && g.engine_level != null ? num(g.engine_level, 1, 8) : null };
-    }).filter(function (g) { return g.id && g.student_id; })
+    }).filter(function (g) { return g.id && g.student_id; }),
+    topics: (Array.isArray(o.topics) ? o.topics : []).slice(0, 5000).map(topicRow).filter(Boolean)
   }, Date.parse(o.created) || Date.now());
   b.created = date(o.created) || b.created;
   var items = b.sets.reduce(function (n, s) { return n + s.items.length; }, 0);
-  return { ok: true, backup: b, summary: { students: b.students.length, sets: b.sets.length, items: items, assignments: b.assignments.length, progress: b.progress.length, attempts: b.attempts.length, games: b.games.length } };
+  return { ok: true, backup: b, summary: { students: b.students.length, sets: b.sets.length, items: items, assignments: b.assignments.length, progress: b.progress.length, attempts: b.attempts.length, games: b.games.length,
+    topics: b.topics.filter(function (t) { return !t.deleted; }).length } };
 }
 
 /** The backup in the shape coach/stats.js expects (view mode). */

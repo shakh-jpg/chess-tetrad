@@ -64,6 +64,7 @@ export function tasksHTML(o) {
   var list = sets.length ? sets.map(function (b) {
     var s = setSummary(b, o.now), pc = s.total ? Math.round(s.solved / s.total * 100) : 0;
     return '<button class="task-set" data-set="' + esc(b.id) + '"><span class="ts-top"><b>' + esc(b.name) + '</b><span class="ts-n">' + s.solved + ' / ' + s.total + '</span></span>' +
+      (b.remote.topic ? '<span class="ts-topic">Тема: ' + esc(b.remote.topic) + '</span>' : '') +
       '<span class="pg-bar" role="img" aria-label="решено ' + pc + '%"><i style="width:' + pc + '%"></i></span><span class="ts-note">' + esc(setNote(s)) + '</span></button>';
   }).join('') : '<p class="empty-note task-empty">Тренер ещё не дал задания. Они появятся здесь сами, когда будет интернет.</p>';
   return hero + '<h2 class="page-sub">Наборы от тренера</h2><div class="task-sets">' + list + '</div>';

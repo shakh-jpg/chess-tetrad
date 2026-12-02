@@ -1,10 +1,13 @@
-// «Темы» — the coach's curriculum by rating levels (prototype 2026-12-03, coach only, local only).
+// «Темы» — the coach's curriculum by rating levels (coach only).
 // Data and every change: topics/model.js (pure); stored on this device as the service record
-// '__topics' in IndexedDB. Puzzles, games and sets of the notebook are linked (references, never
-// copies); books stay with the coach. «Назначить ученику» uses the existing set assignment.
+// '__topics' in IndexedDB and, when the cloud has the 20261203 migration, copied to the coach's
+// other devices (topics/cloud.js). Puzzles, games and sets of the notebook are linked (references
+// with ids and titles, never copies); books stay with the coach. «Назначить ученику» uses the
+// existing set assignment (the set carries the topic's name for the student).
 import { LEVELS, SECTIONS } from '../topics/template.js';
 import * as M from '../topics/model.js';
-import { esc, uid, lsGet, lsSet } from './util.js';
+import { mergeRows, recordToRows } from '../topics/sync.js';
+import { esc, lsGet, lsSet } from './util.js';
 import { attachPreview } from './preview.js';
 import { countLabel } from './plural.js';
 
@@ -13,16 +16,20 @@ var EYE = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><p
 
 /**
  * @param {{S: any, Store: any, toast: Function, openModal: Function, openItem: Function, openBook: Function,
- *   nav: any, assign?: (book: any, title: string) => void}} ctx
+ *   nav: any, assign?: (book: any, title: string) => void, onSaved?: () => void}} ctx
  */
 export function createTopics(ctx) {
   var S = ctx.S, data = null, loading = null, level = lsGet(LEVEL_KEY, 'novice'), sel = null, editing = false;
   var pending = null; // «Загрузить новую книгу»: {topic, ids} — a book that appears after it is linked
+  var cloud = ''; // the line about the cloud copy (set by topics/cloud.js); '' = no cloud
   if (!LEVELS.some(function (l) { return l.id === level; })) level = 'novice';
 
   function host() { return document.getElementById('topics-body'); }
   function now() { return Date.now(); }
-  function save() { ctx.Store.put(JSON.parse(JSON.stringify(data))); }
+  function persist() { return ctx.Store.put(JSON.parse(JSON.stringify(data))); }
+  function save() { persist(); if (ctx.onSaved) ctx.onSaved(); }
+  // a new topic id: unique across the coach's devices
+  function newId() { return 'tp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
   async function ensure() {
     if (data) return data;
     loading = loading || ctx.Store.get(M.RECORD_ID).then(function (rec) {
@@ -66,7 +73,7 @@ export function createTopics(ctx) {
   // ------------------------------------------------------------ one topic
   function linkRow(t, l) {
     var r = M.resolveLink(l, S.books), key = esc(M.linkKey(l)), del = '<button class="icon-btn" data-tp="unlink" data-key="' + key + '" aria-label="Убрать из темы" title="Убрать из темы (в тетради останется)">×</button>';
-    if (r.missing) return '<li class="tp-link gone"><span class="tp-lt">' + (l.k === 'book' ? 'Книга удалена' : l.k === 'sec' ? 'Набор удалён или пуст' : 'Запись удалена из тетради') + '</span>' + del + '</li>';
+    if (r.missing) return '<li class="tp-link gone"><span class="tp-lt">' + (l.t ? '«' + esc(l.t) + '»' + (l.k === 'sec' ? ' · ' + esc(l.s) : '') + ' — нет в тетради на этом устройстве' : l.k === 'book' ? 'Книга удалена' : l.k === 'sec' ? 'Набор удалён или пуст' : 'Запись удалена из тетради') + '</span>' + del + '</li>';
     if (l.k === 'book') return '<li class="tp-link"><button class="tp-lopen" data-tp="openbook" data-key="' + key + '"><span class="tp-lt">' + esc(r.book.name) + '</span><span class="tp-lm">' + countLabel((r.book.items || []).length, 'запись', 'записи', 'записей') + ' · только у вас</span></button>' + del + '</li>';
     if (l.k === 'sec') return '<li class="tp-link"><button class="tp-lopen" data-tp="opensec" data-key="' + key + '"><span class="tp-lt">' + esc(l.s) + '</span><span class="tp-lm">' + esc(r.book.name) + ' · ' + countLabel(r.items.length, 'запись', 'записи', 'записей') + '</span></button>' + del + '</li>';
     var it = r.item, pz = it.type === 'puzzle';
@@ -103,7 +110,8 @@ export function createTopics(ctx) {
         return '<button class="btn' + (l.id === level ? ' on' : '') + '" data-tp="level" data-level="' + l.id + '" aria-pressed="' + (l.id === level) + '"><span class="tp-lv-full">' + esc(l.title) + '</span><span class="tp-lv-short">' + esc(l.short) + '</span> <span class="tp-cnt">' + n + '</span></button>';
       }).join('') + '</div>' +
       '<div class="seg tp-tools"><button class="btn' + (editing ? ' on' : '') + '" data-tp="edit" aria-pressed="' + editing + '">' + (editing ? 'Готово' : 'Править список') + '</button>' +
-      (editing ? '<button class="btn" data-tp="reset">Вернуть шаблон</button>' : '') + '</div></div>' +
+      (editing ? '<button class="btn" data-tp="reset">Вернуть шаблон</button>' : '') + '</div>' +
+      (cloud ? '<p class="hint-note tp-cloud" id="tp-cloud">' + esc(cloud) + '</p>' : '') + '</div>' +
       '<div class="tp-grid"><div class="tp-list">' + listHTML() + '</div><div class="tp-detail">' + detailHTML() + '</div></div></div>';
     var l = h.querySelector('.tp-list'); if (l) l.scrollTop = keepY;
   }
@@ -124,7 +132,7 @@ export function createTopics(ctx) {
     function go() {
       var o = { title: title.value, note: m.el.querySelector('#tp-note').value, level: m.el.querySelector('#tp-level').value, section: m.el.querySelector('#tp-sec').value };
       if (!M.clip(o.title, 120)) { var st = m.el.querySelector('#tp-st'); st.className = 'status bad'; st.textContent = 'Введите название темы.'; return; }
-      if (isNew) { var nt = M.addTopic(data, o, uid('tp'), now()); if (nt) sel = nt.id; }
+      if (isNew) { var nt = M.addTopic(data, o, newId(), now()); if (nt) sel = nt.id; }
       else M.editTopic(data, t.id, o, now());
       if (o.level !== level) { level = o.level; lsSet(LEVEL_KEY, level); }
       save(); m.close(); render();
@@ -181,7 +189,10 @@ export function createTopics(ctx) {
     });
     box.addEventListener('change', function (e) { var c = e.target.closest('[data-k]'); if (!c) return; var k = c.getAttribute('data-k'); if (c.checked) picked[k] = true; else delete picked[k]; count(); });
     m.el.querySelector('#tp-addsel').addEventListener('click', function () {
-      var links = Object.keys(picked).map(function (k) { var p = k.split(':'); return { k: 'item', b: p[1], i: p.slice(2).join(':') }; });
+      var links = Object.keys(picked).map(function (k) {
+        var x = found.filter(function (f) { return key(f) === k; })[0], p = k.split(':');
+        return { k: 'item', b: p[1], i: p.slice(2).join(':'), t: x ? x.item.title : '' };
+      });
       var n = M.addLinks(data, t.id, links, now());
       save(); m.close(); render();
       ctx.toast('Добавлено в тему: ' + countLabel(n, 'запись', 'записи', 'записей') + '.');
@@ -199,7 +210,7 @@ export function createTopics(ctx) {
       }).join('') + '</div>' : '<p class="status warn">В книгах тетради пока нет разделов.</p>') +
       '<div class="modal-act"><button class="btn" data-close>Отмена</button><button class="btn primary" id="tp-addsets">Добавить</button></div>', 'tp-modal');
     m.el.querySelector('#tp-addsets').addEventListener('click', function () {
-      var links = Array.prototype.filter.call(m.el.querySelectorAll('[data-i]'), function (c) { return c.checked && !c.disabled; }).map(function (c) { var x = list[+c.getAttribute('data-i')]; return { k: 'sec', b: x.book.id, s: x.section }; });
+      var links = Array.prototype.filter.call(m.el.querySelectorAll('[data-i]'), function (c) { return c.checked && !c.disabled; }).map(function (c) { var x = list[+c.getAttribute('data-i')]; return { k: 'sec', b: x.book.id, s: x.section, t: x.book.name }; });
       var n = M.addLinks(data, t.id, links, now());
       save(); m.close(); render();
       if (n) ctx.toast('Добавлено наборов: ' + n + '.');
@@ -215,7 +226,7 @@ export function createTopics(ctx) {
       }).join('') + '</div>' : '') +
       '<div class="modal-act"><button class="btn" id="tp-upload">Загрузить новую книгу</button><button class="btn" data-close>Отмена</button><button class="btn primary" id="tp-addbooks">Привязать</button></div>', 'tp-modal');
     m.el.querySelector('#tp-addbooks').addEventListener('click', function () {
-      var links = Array.prototype.filter.call(m.el.querySelectorAll('[data-i]'), function (c) { return c.checked && !c.disabled; }).map(function (c) { return { k: 'book', b: list[+c.getAttribute('data-i')].id }; });
+      var links = Array.prototype.filter.call(m.el.querySelectorAll('[data-i]'), function (c) { return c.checked && !c.disabled; }).map(function (c) { var bk = list[+c.getAttribute('data-i')]; return { k: 'book', b: bk.id, t: bk.name }; });
       var n = M.addLinks(data, t.id, links, now());
       save(); m.close(); render();
       if (n) ctx.toast('Книга привязана к теме.');
@@ -232,7 +243,7 @@ export function createTopics(ctx) {
     if (!pending || !data) return;
     var fresh = S.books.filter(function (b) { return !b.remote && pending.ids.indexOf(b.id) < 0 && String(b.id).indexOf('__') !== 0; });
     if (!fresh.length) return;
-    var n = M.addLinks(data, pending.topic, fresh.map(function (b) { return { k: 'book', b: b.id }; }), now());
+    var n = M.addLinks(data, pending.topic, fresh.map(function (b) { return { k: 'book', b: b.id, t: b.name }; }), now());
     sel = pending.topic; pending = null;
     if (n) { save(); ctx.toast('Книга «' + fresh[fresh.length - 1].name + '» привязана к теме.'); }
   }
@@ -287,5 +298,32 @@ export function createTopics(ctx) {
     linkPending();
     render();
   }
-  return { show: show, _data: function () { return data; } };
+  return {
+    show: show,
+    _data: function () { return data; },
+    // for topics/cloud.js: the record (loaded on demand), saving it without a new upload, a redraw
+    data: ensure,
+    // «Данные»: the record for the library copy (null when this device never opened «Темы»)
+    exportRecord: async function () {
+      var rec = data || await ctx.Store.get(M.RECORD_ID);
+      return rec ? JSON.parse(JSON.stringify(rec)) : null;
+    },
+    // a library copy (a record) or a cloud copy ({rows}): merged, the later change of every topic wins
+    restore: async function (input) {
+      await ensure();
+      var rows = input && Array.isArray(input.rows) ? input.rows : recordToRows(M.load(input, now()));
+      var n = mergeRows(data, rows, M.cleanLinks);
+      save();
+      if (n) { if (sel && !M.find(data, sel)) sel = null; if (ctx.nav.section && ctx.nav.section() === 'topics') render(); }
+      return n;
+    },
+    persist: persist,
+    redraw: function () { if (sel && !M.find(data, sel)) sel = null; if (ctx.nav.section && ctx.nav.section() === 'topics') render(); },
+    setCloud: function (text) {
+      if (cloud === text) return;
+      cloud = text;
+      var el = host() && host().querySelector('#tp-cloud');
+      if (el && text) el.textContent = text; else if (ctx.nav.section && ctx.nav.section() === 'topics' && data) render();
+    }
+  };
 }

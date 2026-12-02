@@ -1,18 +1,24 @@
 // @ts-check
-// «Темы» (prototype): the data and every change to it. Pure functions — no DOM, no storage.
+// «Темы»: the data and every change to it. Pure functions — no DOM, no storage.
 //
 // One record on the coach's device (IndexedDB, the 'books' store, id '__topics' — a service record
 // like '__recog': the library skips it):
-//   { id: '__topics', v: 1, updated, topics: [Topic] }
-//   Topic: { id, level, section, title, note, tpl?, links: [Link] }   (order in the array = order on screen)
-//   Link:  { k: 'item', b: bookId, i: itemId }   — one puzzle or game of the notebook (a reference, not a copy)
-//          { k: 'sec',  b: bookId, s: section }  — a set: a section of a book (all its items)
-//          { k: 'book', b: bookId }              — a book the topic is studied from (stays with the coach)
-// Planned cloud copy (not applied): see reports/2026-12-03_topics_prototype.md, «План SQL».
+//   { id: '__topics', v: 1, updated, topics: [Topic], gone: {id: ms}, dirty: {id: true} }
+//   Topic: { id, level, section, pos, upd, title, note, tpl?, links: [Link] }
+//     order on screen: the array order (kept sorted by level, section, pos);
+//     upd: the time of the last change of this topic on any device (ms; 0 = the untouched template);
+//   gone: deleted topics (the time of the deletion), so other devices delete them too;
+//   dirty: topics / deletions not sent to the cloud yet (topics/sync.js).
+//   Link:  { k: 'item', b: bookId, i: itemId, t? }   — one puzzle or game of the notebook (a reference, not a copy)
+//          { k: 'sec',  b: bookId, s: section, t? }  — a set: a section of a book (all its items)
+//          { k: 'book', b: bookId, t? }              — a book the topic is studied from (stays with the coach)
+//          t: the title (item title / book name), shown on another device where the book is absent.
+// The cloud copy (table coach_topics) holds the same fields: ids and titles only, never a book.
 import { LEVELS, SECTIONS, templateTopics } from './template.js';
 
 export var RECORD_ID = '__topics';
 var MAX_TOPICS = 500, MAX_LINKS = 300;
+var LEVEL_IDS = LEVELS.map(function (l) { return l.id; }), SECTION_IDS = SECTIONS.map(function (s) { return s.id; });
 
 /** @param {unknown} v @param {number} max */
 export function clip(v, max) { return String(v == null ? '' : v).replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max); }
@@ -21,16 +27,46 @@ function isSection(s) { return SECTIONS.some(function (x) { return x.id === s; }
 
 /** A fresh record from the template. @param {number} now */
 export function fromTemplate(now) {
-  return { id: RECORD_ID, v: 1, updated: now, topics: templateTopics().map(function (t) { return Object.assign({ links: [] }, t); }) };
+  /** @type {Record<string, number>} */
+  var pos = {};
+  return { id: RECORD_ID, v: 1, updated: now, gone: {}, dirty: {}, topics: templateTopics().map(function (t) {
+    var k = t.level + '/' + t.section; pos[k] = pos[k] || 0;
+    return Object.assign({ pos: pos[k]++, upd: 0, links: [] }, t);
+  }) };
+}
+
+/** Screen order: level, section, pos (then id, so every device gets the same order). @param {any} data */
+export function sortTopics(data) {
+  data.topics.sort(function (/** @type {any} */ a, /** @type {any} */ b) {
+    return (LEVEL_IDS.indexOf(a.level) - LEVEL_IDS.indexOf(b.level)) || (SECTION_IDS.indexOf(a.section) - SECTION_IDS.indexOf(b.section)) ||
+      (a.pos - b.pos) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  });
+  return data;
+}
+/** The next free place at the end of a section. @param {any} data @param {string} level @param {string} section */
+function nextPos(data, level, section) {
+  var p = -1;
+  data.topics.forEach(function (/** @type {any} */ t) { if (t.level === level && t.section === section && t.pos > p) p = t.pos; });
+  return p + 1;
+}
+/** A topic changed now: newer than any copy, to be sent. @param {any} data @param {any} t @param {number} now */
+function mark(data, t, now) {
+  t.upd = Math.max(now, (t.upd || 0) + 1);
+  data.dirty[t.id] = true;
+  delete data.gone[t.id];
 }
 
 /** @param {any} l */
 function cleanLink(l) {
   if (!l || typeof l.b !== 'string' || !l.b || l.b.length > 100) return null;
-  if (l.k === 'item' && typeof l.i === 'string' && l.i && l.i.length <= 100) return { k: 'item', b: l.b, i: l.i };
-  if (l.k === 'sec' && typeof l.s === 'string' && l.s) return { k: 'sec', b: l.b, s: clip(l.s, 300) };
-  if (l.k === 'book') return { k: 'book', b: l.b };
-  return null;
+  /** @type {any} */
+  var out = null;
+  if (l.k === 'item' && typeof l.i === 'string' && l.i && l.i.length <= 100) out = { k: 'item', b: l.b, i: l.i };
+  else if (l.k === 'sec' && typeof l.s === 'string' && l.s) out = { k: 'sec', b: l.b, s: clip(l.s, 300) };
+  else if (l.k === 'book') out = { k: 'book', b: l.b };
+  var t = out && clip(l.t, 120);
+  if (t) out.t = t;
+  return out;
 }
 
 /**
@@ -40,7 +76,14 @@ function cleanLink(l) {
  */
 export function load(rec, now) {
   if (!rec || rec.v !== 1 || !Array.isArray(rec.topics)) return fromTemplate(now);
-  var seen = {}, topics = [];
+  /** @type {Record<string, any>} */
+  var seen = {}, dirty = {}, gone = {}, pos = {}, tpl = {};
+  /** @type {any[]} */
+  var topics = [];
+  // a record of the prototype (before the cloud): no upd / pos. Template topics as they were in the
+  // template stay «untouched» (0); everything else counts as changed at the record's time.
+  var legacy = !rec.dirty;
+  templateTopics().forEach(function (t) { tpl[t.id] = t; });
   rec.topics.slice(0, MAX_TOPICS).forEach(function (/** @type {any} */ t) {
     if (!t || typeof t.id !== 'string' || !t.id || seen[t.id] || !isLevel(t.level) || !isSection(t.section)) return;
     seen[t.id] = true;
@@ -52,9 +95,28 @@ export function load(rec, now) {
     /** @type {any} */
     var out = { id: t.id, level: t.level, section: t.section, title: clip(t.title, 120) || 'Тема', note: clip(t.note, 200), links: links };
     if (typeof t.tpl === 'string') out.tpl = t.tpl;
+    var k = t.level + '/' + t.section;
+    pos[k] = pos[k] || 0;
+    out.pos = typeof t.pos === 'number' && t.pos >= 0 && t.pos <= 100000 ? Math.floor(t.pos) : pos[k];
+    pos[k] = Math.max(pos[k], out.pos) + 1;
+    if (typeof t.upd === 'number' && t.upd >= 0) out.upd = Math.floor(t.upd);
+    else {
+      var orig = tpl[t.id];
+      var same = orig && orig.title === out.title && orig.note === out.note && orig.level === out.level && orig.section === out.section && !links.length;
+      out.upd = same ? 0 : (Number(rec.updated) || now);
+    }
+    if ((rec.dirty && rec.dirty[t.id]) || (legacy && out.upd > 0)) dirty[t.id] = true;
     topics.push(out);
   });
-  return { id: RECORD_ID, v: 1, updated: Number(rec.updated) || now, topics: topics };
+  if (rec.gone && typeof rec.gone === 'object') {
+    Object.keys(rec.gone).slice(0, 5000).forEach(function (id) {
+      var at = Number(rec.gone[id]);
+      if (seen[id] || !(at > 0) || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return;
+      gone[id] = at;
+      if (rec.dirty && rec.dirty[id]) dirty[id] = true;
+    });
+  }
+  return sortTopics({ id: RECORD_ID, v: 1, updated: Number(rec.updated) || now, topics: topics, gone: gone, dirty: dirty });
 }
 
 /** @param {any} l */
@@ -77,11 +139,10 @@ function touched(data, now) { data.updated = now; return data; }
 export function addTopic(data, o, id, now) {
   var title = clip(o.title, 120);
   if (!title || !isLevel(o.level) || !isSection(o.section) || data.topics.length >= MAX_TOPICS) return null;
-  var t = { id: id, level: o.level, section: o.section, title: title, note: clip(o.note, 200), links: [] };
-  // after the last topic of this section (the array keeps the screen order)
-  var last = -1;
-  data.topics.forEach(function (x, i) { if (x.level === o.level && x.section === o.section) last = i; });
-  if (last < 0) data.topics.push(t); else data.topics.splice(last + 1, 0, t);
+  var t = { id: id, level: o.level, section: o.section, pos: nextPos(data, o.level, o.section), upd: 0, title: title, note: clip(o.note, 200), links: [] };
+  data.topics.push(t);
+  mark(data, t, now);
+  sortTopics(data);
   touched(data, now);
   return t;
 }
@@ -98,12 +159,11 @@ export function editTopic(data, id, o, now) {
   var lv = o.level !== undefined ? o.level : t.level, sc = o.section !== undefined ? o.section : t.section;
   if (!isLevel(lv) || !isSection(sc)) return false;
   if (lv !== t.level || sc !== t.section) {
-    data.topics.splice(data.topics.indexOf(t), 1);
+    t.pos = nextPos(data, lv, sc);
     t.level = lv; t.section = sc;
-    var last = -1;
-    data.topics.forEach(function (x, i) { if (x.level === lv && x.section === sc) last = i; });
-    if (last < 0) data.topics.push(t); else data.topics.splice(last + 1, 0, t);
+    sortTopics(data);
   }
+  mark(data, t, now);
   touched(data, now);
   return true;
 }
@@ -114,13 +174,18 @@ export function removeTopic(data, id, now) {
   if (!t) return null;
   var i = data.topics.indexOf(t);
   data.topics.splice(i, 1);
+  data.gone[id] = Math.max(now, (t.upd || 0) + 1);
+  data.dirty[id] = true;
   touched(data, now);
   return { topic: t, index: i };
 }
 /** Puts a removed topic back where it was. @param {any} data @param {{topic: any, index: number}} r @param {number} now */
 export function restoreTopic(data, r, now) {
   if (!r || find(data, r.topic.id)) return false;
-  data.topics.splice(Math.min(r.index, data.topics.length), 0, r.topic);
+  data.topics.push(r.topic);
+  r.topic.upd = Math.max(r.topic.upd || 0, data.gone[r.topic.id] || 0);
+  mark(data, r.topic, now);
+  sortTopics(data);
   touched(data, now);
   return true;
 }
@@ -134,8 +199,12 @@ export function moveTopic(data, id, dir, now) {
   if (!t) return false;
   var list = topicsOf(data, t.level, t.section), j = list.indexOf(t) + (dir < 0 ? -1 : 1);
   if (j < 0 || j >= list.length) return false;
-  var a = data.topics.indexOf(t), b = data.topics.indexOf(list[j]);
-  data.topics[a] = list[j]; data.topics[b] = t;
+  var o = list[j], p = t.pos;
+  // positions are swapped; equal positions (two devices added at once) are made distinct first
+  if (o.pos === p) { list.forEach(function (/** @type {any} */ x, /** @type {number} */ k) { if (x.pos !== k) { x.pos = k; mark(data, x, now); } }); p = t.pos; }
+  t.pos = o.pos; o.pos = p;
+  mark(data, t, now); mark(data, o, now);
+  sortTopics(data);
   touched(data, now);
   return true;
 }
@@ -144,8 +213,18 @@ export function moveTopic(data, id, dir, now) {
 export function resetTemplate(data, now) {
   var keep = {};
   data.topics.forEach(function (t) { if (t.tpl && t.links.length) keep[t.tpl] = t.links; });
-  var fresh = fromTemplate(now);
-  fresh.topics.forEach(function (t) { if (keep[t.tpl]) t.links = keep[t.tpl]; });
+  var fresh = fromTemplate(now), ids = {}, old = {};
+  fresh.topics.forEach(function (t) { ids[t.id] = true; });
+  data.topics.forEach(function (/** @type {any} */ t) {
+    old[t.id] = t;
+    // topics that are not in the template: deleted everywhere
+    if (!ids[t.id]) { data.gone[t.id] = Math.max(now, (t.upd || 0) + 1); data.dirty[t.id] = true; }
+  });
+  fresh.topics.forEach(function (t) {
+    if (keep[t.tpl]) t.links = keep[t.tpl];
+    t.upd = Math.max((old[t.id] && old[t.id].upd) || 0, data.gone[t.id] || 0);
+    mark(data, t, now); // the template wins over older changes on other devices
+  });
   data.topics = fresh.topics;
   return touched(data, now);
 }
@@ -160,7 +239,7 @@ export function addLinks(data, id, links, now) {
     var c = cleanLink(l); if (!c || have[linkKey(c)] || t.links.length >= MAX_LINKS) return;
     have[linkKey(c)] = true; t.links.push(c); n++;
   });
-  if (n) touched(data, now);
+  if (n) { mark(data, t, now); touched(data, now); }
   return n;
 }
 /** @param {any} data @param {string} id @param {string} key @param {number} now */
@@ -169,7 +248,7 @@ export function removeLink(data, id, key, now) {
   if (!t) return false;
   var before = t.links.length;
   t.links = t.links.filter(function (l) { return linkKey(l) !== key; });
-  if (t.links.length !== before) touched(data, now);
+  if (t.links.length !== before) { mark(data, t, now); touched(data, now); }
   return t.links.length !== before;
 }
 
@@ -247,4 +326,14 @@ export function linkCounts(topic) {
   var c = { item: 0, sec: 0, book: 0 };
   topic.links.forEach(function (l) { c[/** @type {'item'|'sec'|'book'} */ (l.k)]++; });
   return c;
+}
+
+/** Links from outside (the cloud): checked, without duplicates, at most 300. @param {any[]} list */
+export function cleanLinks(list) {
+  var out = [], seen = {};
+  (Array.isArray(list) ? list : []).slice(0, MAX_LINKS).forEach(function (l) {
+    var c = cleanLink(l); if (!c) return;
+    var k = linkKey(c); if (seen[k]) return; seen[k] = true; out.push(c);
+  });
+  return out;
 }

@@ -60,6 +60,7 @@ export function sanitizeBook(b) {
   if (b.remote && typeof b.remote === 'object' && typeof b.remote.setId === 'string') {
     out.remote = { setId: str(b.remote.setId, 100), source: str(b.remote.source, 200) };
     if (b.remote.allowSolution === true) out.remote.allowSolution = true;
+    if (typeof b.remote.topic === 'string' && b.remote.topic) out.remote.topic = str(b.remote.topic, 120);
   }
   return { book: out, skipped: skipped };
 }
@@ -75,11 +76,17 @@ export function parseBackup(text) {
     if (!r) { skipped++; return; }
     books.push(r.book); skipped += r.skipped;
   });
-  return { books: books, samples: o.samples && typeof o.samples === 'object' ? o.samples : null, skipped: skipped };
+  // «Темы» (the record '__topics'; checked again by topics/model.js load when it is restored)
+  var topics = o.topics && typeof o.topics === 'object' && o.topics.id === '__topics' && Array.isArray(o.topics.topics) ? o.topics : null;
+  return { books: books, samples: o.samples && typeof o.samples === 'object' ? o.samples : null, skipped: skipped, topics: topics };
 }
 
-export function makeBackup(books, samples, now) {
-  return { app: BACKUP_APP, v: 1, date: new Date(now || Date.now()).toISOString(), books: JSON.parse(JSON.stringify(books)), samples: samples };
+// topics: the coach's «Темы» record (or null: no topics on this device)
+export function makeBackup(books, samples, now, topics) {
+  /** @type {Record<string, any>} */
+  var out = { app: BACKUP_APP, v: 1, date: new Date(now || Date.now()).toISOString(), books: JSON.parse(JSON.stringify(books)), samples: samples };
+  if (topics) out.topics = JSON.parse(JSON.stringify(topics));
+  return out;
 }
 
 // ---------- PGN export (moved from the prototype UI) ----------
