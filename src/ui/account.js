@@ -522,11 +522,12 @@ export function initAccount(ctx) {
 
   // «Назначить набор»: from the book open in «Тетрадь»; opts.only = the student whose card it is
   // (nobody is ticked by default otherwise: a set must not go to the wrong students)
+  // opts.book: a temporary book to assign from (a topic of «Темы»), opts.title: the set's name
   function renderAssign(panel, data, opts, done) {
-    var book = ctx.S.book;
+    var book = (opts && opts.book) || ctx.S.book;
     if (!book || isRemoteBook(book)) { panel.innerHTML = '<p class="status warn">Сначала откройте в «Тетради» свою книгу, из которой нужно взять задачи.</p>'; return; }
     panel.innerHTML = '<div class="acc-card"><h4>Набор из книги «' + esc(book.name) + '»</h4>' +
-      '<label class="fld">Название набора<input id="as-title" type="text" maxlength="120" value="' + esc(book.name) + '"></label>' +
+      '<label class="fld">Название набора<input id="as-title" type="text" maxlength="120" value="' + esc((opts && opts.title) || book.name) + '"></label>' +
       '<div class="acc-pick-bar">' +
         '<div class="seg wrap"><button class="btn" id="as-all">Выбрать все</button><button class="btn" id="as-puz">Только задачи</button><button class="btn" id="as-none">Снять все</button></div>' +
         '<div class="acc-range">С № <input id="as-from" type="number" min="1" max="' + book.items.length + '" value="1" inputmode="numeric" aria-label="С номера"> по № <input id="as-to" type="number" min="1" max="' + book.items.length + '" value="' + Math.min(50, book.items.length) + '" inputmode="numeric" aria-label="По номер"> <button class="btn" id="as-range">Отметить</button></div>' +
@@ -673,6 +674,20 @@ export function initAccount(ctx) {
     onAttempt: function (book, item, attempt) {
       if (!isRemoteBook(book) || nav.role() !== 'student') return;
       ensure().then(function (s) { s.onAttempt(book, item, attempt); }).catch(function () {});
+    },
+    // «Темы» → «Назначить ученику»: the usual set assignment for a temporary book of the topic's links
+    assign: function (book, title) {
+      var m = ctx.openModal('<h3>Назначить ученику</h3><div id="tp-assign"><p class="hint-note">Загружаю учеников…</p></div>', 'tp-modal');
+      var panel = m.el.querySelector('#tp-assign');
+      (async function () {
+        try {
+          await ensure();
+          if (nav.role() !== 'coach') { panel.innerHTML = '<p class="status warn">Назначать может только тренер, вошедший в облако.</p>'; return; }
+          var got = lastGot || (lastGot = await loadCoachData());
+          renderAssign(panel, got.data, { book: book, title: title }, function () { m.close(); });
+          var c = panel.querySelector('#as-cancel'); if (c) c.addEventListener('click', function () { m.close(); });
+        } catch (e) { panel.innerHTML = '<p class="status bad">' + esc(errMsg(e)) + '</p>'; }
+      })();
     },
     // a student's own recorded game changed (or was deleted): queued for the coach
     onGame: function (item, deleted) {

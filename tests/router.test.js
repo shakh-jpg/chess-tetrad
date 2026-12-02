@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import { parseHash, toHash, resolve, tabsFor, allowed, defaultSection, tabOf, titleOf } from '../src/ui/router.js';
 
 describe('sections by role', () => {
-  it('coach: 5 tabs; student: 4 tabs without coach tools; no account: 4 tabs («Играть» with the engine)', () => {
-    expect(tabsFor('coach')).toEqual(['tetrad', 'add', 'play', 'students', 'profile']);
+  it('coach: 6 tabs (with «Темы»); student: 4 tabs without coach tools; no account: 4 tabs («Играть» with the engine)', () => {
+    expect(tabsFor('coach')).toEqual(['tetrad', 'add', 'play', 'students', 'topics', 'profile']);
     expect(tabsFor('student')).toEqual(['tasks', 'tetrad', 'play', 'profile']);
     expect(tabsFor('local')).toEqual(['tetrad', 'add', 'play', 'profile']);
     for (const r of ['coach', 'student', 'local']) expect(allowed(r, 'play')).toBe(true);
@@ -22,6 +22,11 @@ describe('sections by role', () => {
     expect(allowed('student', 'students')).toBe(false);
     expect(resolve({ section: 'students', id: 's1' }, 'student')).toEqual({ section: 'tasks' });
     expect(resolve({ section: 'add' }, 'student')).toEqual({ section: 'tasks' });
+    // «Темы»: the coach only (not a student, not a device without an account)
+    expect(allowed('student', 'topics')).toBe(false);
+    expect(allowed('local', 'topics')).toBe(false);
+    expect(allowed('coach', 'topics')).toBe(true);
+    expect(resolve({ section: 'topics' }, 'student')).toEqual({ section: 'tasks' });
   });
   it('a coach has no «Задания»; «Новая партия» is for everybody', () => {
     expect(resolve({ section: 'tasks' }, 'coach')).toEqual({ section: 'tetrad' });

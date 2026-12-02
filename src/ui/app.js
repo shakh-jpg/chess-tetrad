@@ -882,6 +882,13 @@ export function setGamesHook(fn) { gamesHook = fn; }
 export function appContext() {
   return { S: S, Store: Store, toast: toast, openModal: openModal, renderAll: renderAll, esc: esc, lsGet: lsGet, lsSet: lsSet,
     openItem: function (book, item) { S.book = book; S.filter = 'all'; loadItem(book, item); showBoard(); },
+    // a book in the library of «Тетрадь» (on a phone its «Библиотека» pane)
+    openBook: function (book) {
+      S.book = book; S.filter = 'all'; S.q = '';
+      if (nav.section() !== 'tetrad') nav.go('tetrad');
+      if (window.innerWidth < 900) S.pane = 'lib';
+      renderAll();
+    },
     exportBackup: function () { return dataDialog.exportBackup(); },
     saveFile: function (name, text, mime) { return dataDialog.saveFile(name, text, mime); } };
 }

@@ -205,7 +205,7 @@ test('student on a phone: «Повторить N задач» opens the board; t
 test('coach, computer: four tabs; a student card by address; the list stays beside it', async ({ page }) => {
   await fakeCloud(page, 'coach');
   const errors = await openApp(page);
-  await expect(visibleTabs(page)).toHaveText(['Тетрадь', 'Добавить', 'Играть', 'Ученики', 'Профиль']);
+  await expect(visibleTabs(page)).toHaveText(['Тетрадь', 'Добавить', 'Играть', 'Ученики', 'Темы', 'Профиль']);
   await page.evaluate(() => { location.hash = '#/students/s2'; });
   await expect(page.locator('#students-body .cv-head h4')).toHaveText('Алия');
   await expect(page.locator('.acc-row[data-sid="s2"]')).toHaveAttribute('aria-current', 'true');

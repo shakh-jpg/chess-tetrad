@@ -3,7 +3,7 @@
 // #/tasks, #/new, #/students/<id>). Pure functions: no DOM, no history (see ui/shell.js).
 //
 // Roles:
-//   'coach'   — signed in as a coach: Тетрадь, Добавить, Играть, Ученики, Профиль
+//   'coach'   — signed in as a coach: Тетрадь, Добавить, Играть, Ученики, Темы, Профиль
 //   'student' — signed in as a student: Задания, Тетрадь, Играть, Профиль (no coach tools)
 //   'local'   — no cloud or not signed in: Тетрадь, Добавить, Играть (with the engine), Профиль.
 //               #/students still opens and explains how to connect the cloud, but has no tab.
@@ -18,13 +18,14 @@ export var SECTIONS = {
   profile: { title: 'Профиль' },
   tasks: { title: 'Задания' },
   play: { title: 'Играть' },
+  topics: { title: 'Темы' },
   new: { title: 'Новая партия' }
 };
 
 /** Tabs of the section bar, in order. @param {Role} role @returns {string[]} */
 export function tabsFor(role) {
   if (role === 'student') return ['tasks', 'tetrad', 'play', 'profile'];
-  if (role === 'coach') return ['tetrad', 'add', 'play', 'students', 'profile'];
+  if (role === 'coach') return ['tetrad', 'add', 'play', 'students', 'topics', 'profile'];
   return ['tetrad', 'add', 'play', 'profile'];
 }
 
@@ -41,6 +42,7 @@ export function allowed(role, section) {
   if (section === 'tasks') return role === 'student';
   if (section === 'add') return role !== 'student';
   if (section === 'students') return role !== 'student'; // 'local': a page that explains how to connect
+  if (section === 'topics') return role === 'coach'; // «Темы»: the coach's curriculum (prototype)
   return false;
 }
 

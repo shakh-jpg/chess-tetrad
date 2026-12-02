@@ -116,7 +116,7 @@ test.describe('online', () => {
     const C = await W.open(browser, 'coach');
     const S = await W.open(browser, 'a');
     const c = C.page, s = S.page;
-    await expect(visibleTabs(c)).toHaveText(['Тетрадь', 'Добавить', 'Играть', 'Ученики', 'Профиль']);
+    await expect(visibleTabs(c)).toHaveText(['Тетрадь', 'Добавить', 'Играть', 'Ученики', 'Темы', 'Профиль']);
     await expect(visibleTabs(s)).toHaveText(['Задания', 'Тетрадь', 'Играть', 'Профиль']);
 
     // from the student's card: «Вызвать на партию» opens the form with this student
@@ -305,7 +305,7 @@ test('phone 375 and 360: five tabs fit with readable labels; the engine game scr
     await page.addInitScript(() => { window.__tetradPlayTest = { botMoves: ['e7e5'] }; });
     const errors = await openApp(page);
     const tabs = visibleTabs(page);
-    await expect(tabs).toHaveText(['Тетрадь', 'Добавить', 'Играть', 'Ученики', 'Профиль']);
+    await expect(tabs).toHaveText(['Тетрадь', 'Добавить', 'Играть', 'Ученики', 'Темы', 'Профиль']);
     for (const t of await tabs.all()) {
       const b = await t.boundingBox();
       expect(b.height).toBeGreaterThanOrEqual(44);
