@@ -1,7 +1,7 @@
 // Entry point.
 import './fonts.css';
 import './styles.css';
-import { start, openModal, appContext, setProgressHook, setGamesHook, setLiveCloud } from './ui/app.js';
+import { start, openModal, appContext, setProgressHook, setAttemptHook, setGamesHook, setLiveCloud } from './ui/app.js';
 import { initShell, nav } from './ui/shell.js';
 import { initInstall, registerSW } from './pwa/pwa.js';
 import { initAccount } from './ui/account.js';
@@ -21,6 +21,7 @@ start().then(function () {
   var ctx = appContext();
   var account = initAccount(ctx);
   setProgressHook(account.onProgress);
+  setAttemptHook(account.onAttempt);
   setGamesHook(account.onGame);
   // Online lesson (stage 5): needs the cloud account; hidden without it.
   if (account.cloud) setLiveCloud(account.cloud);

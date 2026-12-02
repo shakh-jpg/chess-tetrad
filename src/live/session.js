@@ -33,7 +33,8 @@ export function createLessonSession(o) {
   var st = {
     role: o.role, status: 'connecting', open: false, members: [], coachHere: false,
     lock: true, eng: false, hide: false, rev: 0, doc: null, synced: false, coach: o.coachName || '', ended: false,
-    solve: null
+    solve: null,
+    score: null // a student: the own puzzle counter from the coach {t, s, f, r} (null: none yet)
   };
   var mirror = null, lastMt = '', bookComments = null, applying = false;
   // "Решение: скрыто": nodes present when the record was opened, and the copy last sent
@@ -88,6 +89,7 @@ export function createLessonSession(o) {
   function sendState() {
     clearTimeout(stateTimer); stateTimer = null; lastState = Date.now();
     if (st.open && st.doc) T.sendCoach('state', statePayload());
+    if (H.stateSent) H.stateSent(); // e.g. the puzzle counters of the students who (re)joined
   }
   // many students may say hello at once (after a network break): one state message for all
   function scheduleState() {
@@ -156,6 +158,12 @@ export function createLessonSession(o) {
     scheduleCur(DRAW_MS);
   }
   function sendMode() { if (isCoach && st.open) T.sendCoach('mode', { lock: st.lock, eng: st.eng, flip: !!S.flipped }); }
+  // the nick of the student who sent a move: from the presence list by the student's key (what the
+  // coach sees as «В уроке: …»), else the nick in the message
+  function who(m) {
+    var p = m.k ? st.members.filter(function (x) { return x.r === 's' && x.k === m.k; })[0] : null;
+    return (p && p.n) || m.n || 'Ученик';
+  }
   function onStudent(evt, payload) {
     var m = P.parseStudentMsg(evt, payload);
     if (m && m.t === 'tbq') { if (H.takebackAsked) H.takebackAsked({ k: m.k, g: m.g, ply: m.ply, n: m.n }); return; }
@@ -168,7 +176,7 @@ export function createLessonSession(o) {
     // the coach is solving a puzzle: no free navigation; a move is an attempt at the current position
     // (the coach's app checks it against the solution, plays the reply and tells everyone)
     if (H.solving && H.solving()) {
-      if (m.t === 'mv' && at === S.cur && H.solveMove) H.solveMove(m.san);
+      if (m.t === 'mv' && at === S.cur && H.solveMove) H.solveMove(m.san, who(m));
       return;
     }
     if (m.t === 'go') {
@@ -225,6 +233,7 @@ export function createLessonSession(o) {
     if (!m || isCoach) return;
     if (m.t === 'end') { finish('ended'); return; }
     if (m.t === 'tba') { if (m.k === myKey && H.takebackAnswer) H.takebackAnswer({ g: m.g, ok: m.ok }); return; }
+    if (m.t === 'sc') { if (m.k === myKey) { st.score = { t: m.total, s: m.s, f: m.f, r: m.r }; H.applied('score'); } return; }
     if (m.t === 'mode') { applyMode(m); H.applied('mode'); return; }
     if (m.t === 'state') { applyState(m); return; }
     if (!st.synced || !st.doc || m.d !== st.doc.id) { resync(); return; }
@@ -250,7 +259,7 @@ export function createLessonSession(o) {
   function proposeMove(mv) {
     if (isCoach || !st.open || !st.synced || st.lock) return false;
     var g = new Chess(S.cur.fen), m = g.move(mv);
-    if (m) T.sendStudent('mv', { d: st.doc.id, rev: st.rev, at: P.nodePath(S.cur), san: m.san });
+    if (m) T.sendStudent('mv', { d: st.doc.id, rev: st.rev, at: P.nodePath(S.cur), san: m.san, k: myKey, n: P.cleanText(o.me && o.me.n, P.LIMITS.nick) });
     return true;
   }
 
@@ -314,6 +323,11 @@ export function createLessonSession(o) {
       if (isCoach || !st.open || !st.coachHere) return false;
       T.sendStudent('tbq', { k: myKey, g: String(game).slice(0, 40), ply: ply, n: P.cleanText(o.me && o.me.n, P.LIMITS.nick) });
       return true;
+    },
+    // the coach: the puzzle counter of each student in the lesson: [{k, t, s, f, r}]
+    sendScores: function (list) {
+      if (!isCoach || !st.open) return;
+      (list || []).forEach(function (x) { T.sendCoach('sc', { k: x.k, t: x.t, s: x.s, f: x.f, r: x.r }); });
     },
     // the coach: the answer for the student with this key
     answerTakeback: function (key, game, ok) { if (isCoach && st.open) T.sendCoach('tba', { k: key, g: game, ok: !!ok }); },

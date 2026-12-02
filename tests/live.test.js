@@ -494,7 +494,7 @@ describe('lesson session: puzzle solving is led by the coach', () => {
     coach.setMode({ lock: false });
     startSolve(); tick();
     stu.proposeMove('Rd7');                                               // wrong
-    expect(solveMove).toHaveBeenLastCalledWith('Rd7');
+    expect(solveMove).toHaveBeenLastCalledWith('Rd7', 'С'); // with the nick of who moved (the lesson's counter)
     tick();
     expect(stu.state.solve.wrong).toBe(1);
     expect(text(cS)).toBe('1. Rd8+ Rxd8 2. Rxd8#');                       // the coach's tree is untouched (no new variation)

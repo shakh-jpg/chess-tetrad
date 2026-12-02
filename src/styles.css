@@ -109,10 +109,14 @@ h2, h3 { margin: 0; font-family: var(--f-text); font-weight: 600; text-wrap: bal
 .lv-seg { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .lv-lbl { color: var(--muted); }
 .lv-pick { display: grid; gap: 6px; margin: 8px 0; max-height: 50vh; overflow: auto; }
+/* the lesson's puzzle counter: «Решено: 7 из 9 · с первой попытки: 5», then each student */
+.ban .lv-score { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ban .lv-kids { display: inline-flex; flex-wrap: wrap; gap: 2px 12px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ban .lv-kid b { color: var(--ink); font-weight: 600; }
 @media (max-width: 899px) {
   /* compact on phones: one line of text, then the toggles and "end" in a 2-column grid */
   .livebar { gap: 6px 8px; padding: 8px 10px; }
-  .livebar .lv-who { flex: 1 1 100%; font-size: 13px; }
+  .livebar .lv-who, .livebar .lv-score, .livebar .lv-kids { flex: 1 1 100%; font-size: 13px; }
   .lv-act { margin-left: 0; width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .lv-act .btn { min-width: 0; min-height: 44px; padding: 6px 8px; white-space: normal; line-height: 1.2; }
   .lv-seg { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; }

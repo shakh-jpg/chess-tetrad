@@ -319,3 +319,21 @@ describe('sign-out of a student', () => {
     expect(store).toEqual({ p: {}, a: {}, g: {} });
   });
 });
+
+// the online lesson's counter: a lesson puzzle that is also in the student's set
+describe('onAttempt: only the attempts log, not the spaced repetition', () => {
+  it('queues one attempt row for a set item; no progress row; local books and missing queue: nothing', () => {
+    const q = createQueue(), a = createQueue({ keyOf: (r) => r.id });
+    const s = createSync({ api: {}, queue: q, attempts: a, getBooks: () => [], putBook: () => {}, newId: () => '00000000-0000-4000-8000-000000000001' });
+    const set = { id: 'set-S1', name: 'Мат в 1', remote: { setId: 'S1' }, items: [] };
+    const item = { id: 'i1', type: 'puzzle' };
+    expect(s.onAttempt(set, item, { kind: 'help', wrong: 2, hints: 0, seconds: null, at: 5 })).toBe(true);
+    expect(s.onAttempt({ id: 'local', name: 'Моя', items: [] }, item, { kind: 'clean' })).toBe(false);
+    expect(s.onAttempt(set, item, { kind: 'bogus' })).toBe(false);
+    expect(q.size()).toBe(0);
+    expect(a.size()).toBe(1);
+    expect(item.stat).toBeUndefined();
+    const s2 = createSync({ api: {}, queue: createQueue(), getBooks: () => [], putBook: () => {} });
+    expect(s2.onAttempt(set, item, { kind: 'clean' })).toBe(false);
+  });
+});

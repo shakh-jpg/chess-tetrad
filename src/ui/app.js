@@ -111,7 +111,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
     // online lesson: a student's move is a request; the coach's board decides. Also while solving:
     // the student's solving mode is the coach's (live.js), the coach's app checks the attempt.
     if (Live.interceptMove(mv)) { S.sel = null; S.dots = []; renderBoard(); return; }
-    if (S.mode === 'solve' && S.solve && !S.solve.done) return solveMove(mv);
+    if (S.mode === 'solve' && S.solve && !S.solve.done) return countedSolveMove(mv, null);
     var res = Core.tryMove(S.cur, mv);
     if (!res) return;
     S.cur = res.node; S.sel = null; S.dots = []; S.hint = null;
@@ -124,12 +124,25 @@ import { savePageImages } from '../pdf-import/page-images.js';
     S.solve = { node: S.root, done: false, wrong: 0, hints: 0, busy: false, msg: '', t0: Date.now() };
     S.cur = S.root; S.hint = null;
   }
-  function solveMove(mv) {
+  // is this move right in the puzzle? null: not a legal move here
+  function solveVerdict(mv) {
     var sol = S.solve.node.kids[0];
     var g = new C(S.cur.fen), m = g.move(mv);
-    if (!m) return;
-    var ok = sol && sol.san === m.san;
-    var altMate = !ok && g.in_checkmate();
+    if (!m) return null;
+    var ok = !!sol && sol.san === m.san;
+    return { g: g, m: m, sol: sol, ok: ok, altMate: !ok && g.in_checkmate() };
+  }
+  // a solving move that the online lesson's counter sees (who: the student's nick, null: this board's own move)
+  function countedSolveMove(mv, who) {
+    var v = solveVerdict(mv);
+    if (!v) return;
+    Live.solveAttempt(who, v.ok || v.altMate); // before solveMove: the last move finishes the puzzle
+    solveMove(mv);
+  }
+  function solveMove(mv) {
+    var v = solveVerdict(mv);
+    if (!v) return;
+    var g = v.g, m = v.m, sol = v.sol, ok = v.ok, altMate = v.altMate;
     if (ok || altMate) {
       S.hint = null; S.sel = null; S.dots = [];
       var node = ok ? sol : Core.addChild(S.cur, m.san, g.fen());
@@ -160,9 +173,9 @@ import { savePageImages } from '../pdf-import/page-images.js';
   }
   function solvingNow() { return S.mode === 'solve' && !!S.solve && !S.solve.done; }
   // a student's move while the coach is solving: an attempt on the coach's board
-  function lessonSolveMove(san) {
+  function lessonSolveMove(san, who) {
     if (!solvingNow() || S.solve.busy) return false;
-    solveMove(san);
+    countedSolveMove(san, who || 'Ученик');
     return true;
   }
   // the student's board takes the coach's solving state (no local solving during the lesson)
@@ -210,7 +223,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
   function lockedNow() { return solutionLocked(S.book, S.item) && S.mode === 'solve' && !!S.solve && !S.solve.done; }
   function showSolution() {
     if (!S.solve || lockedNow() || Live.controlsBlocked()) return;
-    if (!S.solve.done) recordResult('fail');
+    if (!S.solve.done) { recordResult('fail'); S.solve.shown = true; } // shown: not «решено» on the lesson's counter
     S.solve.done = true; S.hint = null; S.solve.msg = 'Решение показано.';
     var path = []; var n = S.solve.node; while (n.kids[0]) { n = n.kids[0]; path.push(n); }
     var i = 0, sv = S.solve; // fix: stop the animation if another item / a new attempt was opened
@@ -769,6 +782,8 @@ import { savePageImages } from '../pdf-import/page-images.js';
     scheduleEngine: scheduleEngine, stopEngineRun: stopEngineRun,
     drawPayload: drawPayload, applyDraw: applyDraw,
     solvePayload: solvePayload, solving: solvingNow, solveMove: lessonSolveMove, applySolve: applyLiveSolve,
+    // the student's result of a lesson puzzle that is also in a coach's set: only the attempts log (sync)
+    lessonAttempt: function (book, item, attempt) { if (attemptHook) { try { attemptHook(book, item, attempt); } catch (e) { /* the cloud must not break the lesson */ } } },
     onTakebackAsked: function (r) { Play.takebackAsked(r); },
     onTakebackAnswer: function (a) { Play.takebackAnswered(a); },
     getActiveEditor: function () { return activeEditor; },
@@ -853,6 +868,9 @@ export function setLiveCloud(cloud) { Live.setCloud(cloud); Play.setCloud(cloud)
 // Stage 4: hook for the cloud sync (called after a puzzle result is recorded locally).
 var progressHook = null;
 export function setProgressHook(fn) { progressHook = fn; }
+// One attempt for the coach's statistics only (no spaced repetition): attemptHook(book, item, attempt)
+var attemptHook = null;
+export function setAttemptHook(fn) { attemptHook = fn; }
 // Student's recorded games -> the coach: gamesHook(item, deleted)
 var gamesHook = null;
 export function setGamesHook(fn) { gamesHook = fn; }

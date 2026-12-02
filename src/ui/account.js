@@ -669,6 +669,11 @@ export function initAccount(ctx) {
       if (!isRemoteBook(book)) return;
       ensure().then(function (s) { s.onProgress(book, item, attempt); }).catch(function () {});
     },
+    // a lesson puzzle that is also in the student's set: one attempt for the coach's statistics
+    onAttempt: function (book, item, attempt) {
+      if (!isRemoteBook(book) || nav.role() !== 'student') return;
+      ensure().then(function (s) { s.onAttempt(book, item, attempt); }).catch(function () {});
+    },
     // a student's own recorded game changed (or was deleted): queued for the coach
     onGame: function (item, deleted) {
       // after a sign-out a shared game is not queued: it would go to the next account on this device

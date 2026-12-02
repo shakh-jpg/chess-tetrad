@@ -187,9 +187,19 @@ export function parseCoachMsg(evt, payload) {
       sv: cleanSolve(p.sv)
     };
   }
-  if (n > (evt === 'tree' || evt === 'view' ? LIMITS.bigMsg : LIMITS.smallMsg)) return null;
+  if (n > (evt === 'tree' || evt === 'view' || evt === 'sc' ? LIMITS.bigMsg : LIMITS.smallMsg)) return null;
   if (evt === 'mode') return { t: 'mode', lock: p.lock !== false, eng: p.eng === true, flip: p.flip === true };
   if (evt === 'end') return { t: 'end' };
+  // the puzzle counter of the student with this key: t total, s solved, f first try;
+  // r: [document, 'clean'|'help'|'fail', wrong moves, hints] for the puzzles the student made a move in
+  if (evt === 'sc') {
+    var ks = cleanText(p.k, 24);
+    if (!ks || !isInt(p.t, 0, 9999) || !isInt(p.s, 0, 9999) || !isInt(p.f, 0, 9999) || p.s > p.t || p.f > p.s) return null;
+    var rs = Array.isArray(p.r) ? p.r.slice(0, 150).filter(function (/** @type {any} */ x) {
+      return Array.isArray(x) && x.length === 4 && DOC_ID.test(x[0]) && ['clean', 'help', 'fail'].indexOf(x[1]) >= 0 && isInt(x[2], 0, 999) && isInt(x[3], 0, 999);
+    }).map(function (/** @type {any} */ x) { return [x[0], x[1], x[2], x[3]]; }) : [];
+    return { t: 'sc', k: ks, total: p.t, s: p.s, f: p.f, r: rs };
+  }
   // the coach's answer to a takeback request (for the student with this key)
   if (evt === 'tba') {
     var ka = cleanText(p.k, 24), ga = cleanText(p.g, 40);
@@ -233,7 +243,15 @@ export function parseStudentMsg(evt, payload) {
   var path = cleanPath(p.at);
   if (!path) return null;
   if (evt === 'go') return { t: 'go', d: p.d, rev: p.rev, at: path };
-  if (evt === 'mv' && typeof p.san === 'string' && SAN.test(p.san)) return { t: 'mv', d: p.d, rev: p.rev, at: path, san: p.san };
+  if (evt === 'mv' && typeof p.san === 'string' && SAN.test(p.san)) {
+    /** @type {any} */
+    var out = { t: 'mv', d: p.d, rev: p.rev, at: path, san: p.san };
+    // who made the move (the lesson's puzzle counter): the student's key and nick, both optional
+    var kw = cleanText(p.k, 24), nw = cleanText(p.n, LIMITS.nick);
+    if (kw) out.k = kw;
+    if (nw) out.n = nw;
+    return out;
+  }
   return null;
 }
 
@@ -241,7 +259,10 @@ export function parseStudentMsg(evt, payload) {
 export function cleanPresence(meta) {
   if (!isObj(meta)) return null;
   var m = /** @type {any} */ (meta);
-  return { r: m.r === 'c' ? 'c' : 's', n: cleanText(m.n, LIMITS.nick) || '—' };
+  var out = { r: m.r === 'c' ? 'c' : 's', n: cleanText(m.n, LIMITS.nick) || '—' };
+  var k = cleanText(m.k, 24);
+  if (k) /** @type {any} */ (out).k = k; // the student's key in this lesson (the counter is sent to it)
+  return out;
 }
 
 /** Short random id for a lesson document. */

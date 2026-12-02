@@ -94,6 +94,16 @@ export function createSync(deps) {
       if (state.role === 'student') scheduleFlush();
       return true;
     },
+    // Only the attempts log (the coach's statistics), not the spaced repetition: a puzzle of the
+    // student's set solved together in the online lesson (live/live.js).
+    onAttempt: function (book, item, attempt) {
+      if (!isRemoteBook(book) || !item || !attemptsQ) return false;
+      var row = attemptToRow(item.id, attempt, deps.newId);
+      if (!row) return false;
+      attemptsQ.enqueue(row);
+      if (state.role === 'student') scheduleFlush();
+      return true;
+    },
     // A shared recorded game was changed (every move is saved) or deleted on this device.
     onGame: function (item, deleted) {
       if (!gamesQ) return false;

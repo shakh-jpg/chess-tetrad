@@ -10,9 +10,11 @@ import { ensureBook, newGameItem, LESSONS_BOOK, RECORD_BOOK } from '../ui/record
 import { createLessonSession } from './session.js';
 import { cleanText } from './protocol.js';
 import { cloudBackend, testBackend, lessonsMissing } from './backend.js';
+import { createTally, scoreLine, lessonSection } from './tally.js';
 
 var OWN_BOOKS = [LESSONS_BOOK, RECORD_BOOK, 'Мои позиции'];
 var STORE_KEY = 'st.lesson';
+var ATT_KEY = 'st.lesson.att'; // a student: lesson puzzles already sent to the coach's statistics
 var POLL_MS = 45000;
 var NOT_ENABLED = 'Онлайн-урок ещё не включён в облаке. Нужно обновление облака (инструкция «Обновление: онлайн-урок»).';
 
@@ -20,6 +22,7 @@ export function createLive(ctx) {
   var S = ctx.S, toast = ctx.toast, openModal = ctx.openModal;
   var backend = null, session = null, lesson = null, offer = null, resume = null;
   var inited = false, pollTimer = null, saveTimer = null, engineToastShown = false, polling = false, leaveMsg = '', endedIds = {}, peek = false;
+  var tally = null; // the coach: the lesson's puzzle counter (tally.js)
 
   function role() { return backend ? backend.role() : 'none'; }
   function studentIn() { return !!(session && session.state.role === 's' && session.state.open); }
@@ -29,7 +32,13 @@ export function createLive(ctx) {
   function dateLabel(t) { var d = new Date(t); return ('0' + d.getDate()).slice(-2) + '.' + ('0' + (d.getMonth() + 1)).slice(-2) + '.' + d.getFullYear(); }
   function storeSoon() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(function () { if (session && lesson) lsSet(STORE_KEY, { id: lesson.id, role: lesson.role, snap: session.snapshot() }); }, 1500);
+    saveTimer = setTimeout(function () {
+      if (!session || !lesson) return;
+      var v = { id: lesson.id, role: lesson.role, snap: session.snapshot() };
+      if (lesson.role === 'c' && tally) v.tally = tally.toJSON();
+      if (lesson.role === 's' && session.state.score) v.score = session.state.score;
+      lsSet(STORE_KEY, v);
+    }, 1500);
   }
   // docs of an earlier session of the same lesson (page reload, reconnection) + the current ones
   function mergeSnap(a, b) {
@@ -45,9 +54,19 @@ export function createLive(ctx) {
   }
   // Every record of the lesson goes to «Уроки» (format of «Записать партию»: headers, source 'live').
   // The coach's games recorded during the lesson are already in «Мои партии» and stay there.
-  function saveSnap(snap, asCoach) {
+  // extra.tally (the coach) / extra.score (a student: {t, s, f, r}): the puzzle counter — the records
+  // get a section «Урок 03.12.2026 · решено 7 из 9, …» and a puzzle a line about its result
+  function saveSnap(snap, asCoach, extra) {
     var now = Date.now(), book = null, last = null, n = 0;
     var who = cleanText((snap.participants || []).join(', '), 70);
+    var tl = extra && extra.tally, sc = extra && extra.score, section = '', notes = {};
+    if (tl) {
+      var sum = tl.summary();
+      if (sum.total) section = lessonSection(dateLabel(now), { t: sum.total, s: sum.solved, f: sum.first }, sum.students);
+    } else if (sc && sc.t) {
+      section = lessonSection(dateLabel(now), sc);
+      (sc.r || []).forEach(function (x) { notes[x[0]] = x[1] === 'clean' ? 'На уроке: решена с первой попытки' : x[1] === 'help' ? 'На уроке: решена' : 'На уроке: не решена'; });
+    }
     (snap.docs || []).forEach(function (d) {
       if (asCoach && d.recorded) return;
       if (!d.mt && d.fen === Core.START) return;
@@ -58,6 +77,9 @@ export function createLive(ctx) {
       it.title = cleanText(d.title, 100) + ' · урок ' + dateLabel(now);
       it.text = Core.toMovetext(r.root); it.plies = Core.mainLine(r.root).length;
       it.recorded = false;
+      if (section) it.section = section;
+      var note = tl ? tl.docNote(d.id) : notes[d.id];
+      if (note) it.note = note;
       book.items.push(it); last = it; n++;
     });
     if (book) Store.put(JSON.parse(JSON.stringify(book)));
@@ -75,7 +97,12 @@ export function createLive(ctx) {
     var stored = lsGet(STORE_KEY, null);
     var snap = mergeSnap(stored && stored.id === l.id ? stored.snap : null, s.snapshot());
     lsSet(STORE_KEY, null);
-    var r = saveSnap(snap, l.role === 'c');
+    // the puzzle on the board when the lesson ends counts as not solved (if its solving was started)
+    if (l.role === 'c' && tally && s.state.doc) tally.close(s.state.doc.id, 'left');
+    var score = l.role === 's' ? (s.state.score || (stored && stored.id === l.id ? stored.score : null)) : null;
+    var r = saveSnap(snap, l.role === 'c', l.role === 'c' ? { tally: tally } : { score: score });
+    if (l.role === 's') sendAttempts(l.id, snap, score);
+    tally = null;
     // the coach's solving mode was only a mirror: it does not outlive the lesson
     if (l.role === 's' && S.solve && S.solve.live) { S.mode = 'analyse'; S.solve = null; S.hint = null; }
     if (l.role === 'c') backend.endLesson(l.id).catch(function () { /* ends by itself after 12 hours */ });
@@ -98,13 +125,15 @@ export function createLive(ctx) {
   function hooks(asCoach) {
     return {
       applied: function (kind) {
+        if (kind === 'score') { bar(); storeSoon(); return; } // a student: the own counter from the coach
         if (asCoach && kind === 'move') ctx.saveItem();
         if (!asCoach && kind === 'state') { engineToastShown = false; if (window.innerWidth < 900) S.pane = 'board'; }
         ctx.renderAll(); ctx.scheduleEngine();
         if (kind === 'state' || kind === 'mode' || kind === 'view') bar();
         storeSoon();
       },
-      info: bar,
+      // the coach: a student who (re)joined gets the own counter (the presence list may come after the state)
+      info: asCoach ? function () { if (hasNewKey()) sendScores(); bar(); } : bar,
       toast: toast,
       engineOff: function () {
         if (asCoach || !S.engineOn) return;
@@ -120,6 +149,7 @@ export function createLive(ctx) {
       solveMove: asCoach ? ctx.solveMove : undefined,
       applySolve: asCoach ? undefined : ctx.applySolve,
       ended: function (reason) { finishLesson(reason); },
+      stateSent: asCoach ? sendScores : undefined,
       // «Попросить вернуть ход»: the coach's side asks the play screen, the student's side gets the answer
       takebackAsked: asCoach && ctx.onTakebackAsked ? ctx.onTakebackAsked : undefined,
       takebackAnswer: !asCoach && ctx.onTakebackAnswer ? ctx.onTakebackAnswer : undefined
@@ -132,6 +162,8 @@ export function createLive(ctx) {
     var p = backend.profile();
     if (S.mode === 'solve') { S.mode = 'analyse'; S.solve = null; S.hint = null; }
     lesson = { id: id, role: 'c' };
+    var stored = lsGet(STORE_KEY, null);
+    tally = createTally(stored && stored.id === id && stored.role === 'c' ? stored.tally : null);
     session = createLessonSession({ role: 'c', transport: backend.transport(id), S: S, me: { k: 'coach', n: p.display_name || 'Тренер' }, coachName: p.display_name || 'Тренер', hooks: hooks(true) });
     await session.start();
     ctx.renderAll(); bar();
@@ -192,7 +224,8 @@ export function createLive(ctx) {
         if (studentIn() && (!offer || offer.lesson_id !== lesson.id)) session.end();
         var stored = lsGet(STORE_KEY, null);
         if (stored && stored.role === 's' && !session && (!offer || offer.lesson_id !== stored.id)) {
-          var res = saveSnap(stored.snap, false); lsSet(STORE_KEY, null);
+          var res = saveSnap(stored.snap, false, { score: stored.score }); lsSet(STORE_KEY, null);
+          sendAttempts(stored.id, stored.snap, stored.score);
           if (res.n) { toast('Прошлый урок сохранён в книгу «' + LESSONS_BOOK + '».'); ctx.renderAll(); }
         }
       } else if (!session) {
@@ -203,11 +236,79 @@ export function createLive(ctx) {
     bar();
   }
 
+  // ------------------------------------------------------------ the puzzle counter (tally.js)
+  // coach: the board's solving state -> the counter (solving started; solved or shown)
+  function observe() {
+    if (!coachIn() || !tally) return;
+    var d = session.state.doc;
+    if (!d || !S.item || S.item.type !== 'puzzle' || S.mode !== 'solve' || !S.solve) return;
+    tally.open({ id: d.id, fen: d.fen });
+    if (S.solve.done && tally.close(d.id, S.solve.shown ? 'shown' : 'solved', { hints: S.solve.hints })) scoreChanged();
+  }
+  // coach: the record on the board is replaced: an unfinished puzzle counts as not solved
+  function closeCurrent() {
+    if (!coachIn() || !tally || !session.state.doc) return;
+    if (tally.close(session.state.doc.id, 'left')) scoreChanged();
+  }
+  function scoreChanged() { sendScores(); storeSoon(); bar(); }
+  var scoreKeys = {};
+  function hasNewKey() {
+    return !!(session && tally) && session.state.members.some(function (m) { return m.r === 's' && m.k && !scoreKeys[m.k]; });
+  }
+  // coach: each student in the lesson gets the own numbers (by the key in the presence list)
+  function sendScores() {
+    if (!coachIn() || !tally) return;
+    var list = [], done = {};
+    session.state.members.forEach(function (m) {
+      if (m.r !== 's' || !m.k || done[m.k]) return;
+      done[m.k] = true; scoreKeys[m.k] = true;
+      var x = tally.forStudent(m.n);
+      list.push({ k: m.k, t: x.t, s: x.s, f: x.f, r: x.r });
+    });
+    if (list.length) session.sendScores(list);
+  }
+  // a student, after the lesson: a lesson puzzle that is also in a coach's set the student has goes to
+  // the coach's statistics as one attempt (the attempts log only; the spaced repetition is not touched).
+  // Matched by the start position. Each puzzle of a lesson is sent once (leaving and joining again).
+  function sendAttempts(lessonId, snap, score) {
+    if (!score || !score.r || !score.r.length || !ctx.lessonAttempt) return;
+    var sent = lsGet(ATT_KEY, null);
+    var ids = sent && sent.id === lessonId && Array.isArray(sent.d) ? sent.d.slice() : [];
+    var fenOf = {};
+    ((snap && snap.docs) || []).forEach(function (d) { fenOf[d.id] = d.fen; });
+    var now = Date.now();
+    score.r.forEach(function (x) {
+      var fen = fenOf[x[0]];
+      if (!fen || ids.indexOf(x[0]) >= 0) return;
+      var hit = null;
+      S.books.some(function (b) {
+        if (!b.remote) return false;
+        var it = (b.items || []).filter(function (i) { return i.type === 'puzzle' && i.startFen === fen; })[0];
+        if (it) hit = { book: b, item: it };
+        return !!it;
+      });
+      if (!hit) return;
+      ids.push(x[0]);
+      ctx.lessonAttempt(hit.book, hit.item, { kind: x[1], wrong: x[2], hints: x[3], seconds: null, at: now });
+    });
+    lsSet(ATT_KEY, { id: lessonId, d: ids.slice(-300) });
+  }
+
   // ------------------------------------------------------------ the panel
   function names(list, r) {
     var out = [];
     list.forEach(function (m) { if (m.r === r && out.indexOf(m.n) < 0) out.push(m.n); });
     return out;
+  }
+  // «Решено: 7 из 9 · с первой попытки: 5»; with two or more students also each of them
+  function coachScore() {
+    if (!tally) return '';
+    var sum = tally.summary();
+    if (!sum.total) return '';
+    var kids = sum.students.length > 1 ? '<span class="lv-kids">' + sum.students.map(function (x) {
+      return '<span class="lv-kid" data-score-kid="' + esc(x.n) + '"><b>' + esc(x.n) + '</b> ' + x.solved + ' из ' + sum.total + (x.first ? ', сразу ' + x.first : '') + '</span>';
+    }).join('') + '</span>' : '';
+    return '<span class="lv-score" data-score="all">' + esc(scoreLine(sum)) + '</span>' + kids;
   }
   function bar() {
     var el = $('#livebar'), btn = $('#btn-live');
@@ -219,7 +320,7 @@ export function createLive(ctx) {
     if (coachIn()) {
       var s = session.state, kids = names(s.members, 's');
       var net = s.status === 'denied' ? ' Нет доступа к каналу урока: проверьте настройки облака.' : s.status !== 'online' ? ' Нет связи, переподключаюсь…' : '';
-      html = '<span class="dot-live"></span><strong>Урок идёт</strong><span class="lv-who">' + (kids.length ? 'В уроке: ' + esc(kids.join(', ')) + '.' : 'Ученики ещё не подключились.') + esc(net) + '</span>' +
+      html = '<span class="dot-live"></span><strong>Урок идёт</strong><span class="lv-who">' + (kids.length ? 'В уроке: ' + esc(kids.join(', ')) + '.' : 'Ученики ещё не подключились.') + esc(net) + '</span>' + coachScore() +
         '<div class="ban-act lv-act"><span class="seg lv-seg" role="group" aria-label="Кто двигает фигуры"><span class="lv-lbl">Двигает:</span>' +
         '<button class="btn' + (s.lock ? ' on' : '') + '" data-live="lock" aria-pressed="' + s.lock + '">Ходит только тренер</button>' +
         '<button class="btn' + (!s.lock ? ' on' : '') + '" data-live="unlock" aria-pressed="' + !s.lock + '">Тренер и ученики</button></span>' +
@@ -237,6 +338,7 @@ export function createLive(ctx) {
       else if (t.status !== 'online') msg.push('Нет связи, переподключаюсь…');
       else if (!t.coachHere) msg.push('Тренер сейчас не на связи.');
       html = '<span class="dot-live"></span><strong>Идёт урок' + (t.coach ? ' · ' + esc(t.coach) : '') + '</strong><span class="lv-who">' + esc(msg.join(' ')) + '</span>' +
+        (t.score && t.score.t ? '<span class="lv-score" data-score="me">' + esc(scoreLine(t.score)) + '</span>' : '') +
         '<div class="ban-act"><button class="btn" data-live="leave">Выйти из урока</button></div>';
     } else if (r === 'student' && offer) {
       html = '<span class="dot-live"></span><strong>Тренер' + (offer.coach_name ? ' ' + esc(cleanText(offer.coach_name, 60)) : '') + ' начал урок</strong><span>Его доска появится у вас на экране.</span>' +
@@ -267,7 +369,7 @@ export function createLive(ctx) {
     } else if (a === 'peek') {
       if (!coachIn()) return;
       peek = !peek; ctx.renderAll(); bar();
-    } else if (a === 'end') { if (coachIn()) session.end(); }
+    } else if (a === 'end') { if (coachIn()) { closeCurrent(); session.end(); } }
     else if (a === 'leave') { if (studentIn()) session.end(); }
     else if (a === 'join') { join().catch(function () { toast('Не удалось подключиться к уроку.'); }); }
     else if (a === 'resume') {
@@ -278,14 +380,14 @@ export function createLive(ctx) {
       if (old) {
         backend.endLesson(old.lesson_id).catch(function () {});
         var stored = lsGet(STORE_KEY, null);
-        if (stored && stored.id === old.lesson_id) { saveSnap(stored.snap, true); lsSet(STORE_KEY, null); ctx.renderAll(); }
+        if (stored && stored.id === old.lesson_id) { saveSnap(stored.snap, true, { tally: createTally(stored.tally) }); lsSet(STORE_KEY, null); ctx.renderAll(); }
         toast('Урок закончен.');
       }
     }
   }
   function toggleLesson() {
     if (role() !== 'coach') return;
-    if (coachIn()) session.end(); else openStart();
+    if (coachIn()) { closeCurrent(); session.end(); } else openStart();
   }
 
   // ------------------------------------------------------------ app hooks
@@ -323,7 +425,13 @@ export function createLive(ctx) {
     // a student in the lesson: no «Решать», «Подсказка», «Ещё раз», «Следующая задача», … — the coach leads
     controlsBlocked: function () { return studentIn(); },
     // the coach's solving changed (started, a move, the reply, a hint, «Показать решение», …)
-    solveChanged: function () { if (coachIn()) { session.curChanged(); storeSoon(); } },
+    solveChanged: function () { if (coachIn()) { observe(); session.curChanged(); storeSoon(); } },
+    // a solving move on the coach's board: who — the student's nick, null — the coach's own move
+    solveAttempt: function (who, ok) {
+      if (!coachIn() || !tally) return;
+      observe();
+      if (session.state.doc) tally.move(session.state.doc.id, who, ok);
+    },
     isOn: function () { return coachIn() || (studentIn() && session.state.synced); },
     canSaveSetup: function () { return !studentIn(); },
     setup: function () { /* the position editor is not mirrored; a saved position opens as a new record and is sent */ },
@@ -334,10 +442,10 @@ export function createLive(ctx) {
     flipChanged: function () { if (coachIn()) session.flipChanged(); },
     // before the app replaces the board with another record: the lesson keeps the old one
     // (the student: the live board is kept, then itemLoaded() takes the student out of the lesson)
-    itemLeaving: function () { if (coachIn() || studentIn()) session.itemLeaving(); },
+    itemLeaving: function () { if (coachIn()) closeCurrent(); if (coachIn() || studentIn()) session.itemLeaving(); },
     itemLoaded: function () {
       if (!inited) return;
-      if (coachIn()) { session.docChanged(); peek = false; storeSoon(); ctx.renderAll(); bar(); return; }
+      if (coachIn()) { session.docChanged(); peek = false; observe(); storeSoon(); ctx.renderAll(); bar(); return; }
       if (studentIn()) { leaveMsg = 'Вы открыли свою запись и вышли из урока (вернуться — «Присоединиться»).'; session.end(); }
     },
     // the student's move during the lesson is a request to the coach
