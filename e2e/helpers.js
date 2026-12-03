@@ -68,6 +68,9 @@ export const GAME2 = '4e3b2c5d-6e7f-4a81-9bac-1d2e3f4a5b6c';
 export async function fakeCloud(page, role, opts) {
   await page.addInitScript(({ role, FEN, GAME1, GAME2, opts }) => {
     const DAY = 864e5, now = Date.now(), iso = (t) => new Date(t).toISOString();
+    // a played_on date as the app shows it: the browser's local day (not UTC — between 0 and 5 at night
+    // in Kazakhstan the UTC day is still yesterday)
+    const ymd = (t) => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
     const log = window.__cloudLog = [];
     const students = [
       { id: 's1', nick: 'Тимур', bound_at: iso(now - 30 * DAY), last_seen_at: iso(now - DAY), has_password: true, consent_at: iso(now - 30 * DAY) },
@@ -90,8 +93,8 @@ export async function fakeCloud(page, role, opts) {
     add('s2', 'a0', 'clean', 4, 0); add('s2', 'a1', 'fail', 12, 4);
     // two games Timur recorded himself (not reviewed yet); without the moves, as in the overview
     const games = (opts && opts.noGames) ? null : [
-      { id: GAME1, student_id: 's1', opponent: 'Айдана', event: 'Первенство клуба, 3 тур', result: '0-1', color: 'w', played_on: iso(now).slice(0, 10), created_at: iso(now - 3600e3), updated_at: iso(now - 3600e3), reviewed_at: null },
-      { id: GAME2, student_id: 's1', opponent: 'Ерлан', event: 'Первенство клуба, 2 тур', result: '1/2-1/2', color: 'b', played_on: iso(now - DAY).slice(0, 10), created_at: iso(now - DAY), updated_at: iso(now - DAY), reviewed_at: null }
+      { id: GAME1, student_id: 's1', opponent: 'Айдана', event: 'Первенство клуба, 3 тур', result: '0-1', color: 'w', played_on: ymd(now), created_at: iso(now - 3600e3), updated_at: iso(now - 3600e3), reviewed_at: null },
+      { id: GAME2, student_id: 's1', opponent: 'Ерлан', event: 'Первенство клуба, 2 тур', result: '1/2-1/2', color: 'b', played_on: ymd(now - DAY), created_at: iso(now - DAY), updated_at: iso(now - DAY), reviewed_at: null }
     ];
     const moves = { [GAME1]: '1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7#', [GAME2]: '1. d4 d5 2. c4 e6' };
 
