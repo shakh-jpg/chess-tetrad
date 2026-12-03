@@ -13,6 +13,7 @@ const ALL = ['20261114000001_init.sql', '20261116000001_student_password.sql', '
   '20261122000001_attempts.sql', '20261122000002_parent_consent.sql', '20261122000003_cleanup.sql', '20261123000001_student_games.sql',
   '20261126000001_play.sql', '20261130000001_takeback.sql'];
 const NEW = MIG('20261203000001_topics_coaches.sql').replace("'ВПИШИТЕ_СВОЮ_ПОЧТУ'", "'admin@example.com'");
+const DEL = MIG('20261204000001_admin_delete_coach.sql');
 
 const U = {
   A: { sub: '00000000-0000-4000-8000-0000000000a1', email: 'a@example.com' },
@@ -68,6 +69,7 @@ beforeAll(async () => {
   await db.exec(read('./realtime-shim.sql'));
   for (const f of ALL) await db.exec(MIG(f));
   await db.exec(NEW);
+  await db.exec(DEL);
   for (const u of Object.values(U)) {
     await db.query('insert into auth.users (id, email, is_anonymous, email_confirmed_at) values ($1, $2, $3, $4)', [u.sub, u.email || null, !!u.is_anonymous, u.email ? new Date() : null]);
   }
@@ -234,8 +236,16 @@ describe('the administrator', () => {
     const r = await rpc(U.admin, 'admin_coaches', {});
     expect(r.ok).toBe(true);
     expect(r.coaches).toHaveLength(3);
-    expect(JSON.stringify(r)).not.toMatch(/Тимур|Аружан|Ерлан|Набор|student|lesson/i);
+    // only the NUMBER of students per coach (20261204000001); no name, set, lesson or id of a student
+    expect(r.coaches.map((c) => c.students)).toEqual([3, 1, 0]);
+    expect(JSON.stringify(r).replace(/"students":\d+/g, '')).not.toMatch(/Тимур|Аружан|Ерлан|Набор|student|lesson/i);
+    expect(JSON.stringify(r)).not.toContain(X.s1);
     expect(await rpc(U.admin, 'owns_student', { p_student_id: X.sb })).toBe(false);
+  });
+  it('coach B cannot delete coach A (only the administrator can)', async () => {
+    expect(await rpc(U.B, 'admin_delete_coach', { p_user: U.A.sub })).toEqual({ ok: false, error: 'not_admin' });
+    expect(await rpc(U.a1, 'admin_delete_coach', { p_user: U.A.sub })).toEqual({ ok: false, error: 'not_admin' });
+    expect(await rows(U.A, 'select id from public.students')).toHaveLength(3);
   });
   it('a coach who joined by an invitation is isolated as well', async () => {
     const C = { sub: uuid(950), email: 'c@example.com' };
@@ -270,7 +280,7 @@ describe('what the API roles may call at all', () => {
     const r = await db.query(`select distinct p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute') order by 1`);
     expect(r.rows.map((x) => x.proname)).toEqual([
-      '_lesson_live', 'accept_coach_invite', 'admin_coaches', 'admin_create_coach_invite', 'admin_revoke_coach_invite',
+      '_lesson_live', 'accept_coach_invite', 'admin_coaches', 'admin_create_coach_invite', 'admin_delete_coach', 'admin_revoke_coach_invite',
       'become_coach', 'create_student', 'end_lesson', 'is_admin', 'is_anonymous', 'is_coach', 'item_assigned_to_me',
       'lesson_topic_ok', 'mark_game_reviewed', 'my_live_lesson', 'my_play', 'my_student_id', 'my_student_login', 'owns_set',
       'owns_student', 'ping', 'play_cancel', 'play_challenge', 'play_draw', 'play_flag', 'play_get', 'play_move', 'play_resign',

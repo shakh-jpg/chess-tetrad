@@ -54,6 +54,35 @@ export function inviteRowHTML(i, esc) {
 }
 
 /**
+ * One coach in the administrator's list. «Удалить» for every other coach (needs user_id from
+ * migration 20261204000001; before it there is no button). @param {any} c @param {(s: string) => string} esc
+ */
+export function coachRowHTML(c, esc) {
+  var del = !c.me && c.user_id ? '<button class="btn danger" data-del-coach="' + esc(c.user_id) + '">Удалить</button>' : '';
+  var n = typeof c.students === 'number' ? ' · учеников: ' + c.students : '';
+  return '<li class="ci-row" data-coach="' + esc(c.user_id || '') + '"><span><b>' + esc(c.name || 'Тренер') + (c.me ? ' (вы)' : '') + '</b><span class="hint-note">' +
+    esc(c.email || '') + (c.since_ms ? ' · с ' + dateText(c.since_ms) : '') + n + '</span></span>' + del + '</li>';
+}
+/** The confirmation before deleting a coach (plain text for confirm()). @param {any} c */
+export function deleteCoachQuestion(c) {
+  return 'Удалить тренера ' + (c.name || 'Тренер') + (c.email ? ' (' + c.email + ')' : '') + '? Удалятся его ученики (' + (Number(c.students) || 0) +
+    '), наборы, темы, уроки и партии. Почта освободится — по ней можно зарегистрироваться заново. Отменить нельзя.';
+}
+var DELETE_ERRORS = {
+  no_delete: 'Удаление тренеров в облаке ещё не включено: выполните новый SQL (файл SQL_для_вставки_2026-12-04_delete_coach.sql) и попробуйте снова.',
+  self: 'Себя удалить нельзя.',
+  admin: 'Администратора удалить нельзя.',
+  not_found: 'Тренер не найден — возможно, он уже удалён. Список обновлён.',
+  not_admin: 'Удалять тренеров может только администратор.',
+  delete_failed: 'Облако не дало удалить тренера, ничего не изменилось. Сообщите разработчику код ошибки.'
+};
+/** @param {any} r an answer of admin_delete_coach */
+export function deleteCoachError(r) {
+  var code = (r && r.error) || 'delete_failed';
+  return (DELETE_ERRORS[code] || errorText(code)) + (code === 'delete_failed' && r && r.code ? ' (' + r.code + ')' : '');
+}
+
+/**
  * «Профиль → Тренеры» (administrator only).
  * @param {{api: any, openModal: Function, toast: Function, esc: (s: string) => string, base: string}} ctx
  */
@@ -66,14 +95,15 @@ export function openCoachesDialog(ctx) {
     '<div id="ci-lists"><p class="hint-note">Загружаю…</p></div><p id="ci-st" class="status"></p>' +
     '<div class="modal-act"><button class="btn" data-close>Закрыть</button></div>', 'wide');
   var lists = m.el.querySelector('#ci-lists'), st = m.el.querySelector('#ci-st');
+  /** @type {any[]} */
+  var coaches = [];
   function bad(e) { st.className = 'status bad'; st.textContent = typeof e === 'string' ? errorText(e) : 'Нет связи с облаком: ' + ((e && e.message) || e); }
   async function load() {
     try {
       var r = await ctx.api.adminCoaches();
       if (!r || !r.ok) { lists.innerHTML = ''; bad((r && r.error) || 'not_admin'); return; }
-      lists.innerHTML = '<h4>Тренеры (' + r.coaches.length + ')</h4><ul class="ci-list" id="ci-coaches">' + r.coaches.map(function (c) {
-        return '<li class="ci-row"><span><b>' + esc(c.name || 'Тренер') + (c.me ? ' (вы)' : '') + '</b><span class="hint-note">' + esc(c.email || '') + (c.since_ms ? ' · с ' + dateText(c.since_ms) : '') + '</span></span></li>';
-      }).join('') + '</ul>' +
+      coaches = r.coaches;
+      lists.innerHTML = '<h4>Тренеры (' + r.coaches.length + ')</h4><ul class="ci-list" id="ci-coaches">' + r.coaches.map(function (c) { return coachRowHTML(c, esc); }).join('') + '</ul>' +
         '<h4>Приглашения</h4>' + (r.invites.length ? '<ul class="ci-list" id="ci-invites">' + r.invites.map(function (i) { return inviteRowHTML(i, esc); }).join('') + '</ul>' : '<p class="hint-note">Пока нет.</p>');
     } catch (e) { bad(e); }
   }
@@ -100,6 +130,8 @@ export function openCoachesDialog(ctx) {
     } catch (e) { bad(e); } finally { b.disabled = false; }
   });
   lists.addEventListener('click', async function (e) {
+    var d = e.target && /** @type {HTMLElement} */ (e.target).closest('[data-del-coach]');
+    if (d) { deleteCoach(/** @type {HTMLButtonElement} */ (d)); return; }
     var b = e.target && /** @type {HTMLElement} */ (e.target).closest('[data-revoke]');
     if (!b) return;
     if (!confirm('Отозвать приглашение? Ссылка перестанет работать.')) return;
@@ -110,6 +142,22 @@ export function openCoachesDialog(ctx) {
       load();
     } catch (err) { bad(err); }
   });
+  async function deleteCoach(btn) {
+    var id = btn.getAttribute('data-del-coach');
+    var c = coaches.find(function (x) { return x.user_id === id; });
+    if (!c || !confirm(deleteCoachQuestion(c))) return;
+    btn.disabled = true; st.textContent = '';
+    try {
+      var r = await ctx.api.adminDeleteCoach(id);
+      if (!r || !r.ok) {
+        st.className = 'status bad'; st.textContent = deleteCoachError(r);
+        if (r && r.error === 'not_found') load();
+        return;
+      }
+      ctx.toast('Тренер ' + (c.name || '') + ' удалён. Почта ' + (c.email || '') + ' свободна.');
+      load();
+    } catch (err) { bad(err); } finally { btn.disabled = false; }
+  }
   load();
   return m;
 }

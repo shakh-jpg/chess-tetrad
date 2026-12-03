@@ -300,3 +300,67 @@ test('another coach signs in on the same device: their own topics; the first coa
   expect(server.rows.size).toBe(1);
   expect(errors).toEqual([]);
 });
+
+test('administrator: deletes a coach after the confirmation; the list updates; not yourself', async ({ page }) => {
+  await fakeCloud(page, 'coach');
+  await page.addInitScript(() => {
+    const a = window.__tetradCloudTest.api, log = window.__cloudLog, now = Date.now();
+    const coaches = [{ user_id: 'u-me', name: 'Тренер Тест', email: 'me@example.com', since_ms: now - 30 * 864e5, me: true, students: 5 },
+      { user_id: 'u-t1', name: 'Тест Один', email: 't1@example.com', since_ms: now - 2 * 864e5, me: false, students: 2 },
+      { user_id: 'u-t2', name: 'Тест Два', email: 't2@example.com', since_ms: now - 864e5, me: false, students: 0 }];
+    a.isAdmin = async () => true;
+    a.adminCoaches = async () => ({ ok: true, coaches: JSON.parse(JSON.stringify(coaches)), invites: [] });
+    a.adminDeleteCoach = async (id) => {
+      log.push(['delete', id]);
+      const i = coaches.findIndex((c) => c.user_id === id);
+      if (i < 0) return { ok: false, error: 'not_found' };
+      const n = coaches[i].students; coaches.splice(i, 1);
+      return { ok: true, students: n };
+    };
+  });
+  const errors = await openApp(page);
+  page.removeAllListeners('dialog');
+  const asked = [];
+  let answer = false;
+  page.on('dialog', (d) => { asked.push(d.message()); return answer ? d.accept() : d.dismiss(); });
+  await page.locator('.secnav-i[data-sec="profile"]').click();
+  await page.locator('#btn-coaches').click();
+  await expect(page.locator('#ci-coaches .ci-row')).toHaveCount(3);
+  await expect(page.locator('#ci-coaches [data-del-coach]')).toHaveCount(2); // not for yourself
+  await expect(page.locator('#ci-coaches [data-coach="u-me"] [data-del-coach]')).toHaveCount(0);
+  await expect(page.locator('#ci-coaches [data-coach="u-t1"]')).toContainText('учеников: 2');
+  // «Отмена»: nothing is sent
+  await page.locator('[data-del-coach="u-t1"]').click();
+  expect(asked).toEqual(['Удалить тренера Тест Один (t1@example.com)? Удалятся его ученики (2), наборы, темы, уроки и партии. Почта освободится — по ней можно зарегистрироваться заново. Отменить нельзя.']);
+  await expect(page.locator('#ci-coaches .ci-row')).toHaveCount(3);
+  // «OK»: deleted, a toast, the list without the coach
+  answer = true;
+  await page.locator('[data-del-coach="u-t1"]').click();
+  await expect(page.locator('#ci-coaches .ci-row')).toHaveCount(2);
+  await expect(page.locator('#ci-coaches')).not.toContainText('t1@example.com');
+  await expect(page.locator('h4', { hasText: 'Тренеры (2)' })).toBeVisible();
+  await expect(page.locator('#toast')).toContainText('Тренер Тест Один удалён. Почта t1@example.com свободна.');
+  if (SHOTS) await page.screenshot({ path: SHOTS + '/admin-delete-coach.png' });
+  expect(await page.evaluate(() => window.__cloudLog.filter((x) => x[0] === 'delete'))).toEqual([['delete', 'u-t1']]);
+  expect(errors).toEqual([]);
+});
+
+test('administrator: before the SQL the delete function is missing — a clear line, no crash', async ({ page }) => {
+  await fakeCloud(page, 'coach');
+  await page.addInitScript(() => {
+    const a = window.__tetradCloudTest.api;
+    a.isAdmin = async () => true;
+    a.adminCoaches = async () => ({ ok: true, coaches: [{ user_id: 'u-me', name: 'Я', email: 'me@example.com', me: true, students: 0 },
+      { user_id: 'u-t1', name: 'Тест', email: 't1@example.com', me: false, students: 1 }], invites: [] });
+    a.adminDeleteCoach = async () => ({ ok: false, error: 'no_delete' }); // what api.js returns for a missing function
+  });
+  const errors = await openApp(page);
+  page.removeAllListeners('dialog');
+  page.on('dialog', (d) => d.accept());
+  await page.locator('.secnav-i[data-sec="profile"]').click();
+  await page.locator('#btn-coaches').click();
+  await page.locator('[data-del-coach="u-t1"]').click();
+  await expect(page.locator('#ci-st')).toContainText('выполните новый SQL');
+  await expect(page.locator('#ci-coaches .ci-row')).toHaveCount(2);
+  expect(errors).toEqual([]);
+});

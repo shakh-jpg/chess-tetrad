@@ -255,6 +255,10 @@ export function createApi(client, opts) {
     adminCoaches: function () { return rpc('admin_coaches', {}); },
     adminCreateInvite: function (note) { return rpc('admin_create_coach_invite', { p_note: note || null }); },
     adminRevokeInvite: function (id) { return rpc('admin_revoke_coach_invite', { p_id: id }); },
+    // migration 20261204000001; before it the function is missing -> a clear code instead of an error
+    adminDeleteCoach: async function (userId) {
+      try { return await rpc('admin_delete_coach', { p_user: userId }); } catch (e) { if (isMissing(e, 'admin_delete_coach')) return { ok: false, error: 'no_delete' }; throw e; }
+    },
     // {ok, already?} | {ok: false, error}; error 'no_invites' when the cloud has no such function yet
     acceptCoachInvite: async function (token, name) {
       try { return await rpc('accept_coach_invite', { p_token: token, p_display_name: name || null }); }
