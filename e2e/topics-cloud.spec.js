@@ -213,6 +213,33 @@ test('coach invitation: the link opens the account dialog; after the sign-in the
   expect(errors).toEqual([]);
 });
 
+test('coach invitation: the e-mail confirmed in another browser (no token on this device) — the account keeps the invitation', async ({ page }) => {
+  const TOKEN = 'AbCdEfGhIjKlMnOpQrStUvWxYz012345';
+  await fakeCloud(page, 'none', { signedOut: true });
+  await page.addInitScript((T) => {
+    const a = window.__tetradCloudTest.api, log = window.__cloudLog;
+    let role = 'none', signed = false, meta = { coach_invite: T };
+    a.session = async () => (signed ? { user: { id: 'u-new', is_anonymous: false, user_metadata: meta } } : null);
+    a.accountInvite = async () => (signed && typeof meta.coach_invite === 'string' ? meta.coach_invite : null);
+    a.dropAccountInvite = async () => { log.push(['drop']); meta = {}; };
+    a.whoami = async () => (role === 'coach' ? { role: 'coach', display_name: 'Айгерим' } : { role: 'none' });
+    a.coachSignIn = async () => { signed = true; log.push(['signIn']); return {}; };
+    a.becomeCoach = async () => { log.push(['becomeCoach']); return { ok: false, error: 'not_allowed' }; };
+    a.acceptCoachInvite = async (t) => { log.push(['accept', t]); role = 'coach'; return { ok: true }; };
+    a.isAdmin = async () => false;
+  }, TOKEN);
+  const errors = await openApp(page, './#/profile');
+  expect(await page.evaluate(() => localStorage.getItem('st.coachInvite'))).toBe(null);
+  await page.locator('.secnav-i[data-sec="profile"]').click();
+  await page.locator('#btn-account').click();
+  await page.locator('#acc-email').fill('new@example.com');
+  await page.locator('#acc-pass').fill('long-password-1');
+  await page.locator('#acc-in').click();
+  await expect(page.locator('.modal .status.good')).toContainText('Вы тренер');
+  expect(await page.evaluate(() => window.__cloudLog.filter((x) => x[0] !== 'overview'))).toEqual([['signIn'], ['accept', TOKEN], ['drop']]);
+  expect(errors).toEqual([]);
+});
+
 test('administrator: «Профиль → Тренеры» — a one-time link, coaches and invitations, revoke', async ({ page }) => {
   await fakeCloud(page, 'coach');
   await page.addInitScript(() => {

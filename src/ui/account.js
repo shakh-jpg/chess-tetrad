@@ -26,7 +26,7 @@ import { playHooks } from '../play/play.js';
 
 import { STUDENT_GAMES_BOOK, studentDataBooks } from '../coach/local-data.js';
 import { attachPreview } from './preview.js';
-import { pendingInvite, clearInvite, openCoachesDialog } from './coach-invites.js';
+import { pendingInvite, clearInvite, openCoachesDialog, readInviteHash } from './coach-invites.js';
 export { STUDENT_GAMES_BOOK };
 var RULES_URL = './rules.html'; // template page (public/rules.html), the coach edits the text
 
@@ -79,19 +79,28 @@ export function initAccount(ctx) {
 
   // A coach invitation (link #coach-invite=…, kept by coach-invites.js): spent after the e-mail sign-in.
   // Returns null (no invitation), {ok: true} or {ok: false, error}.
+  // The token is on this device (the link was opened here) or in the account's metadata (kept at
+  // sign-up, so the confirmation e-mail may open in any browser, e.g. Gmail's own on an iPhone).
   async function useInvite() {
-    var tok = pendingInvite();
+    var local = pendingInvite();
+    var meta = api.accountInvite ? await api.accountInvite() : null;
+    if (meta && !readInviteHash('#coach-invite=' + meta)) meta = null;
+    var tok = local || meta;
     if (!tok) return null;
     var r = await api.acceptCoachInvite(tok, null);
-    if (r && (r.ok || /^invite_|student_cannot_coach/.test(r.error || ''))) clearInvite();
+    if (r && (r.ok || /^invite_|student_cannot_coach/.test(r.error || ''))) {
+      if (local) clearInvite();
+      if (meta && api.dropAccountInvite) await api.dropAccountInvite();
+    }
     return r;
   }
   // after a sign-in that happened outside the dialog (the e-mail confirmation link): a signed-in
   // e-mail user who is not a coach yet uses the invitation
   async function inviteAfterSignIn() {
-    if (!pendingInvite() || !sync || sync.state.role !== 'none') return;
+    if (!sync || sync.state.role !== 'none') return;
     var s = await api.session();
     if (!s || !s.user || s.user.is_anonymous) return;
+    if (!pendingInvite() && !(api.accountInvite && await api.accountInvite())) return;
     var r = await useInvite();
     if (r && r.ok) { ctx.lsSet('st.cloud', true); await sync.refreshRole(); ctx.toast('Готово: вы тренер. Добавьте учеников в разделе «Ученики».'); }
     else if (r && r.error !== 'email_not_confirmed') ctx.toast(errorText(r.error), 'bad');
@@ -230,14 +239,14 @@ export function initAccount(ctx) {
       var c = creds();
       if (c.pass.length < 8) { status(est, 'bad', 'Пароль — не короче 8 символов.'); return; }
       try {
-        var d = await api.coachSignUp(c.email, c.pass);
+        var d = await api.coachSignUp(c.email, c.pass, pendingInvite());
         if (d && d.session) await afterCoachLogin();
-        else status(est, 'good', 'Письмо отправлено. Подтвердите почту по ссылке' + (pendingInvite() ? ' (откройте её в этом же браузере)' : '') + ' и войдите.');
+        else status(est, 'good', 'Письмо отправлено. Подтвердите почту по ссылке из письма и войдите' + (pendingInvite() ? ' — приглашение сработает в любом браузере.' : '.'));
       } catch (e) { status(est, 'bad', errMsg(e)); }
     });
     body.querySelector('#acc-link').addEventListener('click', async function () {
       var c = creds();
-      try { await api.sendMagicLink(c.email); status(est, 'good', 'Ссылка для входа отправлена на ' + c.email + '. Откройте её в этом же браузере.'); }
+      try { await api.sendMagicLink(c.email, pendingInvite()); status(est, 'good', 'Ссылка для входа отправлена на ' + c.email + '. Откройте её в этом же браузере.'); }
       catch (e) { status(est, 'bad', errMsg(e)); }
     });
   }

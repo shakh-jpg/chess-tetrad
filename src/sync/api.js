@@ -61,11 +61,26 @@ export function createApi(client, opts) {
       var o = await withCaptcha({});
       return unwrap(await client.auth.signInWithPassword(captcha ? { email: email, password: password, options: o } : { email: email, password: password }));
     },
-    coachSignUp: async function (email, password) {
-      return unwrap(await client.auth.signUp({ email: email, password: password, options: await withCaptcha(redirectTo ? { emailRedirectTo: redirectTo } : {}) }));
+    // invite: a coach invitation token (or null). It is kept in the new account's metadata, so the
+    // invitation works whichever browser opens the confirmation e-mail (an iPhone's Gmail opens its own).
+    coachSignUp: async function (email, password, invite) {
+      var o = redirectTo ? { emailRedirectTo: redirectTo } : {};
+      if (invite) o.data = { coach_invite: invite };
+      return unwrap(await client.auth.signUp({ email: email, password: password, options: await withCaptcha(o) }));
     },
-    sendMagicLink: async function (email) {
-      return unwrap(await client.auth.signInWithOtp({ email: email, options: await withCaptcha(Object.assign({ shouldCreateUser: true }, redirectTo ? { emailRedirectTo: redirectTo } : {})) }));
+    sendMagicLink: async function (email, invite) {
+      var o = Object.assign({ shouldCreateUser: true }, redirectTo ? { emailRedirectTo: redirectTo } : {});
+      if (invite) o.data = { coach_invite: invite };
+      return unwrap(await client.auth.signInWithOtp({ email: email, options: await withCaptcha(o) }));
+    },
+    // the invitation token kept in the signed-in user's metadata (or null); dropped once spent
+    accountInvite: async function () {
+      var s = await session();
+      var t = s && s.user && s.user.user_metadata && s.user.user_metadata.coach_invite;
+      return typeof t === 'string' ? t : null;
+    },
+    dropAccountInvite: async function () {
+      try { await client.auth.updateUser({ data: { coach_invite: null } }); } catch (e) { /* the server spent it anyway */ }
     },
     becomeCoach: function (name) { return rpc('become_coach', { p_display_name: name || null }); },
     signOut: async function () { return unwrap(await client.auth.signOut()); },

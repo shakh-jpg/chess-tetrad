@@ -17,8 +17,10 @@ function authClient() {
       signInAnonymously: async (arg) => { calls.push(['anon', arg]); session = { user: { id: 'a' } }; return { data: { session }, error: null }; },
       signInWithPassword: async (arg) => { calls.push(['password', arg]); return { data: {}, error: null }; },
       signUp: async (arg) => { calls.push(['signup', arg]); return { data: {}, error: null }; },
-      signInWithOtp: async (arg) => { calls.push(['otp', arg]); return { data: {}, error: null }; }
-    }
+      signInWithOtp: async (arg) => { calls.push(['otp', arg]); return { data: {}, error: null }; },
+      updateUser: async (arg) => { calls.push(['update', arg]); return { data: {}, error: null }; }
+    },
+    setSession: (s) => { session = s; }
   };
 }
 
@@ -76,6 +78,24 @@ describe('Supabase calls', () => {
     expect(captchaErrorText(new Error('captcha_cancelled'))).toMatch(/отменена/);
     expect(captchaErrorText({ message: 'captcha protection: request disallowed (no captcha response)' })).toMatch(/не приняло/);
     expect(captchaErrorText(new Error('Failed to fetch'))).toBe('');
+  });
+  it('a coach invitation goes into the new account (any browser may open the e-mail) and is dropped once spent', async () => {
+    const c = authClient();
+    const api = createApi(c, { redirectTo: 'https://x.test/' });
+    const T = 'AbCdEfGhIjKlMnOpQrStUvWxYz012345';
+    await api.coachSignUp('c@example.com', 'password1', T);
+    await api.sendMagicLink('c@example.com', T);
+    await api.coachSignUp('d@example.com', 'password1');
+    const auth = c.calls.filter((x) => x[0] !== 'rpc');
+    expect(auth[0][1].options.data).toEqual({ coach_invite: T });
+    expect(auth[0][1].options.emailRedirectTo).toBe('https://x.test/');
+    expect(auth[1][1].options.data).toEqual({ coach_invite: T });
+    expect(auth[2][1].options.data).toBe(undefined);
+    expect(await api.accountInvite()).toBe(null);
+    c.setSession({ user: { id: 'u', user_metadata: { coach_invite: T } } });
+    expect(await api.accountInvite()).toBe(T);
+    await api.dropAccountInvite();
+    expect(c.calls.at(-1)).toEqual(['update', { data: { coach_invite: null } }]);
   });
 });
 
