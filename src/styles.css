@@ -306,6 +306,8 @@ input.mono { letter-spacing: .04em; }
 .acc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .acc-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); margin: 8px 0; }
 .acc-card h4, #acc-body h4, .modal h4 { margin: 6px 0 2px; font: 600 15px var(--f-ui); }
+.btn.link { align-self: flex-start; padding: 4px 0; border: 0; background: none; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; min-height: 32px; }
+.btn.link:hover:not(:disabled) { border: 0; }
 .acc-list { display: flex; flex-direction: column; gap: 6px; }
 .acc-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.5fr) auto; gap: 8px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
 .acc-who { display: flex; flex-direction: column; min-width: 0; }

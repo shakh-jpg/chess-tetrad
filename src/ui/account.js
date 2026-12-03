@@ -27,8 +27,14 @@ import { playHooks } from '../play/play.js';
 import { STUDENT_GAMES_BOOK, studentDataBooks } from '../coach/local-data.js';
 import { attachPreview } from './preview.js';
 import { pendingInvite, clearInvite, openCoachesDialog, readInviteHash } from './coach-invites.js';
+import { readAuthLanding, cleanAuthUrl, normEmail, signUpExisting } from '../sync/auth-landing.js';
 export { STUDENT_GAMES_BOOK };
 var RULES_URL = './rules.html'; // template page (public/rules.html), the coach edits the text
+// coach sign-in messages (also checked by the tests)
+export var MSG_FORGOT_HINT = 'Если вы регистрировались по «Ссылке на почту» или не помните пароль — нажмите «Забыли пароль?».';
+export var MSG_NOT_REGISTERED = 'Если вы ещё не регистрировались — нажмите «Зарегистрироваться».';
+export function msgNotCoach(email) { return 'Вы вошли как ' + (email || 'тренер') + ', но вы ещё не тренер. Откройте ссылку-приглашение от администратора в этом браузере.'; }
+export var MSG_EXISTS = 'Эта почта уже зарегистрирована. Войдите со своим паролем или нажмите «Забыли пароль?».';
 
 // «Ученики» without a coach account: what it is and how to get it.
 function studentsExplainHTML(cloud) {
@@ -106,6 +112,53 @@ export function initAccount(ctx) {
     else if (r && r.error !== 'email_not_confirmed') ctx.toast(errorText(r.error), 'bad');
   }
 
+  // Signed in by the confirmation / magic link: finish the coach step right away. With an invitation
+  // (this device or the account) it is accepted (inviteAfterSignIn); without one the old way (the
+  // allowlist) is tried; if that is not allowed either, one clear line says what to do.
+  async function afterLinkSignIn() {
+    var hadInvite = !!(pendingInvite() || (api.accountInvite && await api.accountInvite()));
+    ctx.lsSet('st.cloud', true);
+    await autoSync(true);
+    if (hadInvite || !sync || sync.state.role !== 'none') return;
+    var r = null;
+    try { r = await api.becomeCoach(null); } catch (e) { /* offline: the dialog below explains nothing better */ }
+    if (r && r.ok) { await sync.refreshRole(); ctx.toast('Готово: вы тренер. Добавьте учеников в разделе «Ученики».'); return; }
+    if (r && r.error === 'student_cannot_coach') { ctx.toast(errorText(r.error), 'bad'); return; }
+    open({ cls: 'warn', text: msgNotCoach(await sessionEmail()) });
+  }
+
+  // What the e-mail link brought: sign in / new password / a clear line why nothing happened.
+  async function handleLanding(l, clean) {
+    var dropUrl = function () { try { history.replaceState(history.state, '', location.pathname + clean.search + clean.hash); } catch (e) { /* sandbox */ } };
+    if (l.kind === 'error') {
+      dropUrl();
+      open({ cls: 'bad', text: l.reset ? 'Ссылка для нового пароля устарела или уже использована. Нажмите «Забыли пароль?» ещё раз.'
+        : 'Ссылка из письма устарела или уже использована. Если почта уже подтверждена — просто войдите. ' + MSG_FORGOT_HINT });
+      return;
+    }
+    if (l.kind === 'token') {
+      dropUrl(); // the token must not stay in the address
+      try { await api.verifyEmailLink(l.tokenHash, l.type); }
+      catch (e) {
+        open({ cls: 'bad', text: l.reset ? 'Ссылка для нового пароля устарела или уже использована. Нажмите «Забыли пароль?» ещё раз.' : 'Ссылка из письма устарела или уже использована. Попробуйте войти.' });
+        return;
+      }
+      if (l.reset) { openNewPassword(); return; }
+      await afterLinkSignIn();
+      return;
+    }
+    // ?code=: supabase-js used it already if this browser asked for the e-mail
+    var s = await api.session();
+    var signed = !!(s && s.user && !s.user.is_anonymous);
+    dropUrl();
+    if (signed && l.reset) { openNewPassword(); return; }
+    if (signed) { await afterLinkSignIn(); return; }
+    if (ctx.lsGet('st.cloud', false)) autoSync(true);
+    open({ cls: 'warn', text: l.reset
+      ? 'Ссылка для нового пароля открылась не в том браузере, где вы нажали «Забыли пароль?». Откройте её в том же браузере (на iPhone: нажмите на ссылку и удерживайте → «Открыть в Safari») или нажмите «Забыли пароль?» здесь ещё раз.'
+      : 'Почта подтверждена. Войдите с почтой и паролем. ' + MSG_FORGOT_HINT });
+  }
+
   function putBook(book) {
     var i = ctx.S.books.findIndex(function (b) { return b.id === book.id; });
     if (i >= 0) {
@@ -133,6 +186,9 @@ export function initAccount(ctx) {
           getBooks: function () { return ctx.S.books; }, putBook: putBook, onChange: ctx.renderAll
         });
         // the online lesson (live/live.js) and the sections follow the role: coach / student / signed out
+        // the reset link opened in the browser that asked for it: supabase-js signs in and says so
+        // (deferred: auth calls inside the auth callback would wait for its lock)
+        if (api.onAuthChange) api.onAuthChange(function (ev) { if (ev === 'PASSWORD_RECOVERY') setTimeout(openNewPassword, 0); });
         var refresh = sync.refreshRole, syncNow = sync.syncNow;
         sync.refreshRole = async function () { var r = await refresh(); roleChanged(); return r; };
         sync.syncNow = async function () { var r = await syncNow(); roleChanged(); return r; };
@@ -149,15 +205,70 @@ export function initAccount(ctx) {
     try { await ensure(); await sync.syncNow(); await inviteAfterSignIn(); } catch (e) { /* offline or not configured: stay local */ }
   }
 
+  async function sessionEmail() { try { var s = await api.session(); return (s && s.user && s.user.email) || ''; } catch (e) { return ''; } }
+  // After a coach's e-mail sign-in (password, new password): an invitation first; without it (or if
+  // it did not work) the old way, the allowlist. est: the status line of the dialog.
+  async function finishCoach(m, body, est) {
+    // Already a coach (e.g. made one by an invitation earlier: such an e-mail is not in the allowlist,
+    // so become_coach would answer not_allowed): nothing to accept.
+    if (await sync.refreshRole() === 'coach') { ctx.lsSet('st.cloud', true); renderCoachAccount(m, body); return; }
+    var inv = await useInvite();
+    var r = inv && inv.ok ? inv : await api.becomeCoach(null);
+    if (!r || !r.ok) {
+      var invErr = inv && !inv.ok && inv.error !== 'no_invites' ? inv.error : null;
+      status(est, 'bad', !invErr && r && r.error === 'not_allowed' ? msgNotCoach(await sessionEmail()) : errorText(invErr || (r && r.error)));
+      return;
+    }
+    ctx.lsSet('st.cloud', true);
+    await sync.refreshRole();
+    renderCoachAccount(m, body);
+  }
+
+  // «Новый пароль»: the reset link signed the user in (same browser: supabase-js sends
+  // PASSWORD_RECOVERY; any browser: the token-hash link, verifyOtp). Opened once.
+  var pwOpen = false;
+  function openNewPassword() {
+    if (pwOpen) return;
+    pwOpen = true;
+    var m = ctx.openModal('<h3>Новый пароль</h3><div id="acc-body"><p class="hint-note">Придумайте новый пароль для входа тренера (не короче 8 символов) и введите его два раза.</p>' +
+      '<label class="fld">Новый пароль<input id="np-1" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"></label>' +
+      '<label class="fld">Ещё раз<input id="np-2" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"></label>' +
+      '<button class="btn primary" id="np-save">Сохранить пароль</button><p id="np-st" class="status"></p></div>' +
+      '<div class="modal-act"><button class="btn" data-close>Закрыть</button></div>', 'wide');
+    var prevClose = m.onclose;
+    m.onclose = function () { pwOpen = false; if (prevClose) prevClose(); };
+    var body = m.el.querySelector('#acc-body'), st = body.querySelector('#np-st');
+    body.querySelector('#np-save').addEventListener('click', async function () {
+      var a = body.querySelector('#np-1').value, b = body.querySelector('#np-2').value;
+      if (a.length < 8) { status(st, 'bad', 'Пароль — не короче 8 символов.'); return; }
+      if (a !== b) { status(st, 'bad', 'Пароли не совпадают. Введите один и тот же пароль два раза.'); return; }
+      status(st, '', 'Сохраняю…');
+      try { await api.setPassword(a); }
+      catch (e) {
+        var t = String((e && e.message) || '') + ' ' + String((e && e.code) || '');
+        // the same password as before: nothing to change, the user is signed in anyway
+        if (!/same_password|should be different/i.test(t)) {
+          status(st, 'bad', /session missing|not authenticated|jwt|expired/i.test(t) ? 'Ссылка устарела. Нажмите «Забыли пароль?» ещё раз.'
+            : /weak|pwned|characters/i.test(t) ? 'Пароль слишком простой. Придумайте другой.' : errMsg(e));
+          return;
+        }
+      }
+      ctx.toast('Пароль сохранён. Теперь входите с ним.');
+      try { await finishCoach(m, body, st); } catch (e) { status(st, 'bad', errMsg(e)); }
+    });
+  }
+
   // ---------------------------------------------------------------- «Аккаунт» dialog
-  function open() {
+  // note: an optional first line for the coach's card ({cls, text}), e.g. after an e-mail link
+  function open(note) {
+    if (!note || typeof note.text !== 'string') note = null;
     var m = ctx.openModal('<h3>Аккаунт</h3><div id="acc-body"><p class="hint-note">Подключаюсь к облаку…</p></div>' +
       '<div class="modal-act"><button class="btn" data-close>Закрыть</button></div>', 'wide');
     var body = m.el.querySelector('#acc-body');
     ensure().then(function () { return sync.refreshRole(); }).then(function (role) {
       if (role === 'coach') renderCoachAccount(m, body);
       else if (role === 'student') renderStudent(m, body);
-      else renderSignedOut(m, body);
+      else renderSignedOut(m, body, note);
     }).catch(function (e) {
       body.innerHTML = '<p class="status bad">Нет связи с облаком: ' + esc(e.message || e) + '. Приложение продолжает работать без него.</p>';
     });
@@ -167,7 +278,7 @@ export function initAccount(ctx) {
   // Network failures (offline, cloud unreachable) in plain words.
   function errMsg(e) { var t = String((e && e.message) || e || ''); if (captchaErrorText(e)) return captchaErrorText(e); return /Failed to fetch|NetworkError|Load failed|network/i.test(t) ? 'Нет связи с облаком. Проверьте интернет.' : 'Ошибка: ' + t; }
 
-  function renderSignedOut(m, body) {
+  function renderSignedOut(m, body, note) {
     body.innerHTML =
       '<div class="acc-grid">' +
       '<section class="acc-card"><h4>Я ученик</h4>' +
@@ -182,9 +293,16 @@ export function initAccount(ctx) {
       '<p class="hint-note">Забыли пароль? Попросите у тренера новый код, войдите по нему и придумайте новый пароль.</p></div></section>' +
       '<section class="acc-card"><h4>Я тренер</h4>' +
       (pendingInvite() ? '<p class="status good" id="acc-invited">Вас пригласили тренером. Зарегистрируйтесь по почте (или войдите, если уже регистрировались) — после входа вы станете тренером.</p>' : '') +
-      '<label class="fld">Почта<input id="acc-email" type="email" autocomplete="username"></label>' +
-      '<label class="fld">Пароль<input id="acc-pass" type="password" autocomplete="current-password"></label>' +
-      '<div class="seg wrap"><button class="btn primary" id="acc-in">Войти</button><button class="btn" id="acc-up">Зарегистрироваться</button><button class="btn" id="acc-link">Ссылка на почту</button></div>' +
+      // One password field for «Войти» and «Зарегистрироваться» (the same value, never trimmed).
+      // autocomplete="current-password": the iPhone offers the saved password and does not slip in
+      // a generated one on sign-up that might not be saved.
+      '<label class="fld">Почта<input id="acc-email" type="email" inputmode="email" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"></label>' +
+      '<label class="fld">Пароль<input id="acc-pass" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false"></label>' +
+      // invited: most likely a new account, so «Зарегистрироваться» comes first
+      (pendingInvite()
+        ? '<div class="seg wrap"><button class="btn primary" id="acc-up">Зарегистрироваться</button><button class="btn" id="acc-in">Войти</button><button class="btn" id="acc-link">Ссылка на почту</button></div>'
+        : '<div class="seg wrap"><button class="btn primary" id="acc-in">Войти</button><button class="btn" id="acc-up">Зарегистрироваться</button><button class="btn" id="acc-link">Ссылка на почту</button></div>') +
+      '<button class="btn link" id="acc-forgot" type="button">Забыли пароль?</button>' +
       '<p id="acc-coach-st" class="status"></p></section></div>' +
       '<p class="hint-note">В облаке хранятся только ник ученика, назначенные наборы (позиции и ходы), прогресс и партии, которые ученик записал сам. Книги и PDF остаются на устройстве тренера. Подробнее — <a href="' + RULES_URL + '" target="_blank" rel="noopener">«Правила и данные»</a>.</p>';
     var codeIn = body.querySelector('#acc-code'), jst = body.querySelector('#acc-join-st');
@@ -220,34 +338,42 @@ export function initAccount(ctx) {
       } catch (e) { status(jst, 'bad', errMsg(e)); }
     });
     var est = body.querySelector('#acc-coach-st');
-    function creds() { return { email: body.querySelector('#acc-email').value.trim(), pass: body.querySelector('#acc-pass').value }; }
-    async function afterCoachLogin() {
-      // an invitation first; without it (or if it did not work) the old way: the allowlist
-      var inv = await useInvite();
-      var r = inv && inv.ok ? inv : await api.becomeCoach(null);
-      if (!r || !r.ok) { status(est, 'bad', errorText(inv && !inv.ok && inv.error !== 'no_invites' ? inv.error : r && r.error)); return; }
-      ctx.lsSet('st.cloud', true);
-      await sync.refreshRole();
-      renderCoachAccount(m, body);
-    }
+    if (note) status(est, note.cls || '', note.text);
+    function creds() { return { email: normEmail(body.querySelector('#acc-email').value), pass: body.querySelector('#acc-pass').value }; }
     body.querySelector('#acc-in').addEventListener('click', async function () {
-      var c = creds(); status(est, '', 'Вхожу…');
-      try { await api.coachSignIn(c.email, c.pass); await afterCoachLogin(); }
-      catch (e) { status(est, 'bad', /Invalid login/i.test(e.message) ? 'Неверная почта или пароль.' : /not confirmed/i.test(e.message) ? 'Подтвердите почту по ссылке из письма.' : errMsg(e)); }
+      var c = creds();
+      if (!c.email || !c.pass) { status(est, 'bad', 'Введите почту и пароль.'); return; }
+      status(est, '', 'Вхожу…');
+      try { await api.coachSignIn(c.email, c.pass); await finishCoach(m, body, est); }
+      catch (e) { status(est, 'bad', /Invalid login/i.test(e.message) ? 'Неверная почта или пароль. ' + MSG_NOT_REGISTERED + ' ' + MSG_FORGOT_HINT : /not confirmed/i.test(e.message) ? 'Подтвердите почту по ссылке из письма.' : errMsg(e)); }
     });
     body.querySelector('#acc-up').addEventListener('click', async function () {
       var c = creds();
+      if (!c.email) { status(est, 'bad', 'Введите почту.'); return; }
       if (c.pass.length < 8) { status(est, 'bad', 'Пароль — не короче 8 символов.'); return; }
       try {
         var d = await api.coachSignUp(c.email, c.pass, pendingInvite());
-        if (d && d.session) await afterCoachLogin();
+        // an e-mail that is already registered: Supabase sends nothing and keeps the old password
+        if (signUpExisting(d)) status(est, 'warn', MSG_EXISTS);
+        else if (d && d.session) await finishCoach(m, body, est);
         else status(est, 'good', 'Письмо отправлено. Подтвердите почту по ссылке из письма и войдите' + (pendingInvite() ? ' — приглашение сработает в любом браузере.' : '.'));
-      } catch (e) { status(est, 'bad', errMsg(e)); }
+      } catch (e) { status(est, 'bad', /already registered|already exists/i.test(String(e.message)) ? MSG_EXISTS : errMsg(e)); }
     });
     body.querySelector('#acc-link').addEventListener('click', async function () {
       var c = creds();
-      try { await api.sendMagicLink(c.email, pendingInvite()); status(est, 'good', 'Ссылка для входа отправлена на ' + c.email + '. Откройте её в этом же браузере.'); }
+      if (!c.email) { status(est, 'bad', 'Введите почту.'); return; }
+      try { await api.sendMagicLink(c.email, pendingInvite()); status(est, 'good', 'Ссылка для входа отправлена на ' + c.email + '. Откройте её в этом же браузере. Пароля у такого входа нет: чтобы входить с паролем, нажмите «Забыли пароль?».'); }
       catch (e) { status(est, 'bad', errMsg(e)); }
+    });
+    body.querySelector('#acc-forgot').addEventListener('click', async function () {
+      var c = creds();
+      if (!c.email) { status(est, 'bad', 'Введите почту, на которую регистрировались, и нажмите «Забыли пароль?» ещё раз.'); body.querySelector('#acc-email').focus(); return; }
+      if (!api.resetPassword) { status(est, 'bad', 'Сброс пароля недоступен.'); return; }
+      status(est, '', 'Отправляю письмо…');
+      try {
+        await api.resetPassword(c.email);
+        status(est, 'good', 'Письмо для нового пароля отправлено на ' + c.email + ' (если эта почта зарегистрирована). Откройте ссылку из письма и придумайте новый пароль.');
+      } catch (e) { status(est, 'bad', /only request this after|rate limit|too many/i.test(String(e.message)) ? 'Письмо уже отправлено недавно. Подождите минуту и попробуйте снова.' : errMsg(e)); }
     });
   }
 
@@ -705,12 +831,16 @@ export function initAccount(ctx) {
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') autoSync(false); });
   window.addEventListener('resize', function () { if (nav.section() === 'students' && lastGot) { var w = window.innerWidth >= 1100; if (w !== drawStudents.wide) { drawStudents.wide = w; drawStudents(nav.route()); } } });
   drawStudents.wide = window.innerWidth >= 1100;
-  // Returning from a magic link (?code=…) or a returning user: connect in the background.
-  if (/[?&]code=/.test(location.search) || ctx.lsGet('st.cloud', false)) {
-    ensure().then(function () { ctx.lsSet('st.cloud', true); return autoSync(true); }).catch(function () {});
+  // Returning from an e-mail link (sign-up, magic link, password reset) or a returning user.
+  var landing = readAuthLanding(location.search, location.hash);
+  if (landing) {
+    var clean = cleanAuthUrl(location.search, location.hash);
+    ensure().then(function () { return handleLanding(landing, clean); }).catch(function () {});
+  } else if (ctx.lsGet('st.cloud', false)) {
+    ensure().then(function () { return autoSync(true); }).catch(function () {});
   }
   // Opened by an invitation link and not signed in yet: the account dialog right away
-  if (pendingInvite() && !ctx.lsGet('st.cloud', false) && !/[?&]code=/.test(location.search)) setTimeout(open, 0);
+  if (pendingInvite() && !ctx.lsGet('st.cloud', false) && !landing) setTimeout(open, 0);
 
   return {
     onProgress: function (book, item, attempt) {

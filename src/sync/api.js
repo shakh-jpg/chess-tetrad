@@ -1,6 +1,7 @@
 // Thin API over a Supabase client. The client is injected (a fake one in tests).
 // All calls go through Row Level Security; nothing here needs a privileged key.
 import { normalizeCode } from './code.js';
+import { normEmail } from './auth-landing.js';
 
 function unwrap(res) {
   if (res && res.error) { var e = new Error(res.error.message || String(res.error)); e.code = res.error.code; throw e; }
@@ -57,21 +58,38 @@ export function createApi(client, opts) {
     onAuthChange: function (cb) { return client.auth.onAuthStateChange(function (ev, s) { cb(ev, s); }); },
 
     // ---- coach ----
+    // The e-mail is trimmed and lower-cased before every auth call; the password is sent exactly as
+    // typed (never trimmed), the same way on sign-up, sign-in and a new password.
     coachSignIn: async function (email, password) {
       var o = await withCaptcha({});
-      return unwrap(await client.auth.signInWithPassword(captcha ? { email: email, password: password, options: o } : { email: email, password: password }));
+      var e = normEmail(email);
+      return unwrap(await client.auth.signInWithPassword(captcha ? { email: e, password: password, options: o } : { email: e, password: password }));
     },
     // invite: a coach invitation token (or null). It is kept in the new account's metadata, so the
     // invitation works whichever browser opens the confirmation e-mail (an iPhone's Gmail opens its own).
     coachSignUp: async function (email, password, invite) {
       var o = redirectTo ? { emailRedirectTo: redirectTo } : {};
       if (invite) o.data = { coach_invite: invite };
-      return unwrap(await client.auth.signUp({ email: email, password: password, options: await withCaptcha(o) }));
+      return unwrap(await client.auth.signUp({ email: normEmail(email), password: password, options: await withCaptcha(o) }));
     },
     sendMagicLink: async function (email, invite) {
       var o = Object.assign({ shouldCreateUser: true }, redirectTo ? { emailRedirectTo: redirectTo } : {});
       if (invite) o.data = { coach_invite: invite };
-      return unwrap(await client.auth.signInWithOtp({ email: email, options: await withCaptcha(o) }));
+      return unwrap(await client.auth.signInWithOtp({ email: normEmail(email), options: await withCaptcha(o) }));
+    },
+    // «Забыли пароль?»: an e-mail with a link back to the app (?reset=1 marks it, so that a link opened
+    // in another browser gets its own message). Supabase answers the same for an unknown e-mail.
+    resetPassword: async function (email) {
+      var o = redirectTo ? { redirectTo: redirectTo + (redirectTo.indexOf('?') >= 0 ? '&' : '?') + 'reset=1' } : {};
+      return unwrap(await client.auth.resetPasswordForEmail(normEmail(email), await withCaptcha(o)));
+    },
+    // a link of the e-mail template with the token hash (works in any browser): signs in
+    verifyEmailLink: async function (tokenHash, type) {
+      return unwrap(await client.auth.verifyOtp({ token_hash: tokenHash, type: type }));
+    },
+    // the new password of the signed-in user (after the reset link)
+    setPassword: async function (password) {
+      return unwrap(await client.auth.updateUser({ password: password }));
     },
     // the invitation token kept in the signed-in user's metadata (or null); dropped once spent
     accountInvite: async function () {
