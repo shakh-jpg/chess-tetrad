@@ -19,6 +19,20 @@ export function readInviteHash(hash) {
 export function inviteLink(token, base) { return base + '#coach-invite=' + token; }
 
 /**
+ * The message the administrator sends to a new coach: the link and what to do with it, step by step.
+ * @param {string} link @param {string} until the last day the link works, as text ('' if unknown)
+ */
+export function inviteMessage(link, until) {
+  return 'Здравствуйте! Приглашаю вас тренером в «Шахматную тетрадь».\n\n' +
+    '1. Откройте ссылку (лучше в Safari или Chrome): ' + link + '\n' +
+    '2. В карточке «Я тренер» введите почту и придумайте пароль (не короче 8 символов) → «Зарегистрироваться».\n' +
+    '3. Откройте письмо с подтверждением почты и нажмите ссылку в нём. Если письма нет — проверьте «Спам».\n' +
+    '4. Вернитесь на сайт и нажмите «Войти» с той же почтой и паролем — вы станете тренером.\n' +
+    '5. Дальше — подсказки «Первые шаги» в разделе «Ученики»: добавить ученика, выдать ему код, назначить набор задач.\n\n' +
+    'Ссылка одноразовая' + (until ? ', действует до ' + until : '') + '. Если что-то не получилось — напишите мне.';
+}
+
+/**
  * At start-up, before the sections read the address: an invitation link is remembered and the address
  * becomes «Профиль». Returns true if there was one.
  * @param {{location: Location, history: History, localStorage: Storage}} w
@@ -115,16 +129,19 @@ export function openCoachesDialog(ctx) {
       var link = inviteLink(r.token, ctx.base), box = m.el.querySelector('#ci-link');
       box.innerHTML = '<div class="acc-card ci-made"><p class="status good">Ссылка готова. Она показывается один раз: скопируйте или отправьте её сейчас.</p>' +
         '<input id="ci-url" type="text" readonly class="mono" value="' + esc(link) + '">' +
-        '<div class="seg wrap"><button class="btn primary" id="ci-copy">Скопировать</button>' + (navigator.share ? '<button class="btn" id="ci-share">Поделиться</button>' : '') + '</div>' +
-        '<p class="hint-note">Одноразовая, действует до ' + dateText(r.expires_ms) + '. Тренер открывает её, регистрируется по почте, подтверждает почту и входит.</p></div>';
-      var inp = box.querySelector('#ci-url');
-      box.querySelector('#ci-copy').addEventListener('click', function () {
-        inp.select();
-        (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject(new Error('no clipboard')))
-          .then(function () { ctx.toast('Ссылка скопирована.'); }, function () { try { document.execCommand('copy'); ctx.toast('Ссылка скопирована.'); } catch (e) { ctx.toast('Выделите ссылку и скопируйте её.'); } });
-      });
+        '<div class="seg wrap"><button class="btn primary" id="ci-copy-msg">Скопировать с инструкцией</button><button class="btn" id="ci-copy">Только ссылку</button>' + (navigator.share ? '<button class="btn" id="ci-share">Поделиться</button>' : '') + '</div>' +
+        '<p class="hint-note">Одноразовая, действует до ' + dateText(r.expires_ms) + '. «Скопировать с инструкцией» — ссылка и пошаговая инструкция для тренера, её можно сразу отправить в мессенджер.</p>' +
+        '<details class="ci-msg"><summary>Что получит тренер</summary><pre id="ci-msg-text"></pre></details></div>';
+      var inp = box.querySelector('#ci-url'), msg = inviteMessage(link, dateText(r.expires_ms));
+      box.querySelector('#ci-msg-text').textContent = msg;
+      function copy(text, done) {
+        (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(new Error('no clipboard')))
+          .then(function () { ctx.toast(done); }, function () { inp.select(); try { document.execCommand('copy'); ctx.toast('Ссылка скопирована.'); } catch (e) { ctx.toast('Выделите ссылку и скопируйте её.'); } });
+      }
+      box.querySelector('#ci-copy-msg').addEventListener('click', function () { copy(msg, 'Приглашение с инструкцией скопировано — отправьте его тренеру.'); });
+      box.querySelector('#ci-copy').addEventListener('click', function () { inp.select(); copy(link, 'Ссылка скопирована.'); });
       var sh = box.querySelector('#ci-share');
-      if (sh) sh.addEventListener('click', function () { navigator.share({ title: 'Шахматная тетрадь', text: 'Приглашение тренера в «Шахматную тетрадь»', url: link }).catch(function () {}); });
+      if (sh) sh.addEventListener('click', function () { navigator.share({ title: 'Шахматная тетрадь', text: msg }).catch(function () {}); });
       m.el.querySelector('#ci-note').value = '';
       load();
     } catch (e) { bad(e); } finally { b.disabled = false; }

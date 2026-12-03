@@ -292,7 +292,11 @@ export function initAccount(ctx) {
       '<button class="btn primary" id="acc-login-go">Войти</button><p id="acc-login-st" class="status"></p>' +
       '<p class="hint-note">Забыли пароль? Попросите у тренера новый код, войдите по нему и придумайте новый пароль.</p></div></section>' +
       '<section class="acc-card"><h4>Я тренер</h4>' +
-      (pendingInvite() ? '<p class="status good" id="acc-invited">Вас пригласили тренером. Зарегистрируйтесь по почте (или войдите, если уже регистрировались) — после входа вы станете тренером.</p>' : '') +
+      (pendingInvite() ? '<div class="status good" id="acc-invited"><b>Вас пригласили тренером.</b><ol class="acc-steps">' +
+        '<li>Введите почту и придумайте пароль (не короче 8 символов) → «Зарегистрироваться».</li>' +
+        '<li>Откройте письмо с подтверждением почты и нажмите ссылку в нём. Нет письма — проверьте «Спам».</li>' +
+        '<li>Вернитесь сюда и нажмите «Войти» с той же почтой и паролем — вы станете тренером.</li></ol>' +
+        '<span>Уже регистрировались? Просто нажмите «Войти».</span></div>' : '') +
       // One password field for «Войти» and «Зарегистрироваться» (the same value, never trimmed).
       // autocomplete="current-password": the iPhone offers the saved password and does not slip in
       // a generated one on sign-up that might not be saved.

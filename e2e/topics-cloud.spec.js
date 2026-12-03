@@ -202,6 +202,7 @@ test('coach invitation: the link opens the account dialog; after the sign-in the
   });
   const errors = await openApp(page, './#coach-invite=' + TOKEN);
   await expect(page.locator('#acc-invited')).toBeVisible();
+  await expect(page.locator('#acc-invited li')).toHaveCount(3); // the steps for a new coach
   expect(await page.evaluate(() => location.hash)).toBe('#/profile'); // the token left the address bar
   await page.locator('#acc-email').fill('new@example.com');
   await page.locator('#acc-pass').fill('long-password-1');
@@ -263,6 +264,11 @@ test('administrator: «Профиль → Тренеры» — a one-time link, 
   await page.locator('#ci-note').fill('Асель');
   await page.locator('#ci-make').click();
   await expect(page.locator('#ci-url')).toHaveValue(/#coach-invite=ZyXwVuTsRqPoNmLkJiHgFeDcBa987654$/);
+  // the message for the new coach: the link and the steps
+  const msg = await page.locator('#ci-msg-text').textContent();
+  expect(msg).toContain('#coach-invite=ZyXwVuTsRqPoNmLkJiHgFeDcBa987654');
+  expect(msg).toMatch(/Зарегистрироваться[\s\S]*Спам[\s\S]*Войти[\s\S]*Первые шаги/);
+  await expect(page.locator('#ci-copy-msg')).toBeVisible();
   await expect(page.locator('#ci-invites .ci-row')).toHaveCount(3);
   if (SHOTS) await page.screenshot({ path: SHOTS + '/admin-coaches.png' });
   await page.locator('[data-revoke="i1"]').click();
