@@ -8,7 +8,7 @@ import { Store } from '../storage/store.js';
 import { Samples } from '../recognition/samples.js';
 import { Refs } from '../recognition/refs.js';
 import { countLabel } from './plural.js';
-import { parseBackup, makeBackup, pgnOf, safeName } from './backup.js';
+import { parseBackup, makeBackup, pgnOf, pgnsOf, safeName } from './backup.js';
 import { parseCloudBackup, backupSetsToBooks } from '../coach/backup.js';
 
 // The coach's cloud copy is shown in «Данные» too (registered by ui/account.js when the cloud is on):
@@ -107,12 +107,13 @@ export function createDataDialog(ctx) {
     });
     $('#dt-pgn-book', m.el).addEventListener('click', function () {
       if (!S.book) return;
-      var txt = S.book.items.map(function (it) { return pgnOf(it, it.text || ''); }).join('\n');
+      var txt = S.book.items.map(function (it) { return pgnsOf(it); }).join('\n');
       saveFile(safeName(S.book.name) + '.pgn.txt', txt, 'text/plain');
     });
     $('#dt-pgn-cur', m.el).addEventListener('click', function () {
       if (!S.item) return;
-      saveFile(safeName(S.item.title) + '.pgn.txt', pgnOf(S.item, Core.toMovetext(S.root)), 'text/plain');
+      // a game of book diagrams: the key position on the board (its own start position)
+      saveFile(safeName(S.item.title) + '.pgn.txt', pgnOf(Object.assign({}, S.item, { startFen: S.root.fen }), Core.toMovetext(S.root)), 'text/plain');
     });
   }
 

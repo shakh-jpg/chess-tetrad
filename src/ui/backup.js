@@ -39,6 +39,8 @@ export function sanitizeItem(it) {
   if (typeof it.num === 'number') out.num = int(it.num, 0, 100000);
   if (typeof it.srcPage === 'number') out.srcPage = int(it.srcPage, 0, 100000);
   if (typeof it.fp === 'string') out.fp = str(it.fp, 300); // the book file the page pictures belong to
+  var keys = sanitizeKeys(it.keys, fen); if (keys) out.keys = keys;
+  if (typeof it.autoTitle === 'string') out.autoTitle = str(it.autoTitle, 300);
   var st = sanitizeStat(it.stat); if (st) out.stat = st;
   if (it.solved === true) out.solved = true;
   // recorded games (ui/record.js): PGN headers and origin
@@ -48,6 +50,23 @@ export function sanitizeItem(it) {
   if (it.source === 'engine' && typeof it.engineLevel === 'number') out.engineLevel = int(it.engineLevel, 1, 8);
   if (typeof it.created === 'number') out.created = int(it.created, 0, 1e15);
   return out;
+}
+
+// Key positions of a game made of several book diagrams (scan/to-items.js): key 0 is the item's
+// own start position; a key with a bad position is dropped, fewer than two keys -> no keys.
+function sanitizeKeys(list, fen) {
+  if (!Array.isArray(list)) return null;
+  var out = [];
+  list.slice(0, 200).forEach(function (k, i) {
+    if (!k || typeof k !== 'object' || (i > 0 && !validFen(k.fen))) return;
+    var c = { fen: i === 0 ? fen : k.fen, page: int(k.page, 0, 100000), num: int(k.num, 0, 100000) };
+    if (typeof k.rid === 'string') c.rid = str(k.rid, 100);
+    if (i > 0 && typeof k.text === 'string') c.text = str(k.text, 100000);
+    if (k.unchecked === true) c.unchecked = true;
+    if (typeof k.number === 'string') c.number = str(k.number, 20);
+    if (i === 0 || out.length) out.push(c);
+  });
+  return out.length > 1 ? out : null;
 }
 
 export function sanitizeBook(b) {
@@ -105,4 +124,14 @@ export function pgnOf(it, movetext) {
   var mt = movetext || '';
   var body = (mt ? mt + ' ' : '') + res;
   return tags.join('\n') + '\n\n' + body.replace(/(.{1,90})(\s+|$)/g, '$1\n').trim() + '\n';
+}
+// An item as PGN; a game of several book diagrams as one PGN game per key position (PGN cannot
+// jump between positions without moves), with «· позиция 2 из 3, стр. 46» in the Event tag.
+export function pgnsOf(it) {
+  if (!Array.isArray(it.keys) || it.keys.length < 2) return pgnOf(it, it.text || '');
+  var n = it.keys.length;
+  return it.keys.map(function (k, i) {
+    var one = Object.assign({}, it, { startFen: i === 0 ? it.startFen : k.fen, title: (it.title || 'Партия') + ' · позиция ' + (i + 1) + ' из ' + n + ', стр. ' + k.page });
+    return pgnOf(one, i === 0 ? it.text || '' : k.text || '');
+  }).join('\n');
 }

@@ -127,9 +127,9 @@ describe('scan results -> library items', () => {
   });
   it('saving again updates by id, keeps progress and the coach\'s edits', () => {
     const book = { items: [] };
-    expect(mergeScanItems(book, scanItemsFrom(R, 'B'))).toEqual({ added: 2, updated: 0 });
+    expect(mergeScanItems(book, scanItemsFrom(R, 'B'))).toEqual({ added: 2, updated: 0, removed: 0 });
     book.items[0].stat = { n: 1 }; book.items[1].edited = true; book.items[1].title = 'Моё название';
-    expect(mergeScanItems(book, scanItemsFrom(R, 'B'))).toEqual({ added: 0, updated: 1 });
+    expect(mergeScanItems(book, scanItemsFrom(R, 'B'))).toEqual({ added: 0, updated: 1, removed: 0 });
     expect(book.items[0].stat).toEqual({ n: 1 });
     expect(book.items[1].title).toBe('Моё название');
   });

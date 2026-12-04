@@ -25,7 +25,8 @@ import { createScanDialog } from './scan-dialog.js';
 import { processScanPage, onScanResults, setScanResultsHandler, profileName, learnBoard, recognizeAgain, referenceFromScan } from '../scan/process.js';
 import { openScanReview } from './scan-review.js';
 import { saveJob, getImages } from '../scan/scan-store.js';
-import { scanBookName, scanItemsFrom, mergeScanItems } from '../scan/to-items.js';
+import { scanBookName, scanUpdate, mergeScanItems } from '../scan/to-items.js';
+import { keyCount, keySource, storeKeyText, keyPage, keyLabel, keyBarHTML, clampKey } from './key-positions.js';
 import { ensureBook } from './record.js';
 import { resultLabel } from './record.js';
 import { pliesLabel, plural, countLabel } from './plural.js';
@@ -43,7 +44,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
 
   var activeEditor = null;
   // «Страница книги»: the saved picture of the page of the open diagram (ui/book-page.js)
-  var BookPage = createBookPage({ getBook: function () { return S.book; }, getItem: function () { return S.item; }, save: function (b) { Store.put(JSON.parse(JSON.stringify(b))); } });
+  var BookPage = createBookPage({ getBook: function () { return S.book; }, getItem: function () { return S.item; }, getSpot: function () { return keyPage(S.item, S.keyIdx || 0); }, save: function (b) { Store.put(JSON.parse(JSON.stringify(b))); } });
 
   // ================= загрузка партии =================
   function curItemRef() { return S.item; }
@@ -52,7 +53,10 @@ import { savePageImages } from '../pdf-import/page-images.js';
     stopEngineRun();
     Live.itemLeaving();
     S.book = book; S.item = item; S.hint = null; S.sel = null; S.dots = []; S.msg = null;
-    var r = Core.parseMovetext(item.startFen, item.text || '');
+    // a game of several book diagrams opens at its first key position (or the one asked for)
+    S.keyIdx = clampKey(item, (opts && opts.key) || 0);
+    var src = keySource(item, S.keyIdx);
+    var r = Core.parseMovetext(src.fen, src.text);
     S.root = r.root; S.cur = S.root;
     S.flipped = item.startFen.split(' ')[1] === 'b' && item.type === 'puzzle';
     if (r.err && !silent) toast('Ход «' + r.err.token + '» нельзя сыграть после «' + r.err.before + '». Откройте «Править текст», чтобы исправить.', 'warn');
@@ -67,8 +71,8 @@ import { savePageImages } from '../pdf-import/page-images.js';
   }
   function saveItem() {
     if (S.item) {
-      S.item.text = Core.toMovetext(S.root);
-      S.item.plies = Core.mainLine(S.root).length;
+      // a game of book diagrams: the moves belong to the key position on the board
+      storeKeyText(S.item, S.keyIdx || 0, Core.toMovetext(S.root), Core.mainLine(S.root).length);
       // recorded games are written at once (closing the tab right after a move must not lose it)
       if (S.item.id !== 'live' && S.book) { if (S.item.recorded) Store.put(JSON.parse(JSON.stringify(S.book))); else Store.save(S.book); }
       // a student's own recorded game goes to the coach (sync/sync.js, table student_games)
@@ -76,6 +80,13 @@ import { savePageImages } from '../pdf-import/page-images.js';
     }
   }
   function persist() { saveItem(); Live.treeChanged(); }
+  // another key position of a game from book diagrams: like opening a record (the lesson gets it too)
+  function goKey(k) {
+    if (!keyCount(S.item) || Live.editBlocked() || playLocked()) return;
+    k = clampKey(S.item, k);
+    if (k === (S.keyIdx || 0)) return;
+    loadItem(S.book, S.item, true, { key: k });
+  }
 
   // ================= игра: ходы =================
   function legalMoves(fen, from) {
@@ -326,9 +337,12 @@ import { savePageImages } from '../pdf-import/page-images.js';
     $('#itemtitle').textContent = it ? it.title : 'Выберите партию или задачу';
     var sub = '';
     if (it) {
-      sub = (it.type === 'puzzle' ? 'Задача' : 'Партия') + (it.note ? ' · ' + it.note : '') + (it.plies && it.type !== 'puzzle' ? ' · ' + pliesLabel(it.plies) : '') /* a puzzle: no half-moves (children do not read them; design review #21) */ + (it.result && it.result !== '*' ? ' · ' + resultLabel(it.result) : '') + (it.section ? ' · ' + it.section : (S.book ? ' · ' + S.book.name : ''));
+      sub = (it.type === 'puzzle' ? 'Задача' : 'Партия') + (it.note ? ' · ' + it.note : '') + (it.plies && it.type !== 'puzzle' ? ' · ' + pliesLabel(it.plies) : '') /* a puzzle: no half-moves (children do not read them; design review #21) */ + (it.result && it.result !== '*' ? ' · ' + resultLabel(it.result) : '') + (it.section && !keyCount(it) ? ' · ' + it.section : (S.book ? ' · ' + S.book.name : '')); // a game of book diagrams: the page goes with the position
     } else sub = 'Загрузите книгу или откройте пример слева';
+    if (it && keyCount(it)) sub += ' · ' + keyLabel(it, S.keyIdx || 0);
     $('#itemsub').textContent = sub;
+    var kb = $('#keybar');
+    if (kb) { var kn = !!(it && keyCount(it)) && !Live.editBlocked(); kb.hidden = !kn; kb.innerHTML = kn ? keyBarHTML(it, S.keyIdx || 0, playLocked()) : ''; }
 
     var b = $('#banner'), html = '';
     if (it && it.type === 'puzzle' && Live.controlsBlocked()) {
@@ -577,13 +591,18 @@ import { savePageImages } from '../pdf-import/page-images.js';
       getImages: function (id) { return getImages(fp, id); },
       addToBook: function (results) {
         var r = ensureBook(S.books, name, function () { return uid('b'); }, Date.now());
-        var res = mergeScanItems(r.book, scanItemsFrom(results, name, fp));
+        // diagrams the coach merged into one game become one 'game' record (scan/games.js)
+        var up = scanUpdate(results, state.results, name, fp);
+        var res = mergeScanItems(r.book, up.items, up.remove);
         Store.put(JSON.parse(JSON.stringify(r.book)));
         touched = r.book;
+        // a record replaced by the game (or the other way round) that is open on the board
+        if (S.item && S.book === r.book && r.book.items.indexOf(S.item) < 0) { S.item = null; S.root = Core.makeRoot(); S.cur = S.root; S.keyIdx = 0; }
         // the pictures of the pages with diagrams stay on the device: the panel «Страница книги»
-        var pg = []; results.forEach(function (x) { if (x.valid && x.status !== 'skipped') pg.push(x.page + 1); });
-        savePageImages(file, pg, null, fp).catch(function () {});
-        return { added: res.added, updated: res.updated, name: name };
+        var pg = [];
+        up.items.forEach(function (it) { (it.keys || [{ page: it.srcPage }]).forEach(function (k) { if (pg.indexOf(k.page) < 0) pg.push(k.page); }); });
+        if (pg.length) savePageImages(file, pg, null, fp).catch(function () {});
+        return { added: res.added, updated: res.updated, removed: res.removed, name: name };
       },
       learn: function (boardUrl, cells) { return learnBoard(prof, boardUrl, cells); },
       again: function (result, boardUrl) { return recognizeAgain(result, boardUrl, prof); },
@@ -699,6 +718,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
       if ((a = e.target.closest('[data-f]'))) { S.filter = a.getAttribute('data-f'); renderLibrary(); return; }
       if ((a = e.target.closest('[data-nag]'))) { setNag(a.getAttribute('data-nag')); return; }
       if (e.target.closest('#btn-draw')) { if (Live.editBlocked()) return; S.drawMode = !S.drawMode; var bd = $('#btn-draw'); bd.setAttribute('aria-pressed', String(S.drawMode)); renderBoard(); return; }
+      if ((a = e.target.closest('#keybar [data-key]'))) { goKey(parseInt(a.getAttribute('data-key'), 10)); return; }
       if ((a = e.target.closest('[data-nav]'))) { var n = a.getAttribute('data-nav'); ({ first: goStart, prev: goPrev, next: goNext, last: goEnd })[n](); return; }
       if ((a = e.target.closest('[data-addpv]'))) { addPvLine(parseInt(a.getAttribute('data-addpv'), 10)); return; }
       if ((a = e.target.closest('[data-act]'))) {

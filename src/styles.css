@@ -349,6 +349,22 @@ input.mono { letter-spacing: .04em; }
 .sr-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: center; }
 .sr-pair img { width: 100%; background: #fff; border-radius: 4px; }
 .sr-mini svg { width: 100%; display: block; }
+/* diagrams of one game on the review screen (scan/games.js) */
+.sr-game { border: 1px solid var(--line); border-left: 3px solid var(--accent, #c9a227); border-radius: 8px; padding: 8px 10px; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+.sr-game p { margin: 0; }
+.sr-strip { display: flex; align-items: center; gap: 4px; overflow-x: auto; padding-bottom: 2px; }
+.sr-key { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 78px; flex: 0 0 auto; padding: 3px; border: 1px solid var(--line); border-radius: 6px; background: none; color: inherit; cursor: pointer; }
+.sr-key.on { outline: 2px solid var(--accent, #c9a227); }
+.sr-key .sr-mini { width: 70px; }
+.sr-arr { opacity: .6; flex: 0 0 auto; }
+/* key positions of a game from book diagrams, under the board (ui/key-positions.js) */
+.key-bar { display: flex; gap: 4px; align-items: center; justify-content: center; flex-wrap: wrap; margin: 6px 0; }
+.key-bar .kb-ttl { width: 100%; text-align: center; font-size: .85em; opacity: .75; }
+.key-bar .btn { min-height: 40px; padding: 4px 9px; }
+.key-bar .kb-k.on { border-color: var(--accent, #c9a227); box-shadow: inset 0 0 0 1px var(--accent, #c9a227); font-weight: 600; }
+.key-bar small { opacity: .75; }
+.key-bar .kb-arr { opacity: .5; }
+@media (max-width: 899px) { .key-bar .kb-arr { display: none; } }
 @media (max-width: 899px) {
   .sr-main { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .modal.sr-modal { padding: 14px; }

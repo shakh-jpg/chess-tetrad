@@ -82,7 +82,11 @@ export function pagesByFile(items) {
   /** @type {Record<string, number[]>} */ var out = {};
   items.forEach(function (it) {
     if (!it || typeof it.fp !== 'string' || !(it.srcPage >= 1)) return;
-    (out[it.fp] = out[it.fp] || []).indexOf(it.srcPage) < 0 && out[it.fp].push(it.srcPage);
+    var list = (out[it.fp] = out[it.fp] || []);
+    // a game of several book diagrams also shows the pages of its key positions
+    [it.srcPage].concat(Array.isArray(it.keys) ? it.keys.map(function (/** @type {any} */ k) { return k && k.page; }) : []).forEach(function (p) {
+      if (typeof p === 'number' && p >= 1 && list.indexOf(p) < 0) list.push(p);
+    });
   });
   return out;
 }

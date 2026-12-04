@@ -5,6 +5,7 @@ import { $, esc } from './util.js';
 import { toast } from './dialogs.js';
 import { getPageImage, savePageImages } from '../pdf-import/page-images.js';
 import { fileFingerprint } from '../scan/source.js';
+import { itemPages } from './key-positions.js';
 
 /** Does the item have a book page to show? @param {any} book @param {any} item */
 export function hasBookPage(book, item) {
@@ -12,7 +13,9 @@ export function hasBookPage(book, item) {
 }
 
 /**
- * @param {{ getBook: () => any, getItem: () => any, save: (book: any) => void }} ctx
+ * getSpot: the page (and diagram) of what is on the board — a game of several book diagrams
+ * shows the page of its key position (ui/key-positions.js); by default the item's own page.
+ * @param {{ getBook: () => any, getItem: () => any, getSpot?: () => ({ page: number, num?: number }|null), save: (book: any) => void }} ctx
  * @returns {{ update: () => void, close: () => void, isOpen: () => boolean }}
  */
 export function createBookPage(ctx) {
@@ -42,12 +45,14 @@ export function createBookPage(ctx) {
     var book = ctx.getBook(), it = ctx.getItem(), my = ++seq;
     if (!open || !el) return;
     if (!hasBookPage(book, it)) { body('<p class="hint-note">У этой записи нет страницы книги.</p>'); $('#bp-t', el).textContent = 'Страница книги'; $('#bp-s', el).textContent = ''; return; }
-    $('#bp-t', el).textContent = 'Стр. ' + it.srcPage;
-    $('#bp-s', el).textContent = book.name + (it.num ? ' · диаграмма ' + it.num : '');
+    var spot = (ctx.getSpot && ctx.getSpot()) || { page: it.srcPage, num: it.num };
+    var pg = spot.page >= 1 ? spot.page : it.srcPage;
+    $('#bp-t', el).textContent = 'Стр. ' + pg;
+    $('#bp-s', el).textContent = book.name + (spot.num ? ' · диаграмма ' + spot.num : '');
     body('<p class="hint-note">Загружаю страницу…</p>');
-    var img = it.fp ? await getPageImage(it.fp, it.srcPage) : null;
+    var img = it.fp ? await getPageImage(it.fp, pg) : null;
     if (my !== seq) return; // another item was opened meanwhile
-    if (img) { body('<img alt="Страница ' + it.srcPage + ' книги «' + esc(book.name) + '»" src="' + img + '">'); return; }
+    if (img) { body('<img alt="Страница ' + pg + ' книги «' + esc(book.name) + '»" src="' + img + '">'); return; }
     body('<p class="hint-note">Картинка этой страницы не сохранена на этом устройстве (книга загружена до появления этой функции или на другом устройстве).</p>' +
       '<p class="hint-note">Укажите тот же файл книги: приложение заново нарисует страницы с диаграммами. Файл никуда не отправляется.</p>' +
       '<label class="btn" id="bp-file-l">Указать файл книги<input type="file" id="bp-file" class="vh-input" accept=".pdf,.djvu,.djv"></label><p class="hint-note" id="bp-prog"></p>');
@@ -57,7 +62,7 @@ export function createBookPage(ctx) {
   async function attach(file) {
     var book = ctx.getBook(); if (!book) return;
     var fp = fileFingerprint(file), pages = [];
-    book.items.forEach(function (x) { if (typeof x.srcPage === 'number' && x.srcPage >= 1 && pages.indexOf(x.srcPage) < 0) pages.push(x.srcPage); });
+    book.items.forEach(function (x) { itemPages(x).forEach(function (p) { if (pages.indexOf(p) < 0) pages.push(p); }); });
     var prog = $('#bp-prog', el), lab = $('#bp-file-l', el); if (lab) lab.hidden = true;
     try {
       var r = await savePageImages(file, pages, function (d, n) { if (prog) prog.textContent = 'Страницы: ' + d + ' из ' + n; }, fp);

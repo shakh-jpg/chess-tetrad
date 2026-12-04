@@ -47,7 +47,7 @@ export function itemsHTML(list, currentId, q, opts) {
     return head + '<div class="item' + (on ? ' on' : '') + '" data-item="' + id + '">' +
       '<span class="tag ' + type + '">' + (type === 'puzzle' ? 'З' : 'П') + '</span>' +
       '<button class="it-main" data-open="' + id + '"><span class="it-title">' + esc(it.title) + '</span>' +
-      '<span class="it-meta">' + (type === 'puzzle' ? 'Задача · ' + puzzleStatus(it, now) : num(it.plies) + ' п/х') + (it.err ? ' · <b class="warn">ошибка разбора</b>' : '') +
+      '<span class="it-meta">' + (type === 'puzzle' ? 'Задача · ' + puzzleStatus(it, now) : Array.isArray(it.keys) && it.keys.length > 1 ? 'Позиций из книги: ' + num(it.keys.length) : num(it.plies) + ' п/х') + (it.err ? ' · <b class="warn">ошибка разбора</b>' : '') +
       (it.shared ? ' · <span class="bk-tag">видит тренер</span>' : '') + '</span></button>' +
       (noEdit ? '' : '<button class="icon-btn" data-edit="' + id + '" title="Править текст ходов" aria-label="Править">✎</button>') +
       (noDelete ? '' : '<button class="icon-btn" data-delitem="' + id + '" title="Удалить" aria-label="Удалить «' + esc(it.title) + '»">×</button>') + '</div>';

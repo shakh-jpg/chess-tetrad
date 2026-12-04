@@ -50,9 +50,25 @@ export function itemToRow(item, position, opts) {
   };
 }
 
+// A game made of several book diagrams (scan/to-items.js, item.keys) goes to a set as one game
+// row per key position («· позиция 2 из 3»): a set row has one start position, and the student
+// should get every position of the game. Book pages are not sent (the student has no book).
+export function expandKeys(items) {
+  var out = [];
+  items.forEach(function (it) {
+    if (!it || !Array.isArray(it.keys) || it.keys.length < 2 || it.type === 'puzzle') { out.push(it); return; }
+    var n = it.keys.length;
+    it.keys.forEach(function (k, i) {
+      out.push({ type: 'game', title: clip(it.title, 100) + ' · позиция ' + (i + 1) + ' из ' + n, startFen: i === 0 ? it.startFen : k.fen, text: i === 0 ? it.text || '' : k.text || '' });
+    });
+  });
+  return out;
+}
+
 // The "source" field is filled automatically from the book the items come from.
 export function setFromBook(book, items, opts) {
   opts = opts || {};
+  items = expandKeys(items);
   return {
     title: clip(opts.title || book.name || 'Набор', 120) || 'Набор',
     source: clip(book.remote && book.remote.source ? book.remote.source : book.name, 200),

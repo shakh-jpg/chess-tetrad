@@ -7,7 +7,8 @@ export var S = {
     books: [], book: null, item: null, root: null, cur: null, flipped: false,
     notation: lsGet('st.notation', 'fig'), mode: 'analyse', solve: null,
     sel: null, dots: [], drag: null, engineOn: false, engineLines: {}, engineKind: null,
-    filter: 'all', q: '', pane: 'board', hint: null, delArm: null, msg: null, nodes: {}
+    filter: 'all', q: '', pane: 'board', hint: null, delArm: null, msg: null, nodes: {},
+    keyIdx: 0 // a game of several book diagrams: the key position on the board (ui/key-positions.js)
   };
 
   // ================= вспомогательное: позиции =================
