@@ -27,6 +27,7 @@ import { openScanReview } from './scan-review.js';
 import { saveJob, getImages, getPageText } from '../scan/scan-store.js';
 import { scanBookName, scanUpdate, mergeScanItems } from '../scan/to-items.js';
 import { keyCount, keyPage, keyLabel, keyBarHTML, clampKey, lineOf, lineSource, storeLineText, keyAt, lineKeys, keyNode } from './key-positions.js';
+import { pathNode } from '../core/key-lines.js';
 import { ensureBook } from './record.js';
 import { resultLabel } from './record.js';
 import { pliesLabel, plural, countLabel } from './plural.js';
@@ -94,6 +95,9 @@ import { savePageImages } from '../pdf-import/page-images.js';
   // the key position shown follows the moves: the last diagram of the line reached by now
   function followKey() {
     if (!keyCount(S.item)) return;
+    // a diagram standing exactly here (also one inside a variation)
+    var marks = keyMarks(), own = marks && S.cur && marks[S.cur.id];
+    if (own && !own.doubt) { S.keyIdx = own.k; return; }
     var d = 0, n = S.cur; while (n && n.parent) { d++; n = n.parent; }
     var k = keyAt(S.item, S.keyLine, d);
     if (k >= 0) S.keyIdx = k;
@@ -105,6 +109,12 @@ import { savePageImages } from '../pdf-import/page-images.js';
     lineKeys(S.item, S.keyLine).forEach(function (x) {
       var node = keyNode(S.root, S.item, x.k), key = S.item.keys[x.k];
       out[node.id] = { k: x.k, label: (x.k + 1) + ' · стр. ' + key.page, title: 'Позиция ' + (x.k + 1) + ' из ' + n + ' (диаграмма в книге, стр. ' + key.page + ')' };
+    });
+    // moves read from the book text that need checking (scan/book-text.js): «под вопросом»
+    (S.item.doubt || []).forEach(function (d) {
+      if (d.line !== S.keyLine) return;
+      var node = pathNode(S.root, d.path);
+      if (node && !out[node.id]) out[node.id] = { doubt: true };
     });
     return out;
   }

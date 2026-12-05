@@ -146,22 +146,25 @@ test('book diagrams of one game: suggested, merged on the review screen, one gam
   expect(errors).toEqual([]);
 });
 
-// The moves between the diagrams, read from the page texts (as «Читать текст» stores them: the
-// moves with the places of the diagrams «ⓓk» and the variations «ⓥ … ⓜ»). Synthetic texts of a
-// Ruy Lopez; one move unreadable in the main line next to a variation: the coach picks it.
-test('moves between book diagrams: read from the text, one fixed by the coach, the game plays move by move', async ({ page }) => {
+// «Text first» (05.12): the whole game is read from the page texts (as «Читать текст» stores them:
+// the moves with the places of the diagrams «ⓓk», variations in parentheses), the diagrams are
+// checkpoints anywhere in it — one stands inside a variation. Synthetic texts of a Ruy Lopez; one
+// main-line move is unreadable, so the reading restarts at the next diagram: the coach picks the
+// move and the game is read on as one line.
+test('game read from the text first: variations, a diagram inside a variation, one move fixed by the coach', async ({ page }) => {
   const errors = await openApp(page);
   const shots = process.env.SHOTS;
   const A2 = 'r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4';
   const B2 = 'r1bq1rk1/2p1bppp/p1np1n2/1p2p3/4P3/1BP2N2/PP1P1PPP/RNBQR1K1 w - - 1 9';
+  const D2 = 'r2q1rk1/2p1bppp/p1np1n2/1p2p3/3PP1b1/1BP2N2/PP3PPP/RNBQR1K1 w - - 1 10';
   const C2 = 'r2q1rk1/2pbbppp/p1np1n2/1p2p3/3PP3/1BP2N1P/PP3PP1/RNBQR1K1 b - d3 0 10';
   const pdf = imagePdf([0, 1, 2].map(pageGray));
   const name = 'Синтетическая книга с ходами.pdf', fp = name + '|' + pdf.length;
   const texts = [
     '1. e4 e5 2. Кf3 Кc6 3. Сb5 a6 ⓓ0 4. Сa4 Кf6 5. 0-0 Сe7 6. Лe1 b5 7. Сb3 d6',
-    '8. c3 0-0 ⓓ0 9. h3 ⓥ 9. d4 Сg4 ⓜ 9... С%7',
+    '8. c3 0-0 ⓓ0 9. h3 ( 9. d4 Сg4 ⓓ1 ) 9... С%7',
     '10. d4 ⓓ0 10... Лe8'];
-  const state = { fingerprint: fp, name, pages: 3, done: [0, 1, 2], updated: Date.now(), results: [res(0, 0, A2), res(1, 0, B2), res(2, 0, C2)] };
+  const state = { fingerprint: fp, name, pages: 3, done: [0, 1, 2], updated: Date.now(), results: [res(0, 0, A2), res(1, 0, B2), res(1, 1, D2), res(2, 0, C2)] };
   await page.evaluate(([st, tx]) => new Promise((ok, bad) => {
     const rq = indexedDB.open('shakhmatnaya-tetrad-scan', 1);
     rq.onupgradeneeded = () => rq.result.createObjectStore('books', { keyPath: 'id' });
@@ -180,53 +183,92 @@ test('moves between book diagrams: read from the text, one fixed by the coach, t
   await page.locator('#sc-review').click();
 
   const box = page.locator('#sr-game');
-  await expect(box).toContainText('Похоже, это одна партия: 3 позиции, стр. 1–3');
+  await expect(box).toContainText('Партия из текста книги: 4 диаграммы, стр. 1–3. Объединить?');
+  await expect(box).toContainText('С первого хода');
+  await expect(box).toContainText('Диаграмм в ходах: 4 из 4');
   const links = box.locator('#sr-links');
-  await expect(links).toContainText('сходится с диаграммами 1 из 2');
-  await expect(links).toContainText('С начала партии до позиции 1 прочитано ходов: 6');
-  const l2 = links.locator('[data-link="2"]');
-  await expect(l2).toContainText('не сходится с диаграммой 3');
-  await expect(l2).toContainText('Проверьте ход 9 чёрных');
-  if (shots) await page.screenshot({ path: shots + '/4_review_moves_one_to_fix.png' });
-  await l2.locator('select[data-pick="2"]').selectOption('Bd7');
-  await l2.locator('[data-fix="2"]').click();
-  await expect(links).toContainText('сходится с диаграммами 2 из 2');
-  await expect(l2.locator('b[title="Ваш выбор"]')).toHaveCount(1);
-  await expect(l2).toContainText('Сбросить мои исправления');
-  if (shots) await page.screenshot({ path: shots + '/5_review_moves_fixed.png' });
+  // the variation with its diagram is in the game; the reading restarted at the last diagram
+  await expect(links.locator('.var')).toContainText('9.d4 Bg4');
+  await expect(links.locator('.kp')).toHaveCount(4);
+  await expect(links).toContainText('Главная линия прервалась: ход 9 чёрных не прочитан');
+  if (shots) await page.screenshot({ path: shots + '/8_text_first_review_to_fix.png' });
+  await links.locator('select[data-tpick]').selectOption('Bd7');
+  await links.locator('[data-tfix]').click();
+  await expect(links).toContainText('9…Bd7 10.d4');
+  await expect(links).not.toContainText('прервалась');
+  await expect(links).toContainText('Сбросить мои исправления');
+  await expect(links.locator('.sr-tg')).toHaveCount(1);
+  if (shots) await page.screenshot({ path: shots + '/9_text_first_review_fixed.png' });
 
   await box.locator('[data-g=merge]').click();
-  for (let i = 0; i < 3; i++) {
+  await expect(box).toContainText('Одна партия: 4 диаграммы, стр. 1–3.');
+  for (let i = 0; i < 4; i++) {
     await page.locator('#sr-ok').click();
     await expect(page.locator('#sr-count')).toContainText('подтверждено: ' + (i + 1));
   }
   await page.locator('.sr-act [data-close]').click();
   await goSection(page, 'tetrad');
 
-  // one game from move 1: the diagrams are marked on the move list
+  // one game from move 1 with the variation: the diagrams are marked on the move list
   const game = page.locator('#items .item', { hasText: 'Партия, стр. 1–3' });
   await expect(game).toBeVisible();
   await game.locator('.it-main').click();
-  await expect(page.locator('#itemsub')).toContainText('Позиция 1 из 3 · стр. 1');
+  await expect(page.locator('#itemsub')).toContainText('Позиция 1 из 4 · стр. 1');
   await expect(page.locator('#board svg use.pc')).toHaveCount(pieces(A2));
   const kp = page.locator('#moves .kp');
-  await expect(kp).toHaveCount(3);
-  await expect(kp.nth(1)).toContainText('2 · стр. 2');
-  // move by move from the first diagram to the second: the key follows
-  for (let i = 0; i < 10; i++) await page.locator('[data-nav="next"]').click();
-  await expect(page.locator('#itemsub')).toContainText('Позиция 2 из 3 · стр. 2');
-  await expect(page.locator('#board svg use.pc')).toHaveCount(pieces(B2));
+  await expect(kp).toHaveCount(4);
+  await expect(page.locator('#moves .var')).toContainText('d4');
+  // the diagram inside the variation
+  await kp.nth(2).click();
+  await expect(page.locator('#itemsub')).toContainText('Позиция 3 из 4 · стр. 2');
+  await expect(page.locator('#board svg use.pc')).toHaveCount(pieces(D2));
+  await kp.nth(3).click();
+  await expect(page.locator('#itemsub')).toContainText('Позиция 4 из 4 · стр. 3');
+  await expect(page.locator('#board svg use.pc')).toHaveCount(pieces(C2));
   await page.locator('[data-nav="first"]').click();
   await expect(page.locator('#board svg use.pc')).toHaveCount(32);
-  await kp.nth(2).click();
-  await expect(page.locator('#itemsub')).toContainText('Позиция 3 из 3 · стр. 3');
-  await expect(page.locator('#board svg use.pc')).toHaveCount(pieces(C2));
-  if (shots) await page.screenshot({ path: shots + '/6_game_moves_with_key_marks.png' });
+  for (let i = 0; i < 6; i++) await page.locator('[data-nav="next"]').click();
+  await expect(page.locator('#itemsub')).toContainText('Позиция 1 из 4 · стр. 1');
+  if (shots) await page.screenshot({ path: shots + '/10_text_first_game_variation.png' });
 
   // phone
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.locator('#keybar .kb-k').nth(1).click();
-  await expect(page.locator('#itemsub')).toContainText('Позиция 2 из 3');
-  if (shots) await page.screenshot({ path: shots + '/7_phone_375x812_game_moves.png', fullPage: false });
+  await page.locator('#keybar .kb-k').nth(2).click();
+  await expect(page.locator('#itemsub')).toContainText('Позиция 3 из 4');
+  if (shots) await page.screenshot({ path: shots + '/11_phone_375x812_text_first_game.png', fullPage: false });
+  expect(errors).toEqual([]);
+});
+
+// The review screen on a phone: the game read from the text.
+test('game read from the text first: review screen on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const errors = await openApp(page);
+  const shots = process.env.SHOTS;
+  const A2 = 'r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4';
+  const B2 = 'r1bq1rk1/2p1bppp/p1np1n2/1p2p3/4P3/1BP2N2/PP1P1PPP/RNBQR1K1 w - - 1 9';
+  const pdf = imagePdf([0, 1].map(pageGray));
+  const name = 'Синтетическая книга, телефон.pdf', fp = name + '|' + pdf.length;
+  const texts = ['1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ⓓ0 4. Ba4 ( 4. Bxc6 dxc6 5. O-O f6 ) 4... Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6', '8. c3 O-O ⓓ0 9. h3 Na5 10. Bc2 c5 1-0'];
+  const state = { fingerprint: fp, name, pages: 2, done: [0, 1], updated: Date.now(), results: [res(0, 0, A2), res(1, 0, B2)] };
+  await page.evaluate(([st, tx]) => new Promise((ok, bad) => {
+    const rq = indexedDB.open('shakhmatnaya-tetrad-scan', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('books', { keyPath: 'id' });
+    rq.onerror = () => bad(rq.error);
+    rq.onsuccess = () => {
+      const t = rq.result.transaction('books', 'readwrite'), s = t.objectStore('books');
+      s.put({ id: 'job:' + st.fingerprint, state: st });
+      tx.forEach((text, p) => s.put({ id: 'txt:' + st.fingerprint + ':' + p, text }));
+      t.oncomplete = () => { rq.result.close(); ok(); };
+    };
+  }), [state, texts]);
+  await tap(page, '#btn-import');
+  await page.locator('#imp-file').setInputFiles({ name, mimeType: 'application/pdf', buffer: pdf });
+  await page.locator('#imp-scan').click();
+  await page.locator('#sc-review').click();
+  const box = page.locator('#sr-game');
+  await expect(box).toContainText('Партия из текста книги: 2 диаграммы, стр. 1–2');
+  await expect(box.locator('#sr-links')).toContainText('4.Bxc6 dxc6 5.O-O f6');
+  await expect(box.locator('#sr-links')).toContainText('10.Bc2 c5');
+  if (shots) { await box.scrollIntoViewIfNeeded(); await page.screenshot({ path: shots + '/12_phone_375x812_text_first_review.png' }); }
   expect(errors).toEqual([]);
 });

@@ -5,6 +5,9 @@
 // key positions (item.keys) in book order, each with its page, so the book page panel follows
 // the position shown. With the moves read between them (scan/game-moves.js) it is one line of
 // moves with the diagrams as marked half-moves (core/key-lines.js).
+// A game read from the book text first (scan/book-text.js) is the whole game with its variations:
+// a diagram stands on its node (key.path, also inside a variation), moves «под вопросом» are
+// listed in item.doubt, a diagram not found in the moves starts a line of its own.
 import { scanGroups, groupOf, pagesLabel } from './games.js';
 import { gameLines } from './game-moves.js';
 import { toMovetext } from './moves.js';
@@ -100,6 +103,51 @@ export function gameItemFrom(g, source, fp) {
 function sanObj(san) { return { san: san }; }
 
 /**
+ * One 'game' item from a game read from the text (scan/book-text.js BookGame in g.text).
+ * Line 0 of the reading is the item's own line; a line where the reading restarted at a diagram,
+ * and a diagram not found in the moves, start at their key (core/key-lines.js).
+ * @param {{ id: string, members: ScanResult[], text: any }} g @param {string} source @param {string} [fp]
+ */
+export function gameItemFromText(g, source, fp) {
+  var m = g.members, first = m[0], tg = g.text;
+  /** @type {Object<number, number>} */ var lineKey = {};
+  tg.lines.forEach(function (/** @type {any} */ ln, /** @type {number} */ i) {
+    if (i > 0) lineKey[i] = m.findIndex(function (r) { return r.id === ln.rid; });
+  });
+  var keys = m.map(function (r, k) {
+    /** @type {any} */ var key = { fen: r.fen, page: r.page + 1, num: r.index + 1, rid: r.id };
+    var at = tg.keys[r.id];
+    if (at && at.line === 0) { key.line = -1; key.ply = at.path.length; key.path = at.path.slice(); if (at.off) key.offMain = true; }
+    else if (at && lineKey[at.line] === k) { var ln = tg.lines[at.line]; key.line = k; key.ply = 0; key.fen = ln.fen; key.text = key.autoText = ln.text; }
+    else if (at && lineKey[at.line] >= 0) { key.line = lineKey[at.line]; key.ply = at.path.length; key.path = at.path.slice(); if (at.off) key.offMain = true; }
+    else { key.line = k; key.ply = 0; key.text = key.autoText = ''; }
+    if (r.status !== 'confirmed') key.unchecked = true;
+    if (r.number) key.number = r.number;
+    return key;
+  });
+  // doubtful moves, on the lines of the item (-1 own, k the key's)
+  var doubt = tg.doubt.map(function (/** @type {any} */ d) { return { line: d.line === 0 ? -1 : lineKey[d.line], path: d.path }; })
+    .filter(function (/** @type {any} */ d) { return d.line === -1 || d.line >= 0; });
+  var unchecked = m.some(function (r) { return r.status !== 'confirmed'; });
+  var l0 = tg.lines[0];
+  var how = (tg.start === 'start' ? 'Партия прочитана из текста книги с первого хода' : 'Партия прочитана из текста книги') + ', с вариантами. ' +
+    'Диаграмм найдено в ходах: ' + tg.found + ' из ' + tg.total + '.' +
+    (tg.unsure ? ' Ходов под вопросом: ' + tg.unsure + ' (отмечены «?», проверьте).' : '');
+  var it = {
+    id: gameIdOf(first), type: 'game', title: gameTitle(m), startFen: l0.fen, text: l0.text, autoText: l0.text,
+    plies: l0.ti.length, result: '', err: null, warn: 0,
+    keys: keys, doubt: doubt,
+    note: (unchecked ? 'Распознано автоматически, не всё проверено. ' : '') + how,
+    unchecked: unchecked,
+    section: 'Стр. ' + (first.page + 1), srcPage: first.page + 1, num: first.index + 1,
+    source: source + ', ' + pagesLabel(m)
+  };
+  /** @type {any} */ (it).autoTitle = it.title;
+  if (fp) /** @type {any} */ (it).fp = fp;
+  return it;
+}
+
+/**
  * What saving these diagrams changes in the book, given the grouping of all diagrams of the scan:
  * merged groups -> one game item (built from all its diagrams, once at least one is confirmed),
  * other confirmed diagrams -> puzzles; ids to remove: the separate puzzles of merged diagrams and
@@ -118,7 +166,7 @@ export function scanUpdate(touched, all, source, fp) {
       if (!done[g.id]) {
         done[g.id] = true;
         var mem = /** @type {ScanResult[]} */ (g.members);
-        if (mem.some(function (x) { return x.status === 'confirmed'; })) items.push(gameItemFrom({ id: g.id, members: mem }, source, fp));
+        if (mem.some(function (x) { return x.status === 'confirmed'; })) items.push(g.text ? gameItemFromText({ id: g.id, members: mem, text: g.text }, source, fp) : gameItemFrom({ id: g.id, members: mem }, source, fp));
         mem.forEach(function (x) { remove.push(puzzleIdOf(x)); if (x !== mem[0]) remove.push(gameIdOf(x)); });
       }
       return;

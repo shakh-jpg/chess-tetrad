@@ -7,6 +7,9 @@
 // When the moves between the diagrams were read, all keys sit on line -1 (one game, move by
 // move); a diagram the moves did not reach starts its own line. Items of the first version
 // (05.12 prototype) have no line/ply: key 0 is on line -1, every other key starts its own line.
+// Games read from the book text first (scan/book-text.js, 05.12) may hold a diagram inside a
+// variation: such a key has `path`, the SAN moves from its line's start (variations included);
+// ply is then the path's length. Keys without path stand on the main line.
 // Pure helpers, used by the board (ui/), sets (sync/model.js) and the PGN export (ui/backup.js).
 import { Core } from './index.js';
 
@@ -77,9 +80,36 @@ export function keyNode(root, item, k) {
   var nodes = [root].concat(Core.mainLine(root)), ply = plyOf(item, k);
   /** @param {any} n */
   function same(n) { return n && String(n.fen).split(' ')[0] === want; }
+  var at = pathNode(root, key.path);
+  if (same(at)) return at;
   if (same(nodes[ply])) return nodes[ply];
   for (var i = 0; i < nodes.length; i++) if (same(nodes[i])) return nodes[i];
   return nodes[Math.min(ply, nodes.length - 1)] || root;
+}
+
+/**
+ * The node reached by SAN moves from the root (any variation), or null. Signs (+ # ! ?) do not matter.
+ * @param {any} root @param {any} path @returns {any}
+ */
+export function pathNode(root, path) {
+  if (!Array.isArray(path) || !path.length) return null;
+  var n = root;
+  for (var i = 0; i < path.length; i++) {
+    var next = null, want = bare(path[i]);
+    for (var j = 0; j < n.kids.length; j++) if (bare(n.kids[j].san) === want) { next = n.kids[j]; break; }
+    if (!next) return null;
+    n = next;
+  }
+  return n;
+}
+
+/** SAN without check and mate signs (readers write them differently). @param {string} san */
+function bare(san) { return String(san || '').replace(/[+#!?]+$/, ''); }
+
+/** Is key k inside a variation of its line (not on the main line)? @param {any} item @param {number} k */
+export function offMain(item, k) {
+  var key = keyCount(item) ? item.keys[clampKey(item, k)] : null;
+  return !!(key && Array.isArray(key.path) && key.offMain);
 }
 
 /**
@@ -97,12 +127,26 @@ export function keyRows(item) {
   for (var k = 0; k < n; k++) {
     var line = lineOf(item, k), src = lineSource(item, line);
     if (!parsed[line]) { var r = Core.parseMovetext(src.fen, src.text); parsed[line] = [r.root].concat(Core.mainLine(r.root)); }
-    var nodes = parsed[line], keys = lineKeys(item, line), at = keys.findIndex(function (x) { return x.k === k; });
+    var nodes = parsed[line];
+    if (offMain(item, k)) { out.push(variationRow(src, item.keys[k], nodes)); continue; }
+    var keys = lineKeys(item, line).filter(function (x) { return !offMain(item, x.k); }), at = keys.findIndex(function (x) { return x.k === k; });
     var from = at === 0 ? 0 : Math.min(plyOf(item, k), nodes.length - 1);
     var to = at + 1 < keys.length ? Math.min(keys[at + 1].ply, nodes.length - 1) : nodes.length - 1;
     out.push({ fen: from === 0 ? src.fen : nodes[from].fen, text: slice(nodes, from, to) });
   }
   return out;
+}
+
+/**
+ * A diagram inside a variation: its position and the variation's moves from it.
+ * @param {{ fen: string, text: string }} src @param {any} key @param {any[]} nodes
+ */
+function variationRow(src, key, nodes) {
+  var node = pathNode(nodes[0], key.path);
+  if (!node) return { fen: key.fen, text: '' };
+  var line = [node];
+  for (var n = node; n.kids.length; n = n.kids[0]) line.push(n.kids[0]);
+  return { fen: node.fen, text: slice(line, 0, line.length - 1) };
 }
 
 /** Movetext of main-line nodes (from, to] with their comments and signs. @param {any[]} nodes @param {number} from @param {number} to */

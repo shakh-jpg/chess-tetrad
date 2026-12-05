@@ -8,6 +8,11 @@
 // one record in the book. The moves between its diagrams are read from the page text with the
 // next diagram as the checkpoint (scan/game-moves.js); a link that does not reach its diagram shows
 // the move where reading stopped, and the coach picks that move from the legal ones.
+// Text first (05.12): where the page text was read, the whole game comes from the text — main line
+// and variations, the diagrams are checkpoints anywhere in it (scan/book-text.js, text-games.js).
+// The screen shows the game with its doubtful moves («под вопросом»), the diagrams not found in
+// the moves («Отделить отсюда» starts a new game there) and the first doubtful main-line move to
+// check; the diagram links above stay for pages without text.
 import { $, $$, esc } from './util.js';
 import { openModal, toast } from './dialogs.js';
 import { boardSVG, sqFromEvent, pieceIcon } from '../board/svg.js';
@@ -20,11 +25,15 @@ import { toMovetext } from '../scan/moves.js';
 import { movesFor } from '../scan/process.js';
 import {
   scanGroups, groupOf, previousOf, chainable, mergeGroup, splitGroup, splitAt, joinPrevious,
-  changedDiagrams, pagesLabel
+  changedDiagrams, pagesLabel, unrefuse
 } from '../scan/games.js';
 import { readGameMoves, linkSig, current, fixMove, clearFix } from '../scan/game-moves.js';
 import { movesToPick } from '../scan/segment.js';
 import { Chess } from '../core/chess.js';
+import { readTextGames, applyTextGames, fixTextMove, clearTextFix } from '../scan/text-games.js';
+import { Core } from '../core/index.js';
+import { movesHTML } from './moves-view.js';
+import { pathNode } from '../core/key-lines.js';
 
 var FILTERS = [['todo', 'Не проверенные'], ['bad', 'С ошибками'], ['done', 'Подтверждённые'], ['skipped', 'Пропущенные'], ['games', 'Партии'], ['all', 'Все']];
 
@@ -139,7 +148,8 @@ export function openScanReview(o) {
   function renderGame(r) {
     var box = $('#sr-game', body); if (!box) return;
     var gs = scanGroups(R), g = r ? groupOf(gs, r.id) : null, html = '';
-    if (g) {
+    if (g && g.text) html = textGameHTML(g, r);
+    else if (g) {
       var k = g.members.indexOf(r), n = g.members.length, where = countLabel(n, 'позиция', 'позиции', 'позиций') + ', ' + pagesLabel(g.members);
       html = (g.merged
         ? '<p class="sr-g-t"><b>Одна партия:</b> ' + where + '. Эта диаграмма — позиция ' + (k + 1) + ' из ' + n + '.</p>'
@@ -155,12 +165,125 @@ export function openScanReview(o) {
         '<div class="sr-links" id="sr-links">' + linksHTML(g) + '</div>';
     } else if (r && chainable(r)) {
       var prev = previousOf(R, r);
+      if (V.textBusy && typeof r.tg === 'string') html = '<p class="hint-note">' + textProgress() + '</p>';
+      else if (r.tg && r.game === 'no') html = '<p class="hint-note">Вы не стали объединять партию с этой диаграммой.</p><div class="seg wrap"><button class="btn" data-g="again">Предложить снова</button></div>';
+      else
       if (prev) html = '<p class="hint-note">' + (r.join === 'no' ? 'Вы отделили эту диаграмму от предыдущей.' : 'Отдельная позиция.') +
         ' Если это продолжение партии с диаграммы на стр. ' + (prev.page + 1) + ', присоедините её.</p>' +
         '<div class="seg wrap"><button class="btn" data-g="join">Присоединить к предыдущей</button></div>';
     }
     box.hidden = !html; box.innerHTML = html;
-    if (g) readMovesSoon(g);
+    if (g && !g.text) readMovesSoon(g);
+  }
+
+  // ---------- a game read from the text (main line, variations, diagrams as checkpoints)
+  function textProgress() {
+    var p = V.textProgress;
+    return 'Читаю партии из текста книги' + (p && p[1] > 1 ? ' (часть ' + (p[0] + 1) + ' из ' + p[1] + ')' : '') + '…';
+  }
+  function textGameHTML(g, r) {
+    var t = g.text, m = g.members, k = m.indexOf(r), n = m.length;
+    var where = countLabel(n, 'диаграмма', 'диаграммы', 'диаграмм') + ', ' + pagesLabel(m);
+    var head = g.merged
+      ? '<p class="sr-g-t"><b>Одна партия:</b> ' + where + '. Эта диаграмма — позиция ' + (k + 1) + ' из ' + n + '.</p>'
+      : '<p class="sr-g-t"><b>Партия из текста книги:</b> ' + where + '. Объединить?</p>' +
+        '<p class="hint-note">В книге будет одна запись «Партия» со всеми ходами и вариантами, диаграммы отмечены «◆».</p>';
+    var sum = '<p>' + (t.start === 'start' ? 'С первого хода' : 'С диаграммы на стр. ' + (m[0].page + 1)) + ': ходов ' + t.main +
+      (t.vars ? ', в вариантах ещё ' + t.vars : '') + '. Диаграмм в ходах: <span class="' + (t.found === t.total ? 'ok' : 'bad') + '">' + t.found + ' из ' + t.total + '</span>.' +
+      (t.unsure ? ' Под вопросом: ' + t.unsure + ' (отмечены «?»).' : '') + (t.timedOut ? ' Текст длинный — дочитано не всё.' : '') + '</p>';
+    var strip = '<div class="sr-strip">' + m.map(function (x, i) {
+      var miss = t.missing.indexOf(x.id) >= 0;
+      return '<button type="button" class="sr-key' + (x === r ? ' on' : '') + (miss ? ' miss' : '') + '" data-goto="' + esc(x.id) + '" title="' + (miss ? 'Не найдена в ходах. ' : '') + 'Открыть эту диаграмму">' +
+        '<span class="sr-mini">' + boardSVG(cellsOf(x), {}) + '</span><span class="hint-note">' + (i + 1) + ' · стр. ' + (x.page + 1) + (miss ? ' · ?' : '') + '</span></button>';
+    }).join('<span class="sr-arr" aria-hidden="true">→</span>') + '</div>';
+    var acts = '<div class="seg wrap">' + (g.merged ? '' : '<button class="btn primary" data-g="merge">Объединить</button>') +
+      '<button class="btn" data-g="split">' + (g.merged ? 'Разъединить' : 'Не объединять') + '</button>' +
+      (k > 0 ? '<button class="btn" data-g="cut">Отделить отсюда</button>' : '') + '</div>';
+    var miss = t.missing.map(function (id) {
+      var x = m.find(function (y) { return y.id === id; }); if (!x) return '';
+      return '<p class="sr-miss">Диаграмма ' + (m.indexOf(x) + 1) + ' (стр. ' + (x.page + 1) + ') не найдена в ходах — ходы перед ней под вопросом. Если с неё начинается другая партия: ' +
+        '<button class="btn" data-cutid="' + esc(id) + '">Отделить отсюда</button></p>';
+    }).join('');
+    return head + sum + strip + acts + miss + '<div class="sr-links" id="sr-links">' + textLinesHTML(g) + '</div>';
+  }
+  // the lines of the game with the diagrams (◆) and the moves to check («?»); moves in Latin letters
+  function textLinesHTML(g) {
+    var t = g.text, m = g.members, out = '';
+    t.lines.forEach(function (ln, li) {
+      var root = Core.parseMovetext(ln.fen, ln.text).root, marks = {};
+      m.forEach(function (x, i) {
+        var at = t.keys[x.id]; if (!at || at.line !== li) return;
+        var node = at.path.length ? pathNode(root, at.path) : root;
+        if (node) marks[node.id] = { k: i, label: (i + 1) + ' · стр. ' + (x.page + 1), title: 'Диаграмма ' + (i + 1) + ', стр. ' + (x.page + 1) };
+      });
+      t.doubt.forEach(function (d) { if (d.line !== li) return; var node = pathNode(root, d.path); if (node && !marks[node.id]) marks[node.id] = { doubt: true }; });
+      var from = ln.rid ? m.find(function (x) { return x.id === ln.rid; }) : null;
+      out += (li > 0 ? '<p class="hint-note">Дальше ходы не сошлись: чтение продолжено с диаграммы' + (from ? ' на стр. ' + (from.page + 1) : '') + '.</p>' : '') +
+        '<div class="sr-tg moves">' + movesHTML(root, null, null, function (s) { return s; }, marks) + '</div>';
+    });
+    return out + textFixHTML(g);
+  }
+  // the first doubtful move of the main line: the coach picks it, the game is read on from there
+  function textFixHTML(g) {
+    var t = g.text, fixed = o.state.tfix && o.state.tfix[t.id];
+    var reset = fixed ? ' <button class="btn" data-tfixclear="1">Сбросить мои исправления</button>' : '';
+    var root = Core.parseMovetext(t.lines[0].fen, t.lines[0].text).root, main = Core.mainLine(root), doubt = {};
+    t.doubt.forEach(function (d) { if (d.line === 0) doubt[d.path.join(' ')] = true; });
+    var at = -1, path = [];
+    for (var i = 0; i < main.length; i++) { path.push(main[i].san); if (doubt[path.join(' ')]) { at = i; break; } }
+    // nothing doubtful, but the reading restarted at a later diagram: the move after the main line's end
+    var broke = at < 0 && t.lines.length > 1;
+    if (at < 0 && !broke) return reset ? '<p>' + reset + '</p>' : '';
+    if (broke) at = main.length;
+    var before = at ? main[at - 1].fen : root.fen, node = main[at] || null;
+    var white = before.split(' ')[1] === 'w', num = +before.split(' ')[5] || 1;
+    var name = 'ход ' + num + (white ? ' белых' : ' чёрных');
+    var opts = movesToPick(before, node ? node.san : '').slice(0, 60);
+    return '<div class="sr-lfix"><span>' + (broke ? 'Главная линия прервалась: ' + name + ' не прочитан. Выберите его — партия будет дочитана.' : 'Первый ход под вопросом в главной линии — ' + name + '.') +
+      '</span> <label>Ход: <select data-tpick="' + at + '">' + (node ? '' : '<option value="">—</option>') +
+      opts.map(function (san) { return '<option' + (node && san === node.san ? ' selected' : '') + '>' + esc(san) + '</option>'; }).join('') + '</select></label>' +
+      '<button class="btn primary" data-tfix="' + at + '">Принять ход</button>' + reset + '</div>';
+  }
+  function onTextLinks(e, g) {
+    var a = e.target.closest('a.mv'); if (a) { e.preventDefault(); return; }
+    var kp = e.target.closest('.kp'); if (kp) { var x = g.members[+kp.getAttribute('data-key')]; if (x) showResult(x.id); return; }
+    var b = e.target.closest('button'); if (!b || V.textBusy) return;
+    if (b.getAttribute('data-tfix')) {
+      var at = +b.getAttribute('data-tfix'), sel = $('select[data-tpick="' + at + '"]', body); if (!sel || !sel.value) return;
+      var main = Core.mainLine(Core.parseMovetext(g.text.lines[0].fen, g.text.lines[0].text).root);
+      var sans = main.slice(0, at).map(function (x) { return x.san; }).concat([sel.value]);
+      if (!fixTextMove(o.state, g.text, at, sans)) { toast('Этот ход нельзя исправить здесь.', 'warn'); return; }
+    } else if (b.getAttribute('data-tfixclear')) clearTextFix(o.state, g.text.id);
+    else return;
+    saveSoon(); readBookSoon();
+  }
+  // the whole book's text, read again where something changed (the coach's edits, cuts, fixes)
+  function readBookSoon() {
+    if (!o.pageText) return;
+    if (V.textBusy) { V.textAgain = true; return; }
+    V.textBusy = true;
+    (async function () {
+      try {
+        var hi = R.reduce(function (a, x) { return Math.max(a, x.page); }, -1) + 1, pages = [], have = [];
+        for (var p = 0; p <= hi; p++) { var t = await o.pageText(p); if (t) { pages.push({ page: p, text: t }); have.push(p); } }
+        if (pages.length) {
+          var res = await readTextGames(pages, R, o.state, {
+            pause: function () { return new Promise(function (ok) { setTimeout(ok, 0); }); },
+            progress: function (i, n) { V.textProgress = [i, n]; var c = cur(); var box = $('#sr-game', body); if (box && c && typeof c.tg === 'string' && !groupOf(scanGroups(R), c.id)) renderGame(c); }
+          });
+          applyTextGames(R, res.games, have);
+          if (res.read) {
+            // the accepted games read again go to the book again
+            var again = []; scanGroups(R).forEach(function (g) { if (g.text && g.merged && g.members.some(function (x) { return x.status === 'confirmed'; })) again.push.apply(again, g.members); });
+            syncBook(again);
+            saveSoon();
+          }
+        }
+      } catch (e) { toast('Не получилось прочитать партии из текста: ' + (e && e.message || e), 'warn'); }
+      V.textBusy = false; V.textProgress = null;
+      if (V.textAgain) { V.textAgain = false; readBookSoon(); return; }
+      var r = cur(); if (r && $('#sr-main', body)) renderGame(r);
+    })();
   }
 
   // ---------- moves between the diagrams of a game
@@ -275,17 +398,25 @@ export function openScanReview(o) {
     readMovesSoon(g);
   }
   function onGame(e) {
-    if (e.target.closest('#sr-links')) { onLinks(e); return; }
+    var r0 = cur(), g0 = r0 && groupOf(scanGroups(R), r0.id);
+    if (e.target.closest('#sr-links')) { if (g0 && g0.text) onTextLinks(e, g0); else onLinks(e); return; }
     var b = e.target.closest('button'); if (!b || V.busy) return;
     var id = b.getAttribute('data-goto');
     if (id) { showResult(id); return; }
+    var cutId = b.getAttribute('data-cutid');
+    if (cutId) {
+      var x = R.find(function (y) { return y.id === cutId; }); if (!x) return;
+      splitAt(x); syncBook([]); saveSoon(); toast('С диаграммы на стр. ' + (x.page + 1) + ' начинается новая партия. Перечитываю текст…'); readBookSoon(); renderGame(r0); return;
+    }
     var r = cur(), act = b.getAttribute('data-g'); if (!r || !act) return;
     var g = groupOf(scanGroups(R), r.id), msg;
+    if (act === 'again') { unrefuse(R, r); syncBook([]); saveSoon(); renderGame(r); return; }
     if (act === 'merge' && g) { mergeGroup(g); msg = 'Объединено в одну партию.'; }
     else if (act === 'split' && g) { splitGroup(g); msg = 'Диаграммы останутся отдельными записями.'; }
     else if (act === 'cut') { splitAt(r); msg = 'Отсюда начинается новая запись.'; }
     else if (act === 'join') { if (!joinPrevious(r)) return; msg = 'Присоединено к предыдущей диаграмме.'; }
     else return;
+    if (act === 'cut' || act === 'join') readBookSoon();
     var res = syncBook([]);
     var now = groupOf(scanGroups(R), r.id);
     if (now && now.merged && !now.members.some(function (x) { return x.status === 'confirmed'; })) msg += ' Партия появится в книге, когда вы подтвердите хотя бы одну её позицию.';
@@ -353,6 +484,7 @@ export function openScanReview(o) {
     // the moves depend on the position: look for them in the page text again
     if (V.text && !r.noMoves) { if (r.valid) Object.assign(r, movesFor(r.fen, V.text, true)); else { r.moves = ''; r.movesList = []; } }
     drawBoard(r); renderStatus(r); renderMoves(r); renderCounts(); saveSoon();
+    readBookSoon();
   }
   function go(d) { if (!V.list.length) return; V.pos = (V.pos + d + V.list.length) % V.list.length; renderItem(); }
   // after confirm/skip: the next diagram. If the item left the filter, the next one is already at this place.
@@ -375,7 +507,7 @@ export function openScanReview(o) {
   }
   // a confirmed board is kept as a recognition reference on this device (recognition/refs.js)
   function keepReference(r) { if (o.reference) o.reference(r).catch(function () {}); }
-  function skipCur() { var r = cur(); if (!r || V.busy) return; skipResult(r); syncBook([]); saveSoon(); advance(r.id); }
+  function skipCur() { var r = cur(); if (!r || V.busy) return; skipResult(r); syncBook([]); saveSoon(); advance(r.id); readBookSoon(); }
 
   // ---------- learning the pieces of this book
   async function learnNow(force) {
@@ -450,6 +582,7 @@ export function openScanReview(o) {
   renderShell(); refilter();
   if (!V.list.length) { V.filter = 'all'; refilter(); $('#sr-filter', body).value = 'all'; }
   renderItem();
+  readBookSoon();
   var sug = scanGroups(R).filter(function (g) { return !g.merged; }).length;
   if (R.length) toast(countLabel(R.length, 'диаграмма', 'диаграммы', 'диаграмм') + ' к проверке.' + (sug ? ' Похоже на партии из нескольких диаграмм: ' + sug + ' (фильтр «Партии»).' : ''));
   return m;

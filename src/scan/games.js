@@ -8,13 +8,19 @@
 // "Previous" = the previous diagram that can be part of a game (playable, not skipped, not a task
 // «?»): tasks, unplayable and skipped diagrams stay separate and do not break a game around them.
 // Only a group whose every link the coach confirmed becomes one 'game' item (scan/to-items.js).
+// Text first (scan/book-text.js, scan/text-games.js): where the page text was read, the games come
+// from the text — r.tg is the id of the game the diagram is in ('' none) and the game's first
+// diagram holds the reading (r.tgame). The coach accepts such a game («Объединить»: r.game = its
+// id on every diagram) or refuses it (r.game = 'no'); «Отделить отсюда» (r.join = 'no') cuts
+// the text there. Diagrams of pages without text keep the diagram links above (the fallback).
 import { reachable } from './same-game.js';
 
 /**
  * @typedef {{ id: string, page: number, index: number, fen: string, task?: boolean, valid?: boolean,
- *   status?: string, join?: string }} Diagram
- * @typedef {{ id: string, members: Diagram[], merged: boolean, auto: boolean }} Group
- *   id: the id of its first diagram; merged: every link confirmed; auto: some link is only suggested
+ *   status?: string, join?: string, game?: string }} Diagram
+ * @typedef {{ id: string, members: Diagram[], merged: boolean, auto: boolean, text?: any }} Group
+ *   id: the id of its first diagram (text games: the game's id); merged: every link confirmed;
+ *   auto: some link is only suggested; text: the game read from the text (scan/book-text.js)
  */
 
 /** Can this diagram be a position of a game? @param {Diagram} r */
@@ -30,9 +36,10 @@ export function linked(a, b) {
   return reachable(a.fen, b.fen).ok;
 }
 
-/** Groups of 2+ diagrams in book order. @param {Diagram[]} results @returns {Group[]} */
+/** Groups of 2+ diagrams in book order (a game read from move 1 may have one). @param {Diagram[]} results @returns {Group[]} */
 export function scanGroups(results) {
-  var order = results.filter(chainable).slice().sort(byPlace), out = [];
+  var out = textGroups(results);
+  var order = results.filter(function (r) { return chainable(r) && /** @type {any} */ (r).tg === undefined; }).slice().sort(byPlace);
   /** @type {Diagram[]} */ var cur = [];
   function flush() {
     if (cur.length >= 2) {
@@ -46,6 +53,22 @@ export function scanGroups(results) {
     cur.push(r);
   });
   flush();
+  return out.sort(function (a, b) { return byPlace(a.members[0], b.members[0]); });
+}
+
+/** The games read from the text that the coach did not refuse. @param {Diagram[]} results @returns {Group[]} */
+function textGroups(results) {
+  /** @type {Object<string, Diagram[]>} */ var by = {};
+  results.forEach(function (r) { var tg = /** @type {any} */ (r).tg; if (tg && chainable(r)) (by[tg] = by[tg] || []).push(r); });
+  var out = [];
+  Object.keys(by).forEach(function (id) {
+    var m = by[id].sort(byPlace), holder = m.find(function (r) { return /** @type {any} */ (r).tgame && /** @type {any} */ (r).tgame.id === id; });
+    var game = holder ? /** @type {any} */ (holder).tgame : null;
+    if (!game || m.some(function (r) { return r.game === 'no'; })) return;
+    if (m.length < 2 && !(game.start === 'start' && game.main > 0)) return;
+    var merged = m.every(function (r) { return r.game === id; });
+    out.push({ id: id, members: m, merged: merged, auto: !merged, text: game });
+  });
   return out;
 }
 
@@ -62,9 +85,20 @@ export function previousOf(results, r) {
 }
 
 /** «Объединить»: all links of the group confirmed. @param {Group} g */
-export function mergeGroup(g) { g.members.slice(1).forEach(function (r) { r.join = 'yes'; }); }
+export function mergeGroup(g) {
+  if (g.text) { g.members.forEach(function (r) { r.game = g.id; }); return; }
+  g.members.slice(1).forEach(function (r) { r.join = 'yes'; });
+}
 /** «Не объединять»: every diagram of the group on its own. @param {Group} g */
-export function splitGroup(g) { g.members.slice(1).forEach(function (r) { r.join = 'no'; }); }
+export function splitGroup(g) {
+  if (g.text) { g.members.forEach(function (r) { r.game = 'no'; }); return; }
+  g.members.slice(1).forEach(function (r) { r.join = 'no'; });
+}
+/** A game from the text the coach refused, offered again. @param {Diagram[]} results @param {Diagram} r */
+export function unrefuse(results, r) {
+  var tg = /** @type {any} */ (r).tg;
+  results.forEach(function (x) { if (/** @type {any} */ (x).tg === tg && x.game === 'no') delete x.game; });
+}
 /** «Отделить отсюда»: r starts a new record. @param {Diagram} r */
 export function splitAt(r) { r.join = 'no'; }
 /** «Присоединить к предыдущей»: r continues the previous diagram's game (tasks and bad boards cannot). @param {Diagram} r */

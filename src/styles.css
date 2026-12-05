@@ -166,6 +166,8 @@ svg.bd.shake { animation: shake .3s; }
 .var::before { content: "("; } .var::after { content: ")"; }
 .var .mv { color: var(--ink); }
 .var .mv.cur { color: var(--accent-ink); }
+.mv.doubt { text-decoration: underline dotted var(--warn, #c90); text-underline-offset: 3px; }
+.mv.doubt::after { content: "?"; font-size: .75em; vertical-align: super; color: var(--warn, #c90); }
 .tools { display: flex; gap: 6px; flex-wrap: wrap; }
 .tools .btn { padding: 5px 10px; font-size: 13px; }
 .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -375,7 +377,12 @@ input.mono { letter-spacing: .04em; }
 .sr-link .sr-lm { font-family: var(--mono, monospace); font-size: .88em; line-height: 1.6; word-break: break-word; }
 .sr-link .sr-lm mark { padding: 0 2px; }
 .sr-link .sr-lm .fail { outline: 2px solid var(--bad, #c62828); border-radius: 3px; padding: 0 2px; }
+.sr-key.miss { border-color: var(--warn); border-style: dashed; }
+.sr-tg.moves { min-height: 0; max-height: 260px; font-size: 14px; }
+.sr-tg .var { font-size: .95em; }
+.sr-miss { margin: 2px 0; }
 .sr-link .sr-lfix { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+.sr-links > .sr-lfix { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; padding: 6px; border: 1px solid var(--warn); border-radius: 6px; background: var(--warn-soft); }
 .sr-link select { max-width: 160px; }
 @media (max-width: 899px) {
   .sr-main { grid-template-columns: minmax(0, 1fr); gap: 10px; }
