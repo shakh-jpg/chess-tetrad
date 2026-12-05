@@ -24,9 +24,9 @@ import { createRecordDialog } from './record-dialog.js';
 import { createScanDialog } from './scan-dialog.js';
 import { processScanPage, onScanResults, setScanResultsHandler, profileName, learnBoard, recognizeAgain, referenceFromScan } from '../scan/process.js';
 import { openScanReview } from './scan-review.js';
-import { saveJob, getImages } from '../scan/scan-store.js';
+import { saveJob, getImages, getPageText } from '../scan/scan-store.js';
 import { scanBookName, scanUpdate, mergeScanItems } from '../scan/to-items.js';
-import { keyCount, keySource, storeKeyText, keyPage, keyLabel, keyBarHTML, clampKey } from './key-positions.js';
+import { keyCount, keyPage, keyLabel, keyBarHTML, clampKey, lineOf, lineSource, storeLineText, keyAt, lineKeys, keyNode } from './key-positions.js';
 import { ensureBook } from './record.js';
 import { resultLabel } from './record.js';
 import { pliesLabel, plural, countLabel } from './plural.js';
@@ -53,11 +53,13 @@ import { savePageImages } from '../pdf-import/page-images.js';
     stopEngineRun();
     Live.itemLeaving();
     S.book = book; S.item = item; S.hint = null; S.sel = null; S.dots = []; S.msg = null;
-    // a game of several book diagrams opens at its first key position (or the one asked for)
+    // a game of several book diagrams opens at its first key position (or the one asked for):
+    // the line it is on (core/key-lines.js), at the half-move where the diagram stands
     S.keyIdx = clampKey(item, (opts && opts.key) || 0);
-    var src = keySource(item, S.keyIdx);
+    S.keyLine = lineOf(item, S.keyIdx);
+    var src = lineSource(item, S.keyLine);
     var r = Core.parseMovetext(src.fen, src.text);
-    S.root = r.root; S.cur = S.root;
+    S.root = r.root; S.cur = keyCount(item) ? keyNode(S.root, item, S.keyIdx) : S.root;
     S.flipped = item.startFen.split(' ')[1] === 'b' && item.type === 'puzzle';
     if (r.err && !silent) toast('Ход «' + r.err.token + '» нельзя сыграть после «' + r.err.before + '». Откройте «Править текст», чтобы исправить.', 'warn');
     lsSet('st.last', { b: book.id, i: item.id });
@@ -71,8 +73,8 @@ import { savePageImages } from '../pdf-import/page-images.js';
   }
   function saveItem() {
     if (S.item) {
-      // a game of book diagrams: the moves belong to the key position on the board
-      storeKeyText(S.item, S.keyIdx || 0, Core.toMovetext(S.root), Core.mainLine(S.root).length);
+      // a game of book diagrams: the moves belong to the line on the board
+      storeLineText(S.item, S.keyLine == null ? -1 : S.keyLine, Core.toMovetext(S.root), Core.mainLine(S.root).length);
       // recorded games are written at once (closing the tab right after a move must not lose it)
       if (S.item.id !== 'live' && S.book) { if (S.item.recorded) Store.put(JSON.parse(JSON.stringify(S.book))); else Store.save(S.book); }
       // a student's own recorded game goes to the coach (sync/sync.js, table student_games)
@@ -80,12 +82,31 @@ import { savePageImages } from '../pdf-import/page-images.js';
     }
   }
   function persist() { saveItem(); Live.treeChanged(); }
-  // another key position of a game from book diagrams: like opening a record (the lesson gets it too)
+  // another key position of a game from book diagrams: on the same line it is a move of the game
+  // (go there); on another line (the moves between did not connect) it opens like a record (the
+  // lesson gets it too)
   function goKey(k) {
     if (!keyCount(S.item) || Live.editBlocked() || playLocked()) return;
     k = clampKey(S.item, k);
-    if (k === (S.keyIdx || 0)) return;
+    if (lineOf(S.item, k) === S.keyLine) { var node = keyNode(S.root, S.item, k); S.keyIdx = k; if (node !== S.cur) go(node); else renderAll(); return; }
     loadItem(S.book, S.item, true, { key: k });
+  }
+  // the key position shown follows the moves: the last diagram of the line reached by now
+  function followKey() {
+    if (!keyCount(S.item)) return;
+    var d = 0, n = S.cur; while (n && n.parent) { d++; n = n.parent; }
+    var k = keyAt(S.item, S.keyLine, d);
+    if (k >= 0) S.keyIdx = k;
+  }
+  // marks of the key positions on the move list (node id -> mark)
+  function keyMarks() {
+    if (!keyCount(S.item)) return null;
+    var out = {}, n = S.item.keys.length;
+    lineKeys(S.item, S.keyLine).forEach(function (x) {
+      var node = keyNode(S.root, S.item, x.k), key = S.item.keys[x.k];
+      out[node.id] = { k: x.k, label: (x.k + 1) + ' · стр. ' + key.page, title: 'Позиция ' + (x.k + 1) + ' из ' + n + ' (диаграмма в книге, стр. ' + key.page + ')' };
+    });
+    return out;
   }
 
   // ================= игра: ходы =================
@@ -325,7 +346,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
       limit = {}; var n = S.cur; while (n) { limit[n.id] = 1; n = n.parent; }
     } else limit = Live.visibleIds(); // lesson, solution hidden: the coach sees what the students see
     function reg(n) { S.nodes[n.id] = n; n.kids.forEach(reg); } reg(S.root);
-    host.innerHTML = movesHTML(S.root, S.cur, limit, fmt); // ui/moves-view.js (escaped)
+    host.innerHTML = movesHTML(S.root, S.cur, limit, fmt, keyMarks()); // ui/moves-view.js (escaped)
     var cur = $('.mv.cur', host);
     if (cur) { var hb = host.getBoundingClientRect(), cb = cur.getBoundingClientRect(); if (cb.top < hb.top || cb.bottom > hb.bottom) host.scrollTop += cb.top - hb.top - hb.height / 2; }
   }
@@ -333,6 +354,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
   // ================= отрисовка: центр =================
   function renderStage() {
     var it = S.item;
+    followKey();
     BookPage.update();
     $('#itemtitle').textContent = it ? it.title : 'Выберите партию или задачу';
     var sub = '';
@@ -589,6 +611,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
       state: state, profile: prof,
       save: function (st) { return saveJob(st); },
       getImages: function (id) { return getImages(fp, id); },
+      pageText: function (page) { return getPageText(fp, page); },
       addToBook: function (results) {
         var r = ensureBook(S.books, name, function () { return uid('b'); }, Date.now());
         // diagrams the coach merged into one game become one 'game' record (scan/games.js)
@@ -597,7 +620,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
         Store.put(JSON.parse(JSON.stringify(r.book)));
         touched = r.book;
         // a record replaced by the game (or the other way round) that is open on the board
-        if (S.item && S.book === r.book && r.book.items.indexOf(S.item) < 0) { S.item = null; S.root = Core.makeRoot(); S.cur = S.root; S.keyIdx = 0; }
+        if (S.item && S.book === r.book && r.book.items.indexOf(S.item) < 0) { S.item = null; S.root = Core.makeRoot(); S.cur = S.root; S.keyIdx = 0; S.keyLine = -1; }
         // the pictures of the pages with diagrams stay on the device: the panel «Страница книги»
         var pg = [];
         up.items.forEach(function (it) { (it.keys || [{ page: it.srcPage }]).forEach(function (k) { if (pg.indexOf(k.page) < 0) pg.push(k.page); }); });
@@ -718,7 +741,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
       if ((a = e.target.closest('[data-f]'))) { S.filter = a.getAttribute('data-f'); renderLibrary(); return; }
       if ((a = e.target.closest('[data-nag]'))) { setNag(a.getAttribute('data-nag')); return; }
       if (e.target.closest('#btn-draw')) { if (Live.editBlocked()) return; S.drawMode = !S.drawMode; var bd = $('#btn-draw'); bd.setAttribute('aria-pressed', String(S.drawMode)); renderBoard(); return; }
-      if ((a = e.target.closest('#keybar [data-key]'))) { goKey(parseInt(a.getAttribute('data-key'), 10)); return; }
+      if ((a = e.target.closest('#keybar [data-key], #moves [data-key]'))) { goKey(parseInt(a.getAttribute('data-key'), 10)); return; }
       if ((a = e.target.closest('[data-nav]'))) { var n = a.getAttribute('data-nav'); ({ first: goStart, prev: goPrev, next: goNext, last: goEnd })[n](); return; }
       if ((a = e.target.closest('[data-addpv]'))) { addPvLine(parseInt(a.getAttribute('data-addpv'), 10)); return; }
       if ((a = e.target.closest('[data-act]'))) {

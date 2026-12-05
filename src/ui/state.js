@@ -8,7 +8,8 @@ export var S = {
     notation: lsGet('st.notation', 'fig'), mode: 'analyse', solve: null,
     sel: null, dots: [], drag: null, engineOn: false, engineLines: {}, engineKind: null,
     filter: 'all', q: '', pane: 'board', hint: null, delArm: null, msg: null, nodes: {},
-    keyIdx: 0 // a game of several book diagrams: the key position on the board (ui/key-positions.js)
+    keyIdx: 0, // a game of several book diagrams: the key position on the board (ui/key-positions.js)
+    keyLine: -1 // and the line of moves loaded (core/key-lines.js; -1 = the item's own)
   };
 
   // ================= вспомогательное: позиции =================

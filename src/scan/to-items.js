@@ -3,9 +3,11 @@
 // the page and diagram number go into the source note. Diagrams marked with "?" are tasks.
 // Diagrams the coach merged into one game (scan/games.js) become ONE 'game' item instead: its
 // key positions (item.keys) in book order, each with its page, so the book page panel follows
-// the position shown. Key 0 is the item itself (startFen + text); keys 1.. keep their own moves.
+// the position shown. With the moves read between them (scan/game-moves.js) it is one line of
+// moves with the diagrams as marked half-moves (core/key-lines.js).
 import { scanGroups, groupOf, pagesLabel } from './games.js';
-import { Core } from '../core/index.js';
+import { gameLines } from './game-moves.js';
+import { toMovetext } from './moves.js';
 
 /**
  * @typedef {{ id: string, page: number, index: number, fen: string, side: string, task: boolean,
@@ -58,25 +60,34 @@ function gameTitle(members) {
 }
 
 /**
- * One 'game' item for diagrams merged by the coach.
+ * One 'game' item for diagrams merged by the coach. The moves read between the diagrams
+ * (scan/game-moves.js) make it one game played move by move: its keys are marked half-moves of
+ * the item's line (core/key-lines.js). A diagram the moves did not reach starts a line of its own.
  * @param {{ id: string, members: ScanResult[] }} g @param {string} source @param {string} [fp]
  */
 export function gameItemFrom(g, source, fp) {
-  var m = g.members, first = m[0];
+  var m = g.members, first = m[0], gl = gameLines(/** @type {any[]} */ (m));
   var keys = m.map(function (r, k) {
-    /** @type {any} */ var key = { fen: r.fen, page: r.page + 1, num: r.index + 1, rid: r.id };
-    if (k > 0) key.text = r.moves || '';
+    /** @type {any} */ var key = { fen: r.fen, page: r.page + 1, num: r.index + 1, rid: r.id, line: gl.keys[k].line, ply: gl.keys[k].ply };
+    if (k > 0 && gl.keys[k].line === k) { var ln = gl.lines[String(k)]; key.fen = ln.fen; key.text = key.autoText = toMovetext(ln.fen, ln.sans.map(sanObj)); }
     if (r.status !== 'confirmed') key.unchecked = true;
     if (r.number) key.number = r.number;
     return key;
   });
   var unchecked = m.some(function (r) { return r.status !== 'confirmed'; });
-  var text = first.moves || '';
+  var l0 = gl.lines['-1'], text = toMovetext(l0.fen, l0.sans.map(sanObj));
+  var how = gl.links && gl.linked === gl.links ? (gl.lead ? 'Ходы партии с первого хода прочитаны из книги и сверены с диаграммами.' : 'Ходы между позициями прочитаны из книги и сверены с диаграммами.')
+    : gl.linked ? 'Ходы сверены не между всеми позициями: ' + gl.linked + ' из ' + gl.links + '.' : 'Позиции из книги, ходы между ними не прочитаны.';
+  // moves that reach the diagram but could be read otherwise (or were made up by the rules)
+  var doubt = 0, mm = /** @type {any[]} */ (m);
+  for (var k = 1; k < mm.length; k++) if (gl.keys[k].line === -1 && mm[k].seg) doubt += mm[k].seg.unsure || 0;
+  if (gl.lead && mm[0].lead) doubt += mm[0].lead.unsure || 0;
+  if (doubt) how += ' Ходов под вопросом: ' + doubt + ' (проверьте на экране проверки скана).';
   var it = {
-    id: gameIdOf(first), type: 'game', title: gameTitle(m), startFen: first.fen, text: text,
-    plies: Core.mainLine(Core.parseMovetext(first.fen, text).root).length, result: '', err: null, warn: 0,
+    id: gameIdOf(first), type: 'game', title: gameTitle(m), startFen: l0.fen, text: text, autoText: text,
+    plies: l0.sans.length, result: '', err: null, warn: 0,
     keys: keys,
-    note: (unchecked ? 'Распознано автоматически, не всё проверено. ' : '') + 'Позиции из книги, ходы между ними не записаны.',
+    note: (unchecked ? 'Распознано автоматически, не всё проверено. ' : '') + how,
     unchecked: unchecked,
     section: 'Стр. ' + (first.page + 1), srcPage: first.page + 1, num: first.index + 1,
     source: source + ', ' + pagesLabel(m)
@@ -85,6 +96,8 @@ export function gameItemFrom(g, source, fp) {
   if (fp) /** @type {any} */ (it).fp = fp;
   return it;
 }
+/** @param {string} san */
+function sanObj(san) { return { san: san }; }
 
 /**
  * What saving these diagrams changes in the book, given the grouping of all diagrams of the scan:
@@ -147,16 +160,21 @@ export function mergeScanItems(book, items, remove) {
   return { added: added, updated: updated, removed: removed };
 }
 
-/** @param {any} old @param {any} it */
+/** Where the keys stand (lines and half-moves): the coach's moves fit only the same layout. @param {any} it */
+function layout(it) { return it.startFen + '|' + (it.keys || []).map(function (/** @type {any} */ k) { return k.rid + ':' + k.fen.split(' ')[0] + ':' + k.line + ':' + k.ply; }).join(','); }
+
+/**
+ * The coach's own changes survive a new reading: the title, and moves/comments the coach changed
+ * (text differs from what was read, autoText) while the game's layout stayed the same.
+ * @param {any} old @param {any} it
+ */
 function keepGameEdits(old, it) {
   it = Object.assign({}, it, { keys: it.keys.map(function (/** @type {any} */ k) { return Object.assign({}, k); }) });
   if (old.title && old.autoTitle && old.title !== old.autoTitle) it.title = old.title;
-  if (old.startFen === it.startFen && old.text) { it.text = old.text; it.plies = old.plies; }
-  var before = {};
-  (old.keys || []).forEach(function (/** @type {any} */ k) { /** @type {any} */ (before)[k.rid + '|' + k.fen] = k; });
-  it.keys.forEach(function (/** @type {any} */ k, /** @type {number} */ n) {
-    var o = /** @type {any} */ (before)[k.rid + '|' + k.fen];
-    if (n > 0 && o && o.text) k.text = o.text;
-  });
+  if (layout(old) !== layout(it)) return it;
+  /** @param {any} o */
+  function edited(o) { return typeof o.text === 'string' && o.text !== '' && typeof o.autoText === 'string' && o.text !== o.autoText; }
+  if (edited(old)) { it.text = old.text; it.plies = old.plies; }
+  it.keys.forEach(function (/** @type {any} */ k, /** @type {number} */ n) { var o = old.keys[n]; if (n > 0 && o && edited(o)) k.text = o.text; });
   return it;
 }

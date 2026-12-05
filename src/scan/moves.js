@@ -74,8 +74,8 @@ export function moveForms(m) {
   return forms.filter(function (f, i, a) { return a.indexOf(f) === i; });
 }
 
-/** Edit distance with '*' (unreadable piece sign) matching any piece letter at half cost. */
-function dist(a, b) {
+/** Edit distance with '*' (unreadable piece sign) matching any piece letter at half cost. @param {string} a @param {string} b */
+export function dist(a, b) {
   var m = a.length, n = b.length, d = [];
   for (var i = 0; i <= m; i++) { d[i] = [i]; }
   for (var j = 0; j <= n; j++) d[0][j] = j;
@@ -132,8 +132,8 @@ export function tokenize(text) {
   }
   return out;
 }
-function isNumber(t) { return /^\d+\s*\.{1,4}$/.test(t) || /^\.{2,4}$/.test(t); }
-function isAnnotation(t) { return /^[!?+#=∓±⩲⩱∞]+$/.test(t) || /^\([!?]+\)$/.test(t) || isMark(t); }
+export function isNumber(t) { return /^\d+\s*\.{1,4}$/.test(t) || /^\.{2,4}$/.test(t); }
+export function isAnnotation(t) { return /^[!?+#=∓±⩲⩱∞]+$/.test(t) || /^\([!?]+\)$/.test(t) || isMark(t); }
 // stretch marks put by the OCR (see ocr.js): ⓜ main line (bold), ⓥ variation (regular type or parentheses)
 export var MAIN = 'ⓜ', VAR = 'ⓥ';
 function isMark(t) { return t === MAIN || t === VAR; }

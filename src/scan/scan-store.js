@@ -4,6 +4,7 @@
 // diagram images. Records:
 //   'job:<fingerprint>'          the job state (pages done, results without images)
 //   'img:<fingerprint>:<result>' { view, board } data URLs of one diagram, text of its page (OCR)
+//   'txt:<fingerprint>:<page>'   moves of a page with the places of its diagrams (OCR)
 import { createStore } from '../storage/store.js';
 
 /** @type {any} */ var store = null;
@@ -27,6 +28,15 @@ export async function saveJob(state) { var s = await ready(); return s.put({ id:
 export async function putImages(fp, id, img) { var s = await ready(); return s.put({ id: 'img:' + fp + ':' + id, view: img.view || '', board: img.board || '', text: img.text || '' }); }
 /** @param {string} fp @param {string} id @returns {Promise<{ view: string, board: string, text: string }|null>} */
 export async function getImages(fp, id) { var s = await ready(), rec = await s.get('img:' + fp + ':' + id); return rec ? { view: rec.view, board: rec.board, text: rec.text || '' } : null; }
+
+/**
+ * Moves read on a page with the places of its diagrams (scan/ocr.js), kept for the moves between
+ * the diagrams of a game. 'txt:<fingerprint>:<page>' (0-based page). Only move notation, no prose.
+ * @param {string} fp @param {number} page @param {string} text
+ */
+export async function putPageText(fp, page, text) { var s = await ready(); return s.put({ id: 'txt:' + fp + ':' + page, text: String(text || '') }); }
+/** @param {string} fp @param {number} page @returns {Promise<string|null>} */
+export async function getPageText(fp, page) { var s = await ready(), rec = await s.get('txt:' + fp + ':' + page); return rec ? rec.text || '' : null; }
 
 /**
  * Moves the images out of fresh results (they are stored separately), returns the results.

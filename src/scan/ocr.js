@@ -4,6 +4,7 @@
 // it works offline afterwards. Runs in tesseract's own Web Worker.
 import { grayToCanvas } from './recognize.js';
 import { moveSpans, boldSpans, MAIN, VAR } from './moves.js';
+import { markedText } from './segment.js';
 
 var workerP = null, movesP = null;
 
@@ -52,10 +53,14 @@ export async function ocrClose() {
   for (var i = 0; i < ps.length; i++) { if (ps[i]) { try { (await ps[i]).terminate(); } catch (e) { /* already gone */ } } }
 }
 
-/** Text of the move stretches of a page (second pass, scaled x2). */
-async function ocrMoves(img, words) {
+/**
+ * Text of the move stretches of a page (second pass, scaled x2); marked: the same with the places
+ * of the diagrams («ⓓ0», scan/segment.js), for the moves between the diagrams of a game.
+ */
+async function ocrMoves(img, words, boards) {
   var spans = moveSpans(words);
-  if (!spans.length) return '';
+  var outer = boards.map(function (b) { return b.outer; });
+  if (!spans.length) return { text: '', marked: markedText([], [], outer, img.width) };
   // main line or variation: bold type and parentheses (see boldSpans)
   var bold = boldSpans(img, words, spans);
   var w = await movesReady(), parts = [];
@@ -71,12 +76,12 @@ async function ocrMoves(img, words) {
     parts.push((paren || (bold && !bold[i]) ? VAR : bold ? MAIN : '') + ' ' + (res.data.text || '').trim());
     src.width = src.height = cv.width = cv.height = 0;
   }
-  return parts.join(' ');
+  return { text: parts.join(' '), marked: markedText(parts, spans, outer, img.width) };
 }
 
 /**
  * Words of a page with the diagrams blanked out: [{ text, conf, x0, y0, x1, y1 }] in page pixels,
- * plus the page text in reading order.
+ * plus the page text in reading order, the text of its moves, and the moves with the diagram places.
  * @param {{ width: number, height: number, gray: Uint8ClampedArray }} img
  * @param {{ outer: { x: number, y: number, w: number, h: number } }[]} boards
  */
@@ -96,5 +101,6 @@ export async function ocrPage(img, boards) {
     });
   });
   var text = res.data.text || words.map(function (x) { return x.text; }).join(' ');
-  return { words: words, text: text, moves: await ocrMoves(img, words) };
+  var mv = await ocrMoves(img, words, boards);
+  return { words: words, text: text, moves: mv.text, marked: mv.marked };
 }

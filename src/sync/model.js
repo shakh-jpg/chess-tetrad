@@ -3,6 +3,7 @@
 // plus the progress merge rule. Pure functions — no network, no DOM.
 import { Core } from '../core/index.js';
 import { Chess } from '../core/chess.js';
+import { keyRows } from '../core/key-lines.js';
 
 export var REMOTE_PREFIX = 'set-';
 
@@ -58,8 +59,9 @@ export function expandKeys(items) {
   items.forEach(function (it) {
     if (!it || !Array.isArray(it.keys) || it.keys.length < 2 || it.type === 'puzzle') { out.push(it); return; }
     var n = it.keys.length;
-    it.keys.forEach(function (k, i) {
-      out.push({ type: 'game', title: clip(it.title, 100) + ' · позиция ' + (i + 1) + ' из ' + n, startFen: i === 0 ? it.startFen : k.fen, text: i === 0 ? it.text || '' : k.text || '' });
+    // each position with the moves to the next one (core/key-lines.js keyRows)
+    keyRows(it).forEach(function (row, i) {
+      out.push({ type: 'game', title: clip(it.title, 100) + ' · позиция ' + (i + 1) + ' из ' + n, startFen: row.fen, text: row.text });
     });
   });
   return out;

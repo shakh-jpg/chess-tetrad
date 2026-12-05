@@ -324,7 +324,7 @@ describe('a game of book diagrams elsewhere in the app', () => {
     bad.keys[2] = game.keys[2];
     expect(sanitizeItem(bad).keys.map((k) => k.page)).toEqual([45, 48]);
   });
-  it('PGN export: one game per key position with its own FEN', () => {
+  it('PGN export: one game per line (unread links: one per key position, its own FEN)', () => {
     const pgn = pgnsOf(game);
     expect(pgn.match(/\[Event /g)).toHaveLength(3);
     expect(pgn).toContain('позиция 2 из 3, стр. 46');

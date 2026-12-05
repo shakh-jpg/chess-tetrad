@@ -5,6 +5,7 @@
 import { Chess } from '../core/chess.js';
 import { Core } from '../core/index.js';
 import { normalizeHeaders } from './record.js';
+import { keyCount, lineOf, lineKeys, lineSource } from '../core/key-lines.js';
 
 export var BACKUP_APP = 'shakhmatnaya-tetrad';
 
@@ -41,6 +42,7 @@ export function sanitizeItem(it) {
   if (typeof it.fp === 'string') out.fp = str(it.fp, 300); // the book file the page pictures belong to
   var keys = sanitizeKeys(it.keys, fen); if (keys) out.keys = keys;
   if (typeof it.autoTitle === 'string') out.autoTitle = str(it.autoTitle, 300);
+  if (typeof it.autoText === 'string') out.autoText = str(it.autoText, 100000); // moves read from the book (scan/to-items.js)
   var st = sanitizeStat(it.stat); if (st) out.stat = st;
   if (it.solved === true) out.solved = true;
   // recorded games (ui/record.js): PGN headers and origin
@@ -59,9 +61,14 @@ function sanitizeKeys(list, fen) {
   var out = [];
   list.slice(0, 200).forEach(function (k, i) {
     if (!k || typeof k !== 'object' || (i > 0 && !validFen(k.fen))) return;
-    var c = { fen: i === 0 ? fen : k.fen, page: int(k.page, 0, 100000), num: int(k.num, 0, 100000) };
+    // key 0 keeps its own position when the item starts earlier (the opening before the first diagram)
+    var c = { fen: i === 0 && !(validFen(k.fen) && typeof k.ply === 'number' && k.ply > 0) ? fen : k.fen, page: int(k.page, 0, 100000), num: int(k.num, 0, 100000) };
     if (typeof k.rid === 'string') c.rid = str(k.rid, 100);
+    // the line it is on and where (core/key-lines.js); a wrong line falls back to the key's own
+    if (typeof k.line === 'number' && k.line >= -1 && k.line <= out.length) c.line = Math.floor(k.line);
+    if (typeof k.ply === 'number' && k.ply > 0) c.ply = int(k.ply, 0, 100000);
     if (i > 0 && typeof k.text === 'string') c.text = str(k.text, 100000);
+    if (typeof k.autoText === 'string') c.autoText = str(k.autoText, 100000);
     if (k.unchecked === true) c.unchecked = true;
     if (typeof k.number === 'string') c.number = str(k.number, 20);
     if (i === 0 || out.length) out.push(c);
@@ -125,13 +132,20 @@ export function pgnOf(it, movetext) {
   var body = (mt ? mt + ' ' : '') + res;
   return tags.join('\n') + '\n\n' + body.replace(/(.{1,90})(\s+|$)/g, '$1\n').trim() + '\n';
 }
-// An item as PGN; a game of several book diagrams as one PGN game per key position (PGN cannot
-// jump between positions without moves), with «· позиция 2 из 3, стр. 46» in the Event tag.
+// An item as PGN; a game of several book diagrams as one PGN game per line of moves (PGN cannot
+// jump between positions without moves): one game when the moves between the diagrams were read,
+// else one more per diagram the moves did not reach. «· позиции 1–3 из 3, стр. 46–50» in Event.
 export function pgnsOf(it) {
-  if (!Array.isArray(it.keys) || it.keys.length < 2) return pgnOf(it, it.text || '');
-  var n = it.keys.length;
-  return it.keys.map(function (k, i) {
-    var one = Object.assign({}, it, { startFen: i === 0 ? it.startFen : k.fen, title: (it.title || 'Партия') + ' · позиция ' + (i + 1) + ' из ' + n + ', стр. ' + k.page });
-    return pgnOf(one, i === 0 ? it.text || '' : k.text || '');
+  var n = keyCount(it);
+  if (!n) return pgnOf(it, it.text || '');
+  var lines = [];
+  for (var k = 0; k < n; k++) { var l = lineOf(it, k); if (lines.indexOf(l) < 0) lines.push(l); }
+  return lines.map(function (line) {
+    var ks = lineKeys(it, line).map(function (x) { return x.k; }), a = ks[0], b = ks[ks.length - 1];
+    var src = lineSource(it, line);
+    var what = a === b ? 'позиция ' + (a + 1) + ' из ' + n + ', стр. ' + it.keys[a].page
+      : 'позиции ' + (a + 1) + '–' + (b + 1) + ' из ' + n + ', стр. ' + it.keys[a].page + '–' + it.keys[b].page;
+    var one = Object.assign({}, it, { startFen: src.fen, title: (it.title || 'Партия') + ' · ' + what });
+    return pgnOf(one, src.text);
   }).join('\n');
 }

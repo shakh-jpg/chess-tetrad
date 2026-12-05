@@ -8,6 +8,7 @@ import { recognizeBoardAuto, recognizeSquares, recognizeSquaresCnn, boardSquares
 import { altsFrom } from './review.js';
 import { readMoves, readPageMoves, tokenize, toMovetext, diagramNumber } from './moves.js';
 import { ocrPage } from './ocr.js';
+import { readingOrder } from './segment.js';
 import { Samples } from '../recognition/samples.js';
 import { makeRef } from '../recognition/refs.js';
 import { squareName } from './cnn-post.js';
@@ -60,14 +61,21 @@ export function movesFor(fen, text, sideKnown) {
 }
 
 /**
- * @param opts { ocr: boolean } read the page text (diagram numbers and moves) with OCR
+ * @param opts { ocr: boolean, onText?: (page, text) => any } ocr: read the page text (diagram
+ *   numbers and moves) with OCR; onText gets the moves of every page read, with the diagram places
+ *   (pages without diagrams too: a game's moves go on over them; scan/game-moves.js)
  */
 export async function processScanPage(img, page, file, opts) {
-  var boards = findBoards(img);
+  // the diagrams in reading order (columns): the order of a game's positions (scan/games.js)
+  var boards = readingOrder(findBoards(img), img.width);
   if (boards.length) await recogFontReady();
   var prof = profileName(file), samples = { old: Samples.list(prof), nn: Samples.nnList(prof) };
   var ocr = null;
-  if (boards.length && opts && opts.ocr) ocr = await ocrPage(img, boards);
+  if (opts && opts.ocr && (boards.length || opts.onText)) {
+    ocr = await ocrPage(img, boards);
+    if (opts.onText) await opts.onText(page, ocr.marked);
+    if (!boards.length) return [];
+  }
   var out = [];
   for (var k = 0; k < boards.length; k++) {
     var b = boards[k], mk = readMarker(img, b);

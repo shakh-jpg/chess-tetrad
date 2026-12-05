@@ -4,8 +4,10 @@ import { esc } from './util.js';
 
 // root: tree root; cur: current node; limit: set of visible node ids (solve mode, or the
 // lesson with the solution hidden) or null — only those nodes are shown, variations included;
-// fmt: SAN formatter (figurine / Russian / English).
-export function movesHTML(root, cur, limit, fmt) {
+// fmt: SAN formatter (figurine / Russian / English); marks: node id -> { k, label, title } — the
+// diagrams of a book game on its moves (core/key-lines.js), a button that opens that position.
+export function movesHTML(root, cur, limit, fmt, marks) {
+  function mark(n) { var m = marks && marks[n.id]; return m ? '<button type="button" class="kp" data-key="' + esc(String(m.k)) + '" title="' + esc(m.title) + '">◆ ' + esc(m.label) + '</button> ' : ''; }
   if (!root.kids.length) return '<p class="empty-note">Ходов пока нет. Сделайте ход на доске, он сохранится в этой записи.</p>';
   function shown(n) { return !limit || !!limit[n.id]; }
   function first(n) { for (var i = 0; i < n.kids.length; i++) if (shown(n.kids[i])) return n.kids[i]; return null; }
@@ -16,7 +18,7 @@ export function movesHTML(root, cur, limit, fmt) {
       if (limit && !limit[node.id]) break;
       var num = node.color === 'w' ? node.num + '.' : (needNum ? node.num + '…' : '');
       html += '<a class="mv' + (node === cur ? ' cur' : '') + '" data-id="' + esc(node.id) + '" href="#">' + (num ? '<i>' + esc(num) + '</i>' : '') +
-        esc(fmt(node.san)) + (node.nag ? '<b class="nag">' + esc(node.nag) + '</b>' : '') + '</a> ';
+        esc(fmt(node.san)) + (node.nag ? '<b class="nag">' + esc(node.nag) + '</b>' : '') + '</a> ' + mark(node);
       needNum = false;
       if (node.comment) { html += '<span class="cm">' + esc(node.comment) + '</span> '; needNum = true; }
       var par = node.parent;
@@ -29,5 +31,5 @@ export function movesHTML(root, cur, limit, fmt) {
     }
     return html;
   }
-  return line(first(root));
+  return mark(root) + line(first(root));
 }

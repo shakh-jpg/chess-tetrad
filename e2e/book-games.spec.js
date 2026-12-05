@@ -67,9 +67,10 @@ test('book diagrams of one game: suggested, merged on the review screen, one gam
   await expect(page.locator('.modal .status.warn')).toContainText('Уже обработано: 4 страницы, найдено: 5');
   await page.locator('#sc-review').click();
 
-  // the suggestion on the first diagram: diagrams 1, 2, 4 (the task «?» between them is not part of it)
+  // the suggestion on the first diagram: 3 positions (the task «?» between them is not part of it)
   const box = page.locator('#sr-game');
-  await expect(box).toContainText('Похоже, это одна партия: диаграммы 1, 2, 4 (стр. 1–3). Объединить?');
+  await expect(box).toContainText('Похоже, это одна партия: 3 позиции, стр. 1–3. Объединить?');
+  await expect(box.locator('.sr-key').nth(2)).toContainText('3 · стр. 3');
   await expect(box.locator('.sr-key')).toHaveCount(3);
   if (shots) await page.screenshot({ path: shots + '/1_review_suggestion.png' });
 
@@ -82,7 +83,7 @@ test('book diagrams of one game: suggested, merged on the review screen, one gam
   await expect(box).toContainText('Похоже, это одна партия');
 
   await box.locator('[data-g=merge]').click();
-  await expect(box).toContainText('Одна партия: диаграммы 1, 2, 4 (стр. 1–3). Эта диаграмма — позиция 3 из 3.');
+  await expect(box).toContainText('Одна партия: 3 позиции, стр. 1–3. Эта диаграмма — позиция 3 из 3.');
   await expect(box.locator('[data-g=merge]')).toHaveCount(0);
 
   // the task and the next game are not part of it; confirm all five diagrams
@@ -142,5 +143,90 @@ test('book diagrams of one game: suggested, merged on the review screen, one gam
     await page.locator('#keybar').scrollIntoViewIfNeeded();
     await page.screenshot({ path: shots + '/3_phone_375x812_key_positions.png' });
   }
+  expect(errors).toEqual([]);
+});
+
+// The moves between the diagrams, read from the page texts (as «Читать текст» stores them: the
+// moves with the places of the diagrams «ⓓk» and the variations «ⓥ … ⓜ»). Synthetic texts of a
+// Ruy Lopez; one move unreadable in the main line next to a variation: the coach picks it.
+test('moves between book diagrams: read from the text, one fixed by the coach, the game plays move by move', async ({ page }) => {
+  const errors = await openApp(page);
+  const shots = process.env.SHOTS;
+  const A2 = 'r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4';
+  const B2 = 'r1bq1rk1/2p1bppp/p1np1n2/1p2p3/4P3/1BP2N2/PP1P1PPP/RNBQR1K1 w - - 1 9';
+  const C2 = 'r2q1rk1/2pbbppp/p1np1n2/1p2p3/3PP3/1BP2N1P/PP3PP1/RNBQR1K1 b - d3 0 10';
+  const pdf = imagePdf([0, 1, 2].map(pageGray));
+  const name = 'Синтетическая книга с ходами.pdf', fp = name + '|' + pdf.length;
+  const texts = [
+    '1. e4 e5 2. Кf3 Кc6 3. Сb5 a6 ⓓ0 4. Сa4 Кf6 5. 0-0 Сe7 6. Лe1 b5 7. Сb3 d6',
+    '8. c3 0-0 ⓓ0 9. h3 ⓥ 9. d4 Сg4 ⓜ 9... С%7',
+    '10. d4 ⓓ0 10... Лe8'];
+  const state = { fingerprint: fp, name, pages: 3, done: [0, 1, 2], updated: Date.now(), results: [res(0, 0, A2), res(1, 0, B2), res(2, 0, C2)] };
+  await page.evaluate(([st, tx]) => new Promise((ok, bad) => {
+    const rq = indexedDB.open('shakhmatnaya-tetrad-scan', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('books', { keyPath: 'id' });
+    rq.onerror = () => bad(rq.error);
+    rq.onsuccess = () => {
+      const t = rq.result.transaction('books', 'readwrite'), s = t.objectStore('books');
+      s.put({ id: 'job:' + st.fingerprint, state: st });
+      tx.forEach((text, p) => s.put({ id: 'txt:' + st.fingerprint + ':' + p, text }));
+      t.oncomplete = () => { rq.result.close(); ok(); };
+    };
+  }), [state, texts]);
+
+  await tap(page, '#btn-import');
+  await page.locator('#imp-file').setInputFiles({ name, mimeType: 'application/pdf', buffer: pdf });
+  await page.locator('#imp-scan').click();
+  await page.locator('#sc-review').click();
+
+  const box = page.locator('#sr-game');
+  await expect(box).toContainText('Похоже, это одна партия: 3 позиции, стр. 1–3');
+  const links = box.locator('#sr-links');
+  await expect(links).toContainText('сходится с диаграммами 1 из 2');
+  await expect(links).toContainText('С начала партии до позиции 1 прочитано ходов: 6');
+  const l2 = links.locator('[data-link="2"]');
+  await expect(l2).toContainText('не сходится с диаграммой 3');
+  await expect(l2).toContainText('Проверьте ход 9 чёрных');
+  if (shots) await page.screenshot({ path: shots + '/4_review_moves_one_to_fix.png' });
+  await l2.locator('select[data-pick="2"]').selectOption('Bd7');
+  await l2.locator('[data-fix="2"]').click();
+  await expect(links).toContainText('сходится с диаграммами 2 из 2');
+  await expect(l2.locator('b[title="Ваш выбор"]')).toHaveCount(1);
+  await expect(l2).toContainText('Сбросить мои исправления');
+  if (shots) await page.screenshot({ path: shots + '/5_review_moves_fixed.png' });
+
+  await box.locator('[data-g=merge]').click();
+  for (let i = 0; i < 3; i++) {
+    await page.locator('#sr-ok').click();
+    await expect(page.locator('#sr-count')).toContainText('подтверждено: ' + (i + 1));
+  }
+  await page.locator('.sr-act [data-close]').click();
+  await goSection(page, 'tetrad');
+
+  // one game from move 1: the diagrams are marked on the move list
+  const game = page.locator('#items .item', { hasText: 'Партия, стр. 1–3' });
+  await expect(game).toBeVisible();
+  await game.locator('.it-main').click();
+  await expect(page.locator('#itemsub')).toContainText('Позиция 1 из 3 · стр. 1');
+  await expect(page.locator('#board svg use.pc')).toHaveCount(pieces(A2));
+  const kp = page.locator('#moves .kp');
+  await expect(kp).toHaveCount(3);
+  await expect(kp.nth(1)).toContainText('2 · стр. 2');
+  // move by move from the first diagram to the second: the key follows
+  for (let i = 0; i < 10; i++) await page.locator('[data-nav="next"]').click();
+  await expect(page.locator('#itemsub')).toContainText('Позиция 2 из 3 · стр. 2');
+  await expect(page.locator('#board svg use.pc')).toHaveCount(pieces(B2));
+  await page.locator('[data-nav="first"]').click();
+  await expect(page.locator('#board svg use.pc')).toHaveCount(32);
+  await kp.nth(2).click();
+  await expect(page.locator('#itemsub')).toContainText('Позиция 3 из 3 · стр. 3');
+  await expect(page.locator('#board svg use.pc')).toHaveCount(pieces(C2));
+  if (shots) await page.screenshot({ path: shots + '/6_game_moves_with_key_marks.png' });
+
+  // phone
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.locator('#keybar .kb-k').nth(1).click();
+  await expect(page.locator('#itemsub')).toContainText('Позиция 2 из 3');
+  if (shots) await page.screenshot({ path: shots + '/7_phone_375x812_game_moves.png', fullPage: false });
   expect(errors).toEqual([]);
 });

@@ -1,28 +1,17 @@
 // @ts-check
 // Key positions of a game made of several book diagrams (scan/to-items.js gameItemFrom):
-// item.keys = [{ fen, page, num, text? }, ...]. Key 0 is the item itself (startFen + text), so
-// every reader that knows only startFen/text sees the first position. Pure helpers + the bar markup.
+// item.keys = [{ fen, page, num, line?, ply?, text? }, ...] (lines: core/key-lines.js). Every reader
+// that knows only startFen/text sees the item's own line. Pure helpers + the bar markup.
 import { esc } from './util.js';
+import { keyCount, clampKey, lineOf, plyOf, lineSource, storeLineText, keyAt, lineKeys, keyNode, keyRows } from '../core/key-lines.js';
 
-/** Number of key positions (0 for an ordinary item). @param {any} item */
-export function keyCount(item) { return item && Array.isArray(item.keys) && item.keys.length > 1 ? item.keys.length : 0; }
+export { keyCount, clampKey, lineOf, plyOf, lineSource, storeLineText, keyAt, lineKeys, keyNode, keyRows };
 
-/** A valid key index for the item. @param {any} item @param {number} k */
-export function clampKey(item, k) { var n = keyCount(item); return n ? Math.max(0, Math.min(n - 1, Math.floor(k) || 0)) : 0; }
+/** Start position and moves of the line key k is on. @param {any} item @param {number} k @returns {{ fen: string, text: string }} */
+export function keySource(item, k) { return lineSource(item, lineOf(item, k)); }
 
-/** Start position and moves of key k. @param {any} item @param {number} k @returns {{ fen: string, text: string }} */
-export function keySource(item, k) {
-  k = clampKey(item, k);
-  if (k === 0) return { fen: item.startFen, text: item.text || '' };
-  var key = item.keys[k];
-  return { fen: key.fen, text: key.text || '' };
-}
-
-/** Writes the moves of key k back. @param {any} item @param {number} k @param {string} text @param {number} plies */
-export function storeKeyText(item, k, text, plies) {
-  k = clampKey(item, k);
-  if (k === 0) { item.text = text; item.plies = plies; } else item.keys[k].text = text;
-}
+/** Writes the moves of the line key k is on. @param {any} item @param {number} k @param {string} text @param {number} plies */
+export function storeKeyText(item, k, text, plies) { storeLineText(item, lineOf(item, k), text, plies); }
 
 /** The book page of what is on the board: the key position's own page. @param {any} item @param {number} k */
 export function keyPage(item, k) {

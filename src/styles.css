@@ -365,6 +365,18 @@ input.mono { letter-spacing: .04em; }
 .key-bar small { opacity: .75; }
 .key-bar .kb-arr { opacity: .5; }
 @media (max-width: 899px) { .key-bar .kb-arr { display: none; } }
+/* a diagram of the book on the move list (ui/moves-view.js) */
+.kp { font: inherit; font-size: .8em; padding: 0 6px; margin: 0 2px; border: 1px solid var(--accent, #c9a227); border-radius: 10px; background: var(--accent-soft); color: var(--ink); cursor: pointer; white-space: nowrap; vertical-align: 1px; }
+/* moves between the diagrams on the review screen (scan/game-moves.js) */
+.sr-links { display: flex; flex-direction: column; gap: 6px; }
+.sr-link { border-top: 1px dashed var(--line); padding-top: 5px; }
+.sr-link .ok { color: var(--good, #2e7d32); }
+.sr-link .bad { color: var(--bad, #c62828); }
+.sr-link .sr-lm { font-family: var(--mono, monospace); font-size: .88em; line-height: 1.6; word-break: break-word; }
+.sr-link .sr-lm mark { padding: 0 2px; }
+.sr-link .sr-lm .fail { outline: 2px solid var(--bad, #c62828); border-radius: 3px; padding: 0 2px; }
+.sr-link .sr-lfix { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+.sr-link select { max-width: 160px; }
 @media (max-width: 899px) {
   .sr-main { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .modal.sr-modal { padding: 14px; }
