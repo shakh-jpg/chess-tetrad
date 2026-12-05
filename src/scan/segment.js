@@ -93,7 +93,7 @@ var board = new Chess();
  * generation per move for it. The real SAN of the moves read is made once at the end (finalSan).
  * @param {string} fen @returns {Legal[]}
  */
-function legal(fen) {
+export function legal(fen) {
   var hit = formCache.get(fen);
   if (hit) return hit;
   board.load(fen);
@@ -146,7 +146,7 @@ function nearSquare(a, b) { return a[0] === b[0] || a[1] === b[1] || !!LOOKALIKE
  * token's square or a near one are measured (the distance is the slow part); cached per position.
  * @param {string} fen @param {string[]} vars @param {number} maxD
  */
-function candidates(fen, vars, maxD) {
+export function candidates(fen, vars, maxD) {
   var key = fen + '|' + vars.join(',') + '|' + maxD, hit = candCache.get(key);
   if (hit) return hit;
   var sqs = vars.map(function (v) { var m = v.match(/[a-h][1-8]/g); return m ? m[m.length - 1] : ''; });
@@ -165,7 +165,7 @@ function candidates(fen, vars, maxD) {
 }
 
 /** Position after a legal move (null if the move is not legal there). @param {string} fen @param {string} san */
-function play(fen, san) {
+export function play(fen, san) {
   var m = legal(fen).find(function (x) { return x.san === san; });
   if (!m) return null;
   if (!m.after) {
