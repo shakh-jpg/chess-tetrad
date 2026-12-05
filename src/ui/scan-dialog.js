@@ -10,6 +10,8 @@ import { createScanJob, newScanState, pendingPages } from '../scan/scan-job.js';
 import { countLabel } from './plural.js';
 
 export var SCAN_DPI = 200;
+// the page text is read from a sharper picture (moves are small type)
+export var TEXT_DPI = 300;
 
 // ctx: { processPage(img, page, file) -> Promise<results[]>, onResults(state, file) }
 export function createScanDialog(ctx) {
@@ -64,7 +66,8 @@ export function createScanDialog(ctx) {
       var fill = body.querySelector('#sc-fill'), txt = body.querySelector('#sc-txt');
       job = createScanJob({
         source: source, state: state, dpi: SCAN_DPI,
-        processPage: async function (img, page) { return stashImages(fp, ctx.processPage ? await ctx.processPage(img, page, file, { ocr: state.ocr === true, onText: function (p, t) { return putPageText(fp, p, t); } }) : []); },
+        textDpi: function () { return state.ocr === true ? TEXT_DPI : 0; },
+        processPage: async function (img, page, text) { return stashImages(fp, ctx.processPage ? await ctx.processPage(img, page, file, { ocr: state.ocr === true, text: text, onText: function (p, t) { return putPageText(fp, p, t); } }) : []); },
         save: function (st) { return saveJob(st); }
       });
       body.querySelector('#sc-stop').addEventListener('click', function () { job.cancel(); txt.textContent = 'Останавливаю после текущей страницы…'; });

@@ -1,6 +1,7 @@
 // A scanned book as a sequence of page images: one interface for PDF (pdf.js) and DjVu (worker).
 // renderPage(i, dpi) -> { width, height, gray: Uint8ClampedArray } — one page at a time.
 import { openPdf } from '../pdf-import/files.js';
+import { textLayerWords } from './text-layer.js';
 
 export function isDjvuName(name) { return /\.(djvu|djv)$/i.test(name || ''); }
 export function isPdfName(name) { return /\.pdf$/i.test(name || ''); }
@@ -33,6 +34,8 @@ async function openPdfSource(file) {
       cv.width = cv.height = 0; page.cleanup();
       return out;
     },
+    // words of the page's text layer in the pixels of the page rendered at dpi
+    textLayer: async function (i, dpi) { return textLayerWords(await doc.getPage(i + 1), dpi); },
     close: function () { try { doc.destroy(); } catch (e) {} }
   };
 }

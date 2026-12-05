@@ -22,10 +22,11 @@ export function pendingPages(st, from, to) {
 
 /**
  * @param {{
- *   source: { pages: number, renderPage: (i: number, dpi: number) => Promise<PageImage> },
+ *   source: { pages: number, renderPage: (i: number, dpi: number) => Promise<PageImage>, textLayer?: (i: number, dpi: number) => Promise<any[]|null> },
  *   state: ScanState,
  *   dpi: number,
- *   processPage: (img: PageImage, page: number) => Promise<any[]> | any[],
+ *   textDpi?: () => number,
+ *   processPage: (img: PageImage, page: number, text?: { hi: PageImage, k: number, layer: any[]|null }|null) => Promise<any[]> | any[],
  *   save: (st: ScanState) => any,
  *   pause?: () => Promise<void>
  * }} o
@@ -47,7 +48,11 @@ export function createScanJob(o) {
         if (cancelled) return { state: o.state, finished: false };
         var p = list[k];
         var img = await o.source.renderPage(p, o.dpi);
-        var res = await o.processPage(img, p);
+        // the page text is read from a sharper picture of the page (and the PDF text layer)
+        var td = o.textDpi ? o.textDpi() : 0, text = null;
+        if (td) text = { hi: await o.source.renderPage(p, td), k: td / o.dpi, layer: o.source.textLayer ? await o.source.textLayer(p, td).catch(function () { return null; }) : null };
+        var res = await o.processPage(img, p, text);
+        text = null;
         (res || []).forEach(function (r) { o.state.results.push(r); });
         o.state.done.push(p);
         o.state.updated = Date.now();

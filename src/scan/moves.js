@@ -9,6 +9,7 @@ import { Chess } from '../core/chess.js';
 
 // piece letters -> canonical K Q R B N (pawns have none)
 var RU = [['КР', 'K'], ['KР', 'K'], ['КP', 'K'], ['KP', 'K'], ['Ф', 'Q'], ['Л', 'R'], ['С', 'B'], ['К', 'N']];
+var GERMAN = { D: 'Q', T: 'R', L: 'B', S: 'N' };
 var FIG = { '♔': 'K', '♚': 'K', '♕': 'Q', '♛': 'Q', '♖': 'R', '♜': 'R', '♗': 'B', '♝': 'B', '♘': 'N', '♞': 'N', '♙': '', '♟': '' };
 // OCR look-alikes inside squares: Cyrillic letters for files, letters for digits
 var FILES = { 'а': 'a', 'Ь': 'b', 'ь': 'b', 'Ъ': 'b', 'в': 'b', 'с': 'c', 'д': 'd', 'е': 'e', 'ё': 'e', 'г': 'g', 'һ': 'h', 'п': 'h', '!': 'f' };
@@ -28,7 +29,7 @@ export function canonToken(tok) {
   if (!t) return [];
   t = t.replace(/[—–−‒-]/g, '-').replace(/[:×хx](?=[a-hа-яё]|$)/gi, ':');
   if (/^[0OoО]-[0OoО](-[0OoО])?$/.test(t)) return [t.length > 3 ? 'O-O-O' : 'O-O'];
-  var piece = '', rest = t, first = t[0];
+  var piece = '', rest = t, first = t[0], german = false;
   if (FIG[first] !== undefined) { piece = FIG[first]; rest = t.slice(1); }
   else {
     var up = t.slice(0, 2).toUpperCase();
@@ -36,6 +37,8 @@ export function canonToken(tok) {
     var ru = capital && RU.filter(function (p) { return up.indexOf(p[0]) === 0; })[0];
     if (ru) { piece = ru[1]; rest = t.slice(ru[0].length); }
     else if (/^[KQRBN]/.test(t)) { piece = t[0]; rest = t.slice(1); }
+    // German letters (old books, long notation): D Dame, T Turm, L Läufer, S Springer
+    else if (/^[DTLS][a-h1-8:x×-]/.test(t) && t.length >= 3) { piece = GERMAN[t[0]]; rest = t.slice(1); german = true; }
     else if (/^[^a-hа-яё0-9:-]/i.test(first) && t.length >= 3) { piece = '*'; rest = t.slice(1); }
     // a figurine read as a digit (English OCR with a whitelist): «2b6», «5:e4», «4xf4»
     else if (/^\d[a-hx:1]/.test(t) && t.length >= 3) { piece = '*'; rest = t.slice(1); }
@@ -55,6 +58,7 @@ export function canonToken(tok) {
   if (!/[a-h][1-8]/.test(rest)) return [];
   var out = [piece + rest];
   if (piece === 'K') out.push('N' + rest); // Latin K may be a Cyrillic К (knight)
+  if (german) out.push('*' + rest); // or a garbled figurine
   if (piece === 'B' && /^C/.test(t)) out.push(rest); // a Latin C might be a misread file letter
   if (!piece && /^[a-h]?:?[a-h][1-8]/.test(rest)) out.push('*' + rest); // a figurine lost by the OCR: «2.d5» = «2.♔d5»
   return out;
@@ -263,7 +267,7 @@ function nextStepIn(pos, tokens, from, expNum, flags) {
 /**
  * Moves of a diagram through the commentary: a line from the diagram position, continued
  * further on where the text goes on legally with the expected move number
- * («17.♗d3! Белым удается… 17...♗xd3 18.♕xd3»); an unreadable move in between is bridged by
+ * («12.♗d3! <a comment> 12...♗xd3 13.♕xd3»); an unreadable move in between is bridged by
  * the rules (see nextStep). Variations rarely pass these checks.
  * @param {string} fen @param {string[]} tokens
  */
@@ -406,7 +410,7 @@ export function inkDensity(g, b) {
  * @returns {boolean[]|null}
  */
 export function boldSpans(g, words, spans) {
-  var prose = words.filter(function (w) { return /[А-Яа-яё]{4}/.test(w.text) && !/\d/.test(w.text); })
+  var prose = words.filter(function (w) { return /[А-Яа-яёA-Za-zäöüß]{4}/.test(w.text) && !/\d/.test(w.text); })
     .map(function (w) { return { w: w, s: strokeWidth(g, w) }; });
   if (prose.length < 10 || !spans.length) return null;
   // stroke of the prose near the stretch (same column, close above or below): scans differ by place

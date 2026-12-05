@@ -61,9 +61,10 @@ export function movesFor(fen, text, sideKnown) {
 }
 
 /**
- * @param opts { ocr: boolean, onText?: (page, text) => any } ocr: read the page text (diagram
- *   numbers and moves) with OCR; onText gets the moves of every page read, with the diagram places
- *   (pages without diagrams too: a game's moves go on over them; scan/game-moves.js)
+ * @param opts { ocr: boolean, text?: { hi, k, layer }, onText?: (page, text) => any } ocr: read the
+ *   page text (diagram numbers and moves) with OCR — from text.hi, the page rendered k times sharper,
+ *   or its PDF text layer; onText gets the moves of every page read, with the diagram places and
+ *   marks (pages without diagrams too: a game's moves go on over them; scan/book-text.js)
  */
 export async function processScanPage(img, page, file, opts) {
   // the diagrams in reading order (columns): the order of a game's positions (scan/games.js)
@@ -72,7 +73,7 @@ export async function processScanPage(img, page, file, opts) {
   var prof = profileName(file), samples = { old: Samples.list(prof), nn: Samples.nnList(prof) };
   var ocr = null;
   if (opts && opts.ocr && (boards.length || opts.onText)) {
-    ocr = await ocrPage(img, boards);
+    ocr = await ocrPage(img, boards, opts.text || null);
     if (opts.onText) await opts.onText(page, ocr.marked);
     if (!boards.length) return [];
   }
