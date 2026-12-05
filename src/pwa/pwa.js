@@ -54,20 +54,25 @@ export function registerSW(swUrl) {
   // reload only when a new version replaces the old one; on the very first visit the worker just
   // takes control of the open page (a reload then would close whatever the user has started)
   var hadController = !!navigator.serviceWorker.controller;
+  // an update is a new worker while an older one controls the page (from the start, or after the
+  // first worker took control). Checking the controller only when the new worker is 'installed'
+  // races on the very first visit: the first worker may already have claimed the page by then
+  // (seen in WebKit), and the first visit got a false «new version» bar over the bottom buttons.
+  var updating = hadController;
   navigator.serviceWorker.addEventListener('controllerchange', function () {
-    if (!hadController) { hadController = true; return; }
+    if (!hadController) { hadController = true; updating = true; return; } // later workers are updates
     if (reloading) return; reloading = true; window.location.reload();
   });
   navigator.serviceWorker.register(swUrl).then(function (reg) {
     function offer(w) {
       bar('Загружена новая версия приложения.', 'Обновить', function () { w.postMessage('skipWaiting'); });
     }
-    if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+    if (reg.waiting && updating) offer(reg.waiting);
     reg.addEventListener('updatefound', function () {
       var w = reg.installing; if (!w) return;
       w.addEventListener('statechange', function () {
-        // Only an update (there is already a controller); the very first install needs no prompt.
-        if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w);
+        // Only an update (see above); the very first install needs no prompt.
+        if (w.state === 'installed' && updating && navigator.serviceWorker.controller !== w) offer(w);
       });
     });
   }).catch(function () { /* no offline mode, the app still works online */ });
