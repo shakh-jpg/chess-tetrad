@@ -1277,6 +1277,32 @@ var Chess = function(fen) {
       return reset()
     },
 
+    /* Added for this app (scan/segment.js): legal moves without SAN, and playing one by its
+     * squares, also without SAN. SAN costs a full move generation per move (disambiguation),
+     * which a search over thousands of positions cannot afford.
+     */
+    moves_raw: function() {
+      var ugly = generate_moves({ legal: true }), out = []
+      for (var i = 0; i < ugly.length; i++) {
+        var m = ugly[i], flags = ''
+        for (var flag in BITS) if (BITS[flag] & m.flags) flags += FLAGS[flag]
+        out.push({ from: algebraic(m.from), to: algebraic(m.to), piece: m.piece, color: m.color,
+          captured: m.captured, promotion: m.promotion, flags: flags })
+      }
+      return out
+    },
+    play_raw: function(from, to, promotion) {
+      var ugly = generate_moves({ legal: true })
+      for (var i = 0; i < ugly.length; i++) {
+        var m = ugly[i]
+        if (algebraic(m.from) === from && algebraic(m.to) === to && (!m.promotion || m.promotion === promotion)) {
+          make_move(m)
+          return true
+        }
+      }
+      return false
+    },
+
     moves: function(options) {
       /* The internal representation of a chess move is in 0x88 format, and
        * not meant to be human-readable.  The code below converts the 0x88
