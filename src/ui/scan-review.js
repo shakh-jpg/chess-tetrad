@@ -13,6 +13,8 @@
 // The screen shows the game with its doubtful moves («под вопросом»), the diagrams not found in
 // the moves («Отделить отсюда» starts a new game there) and the first doubtful main-line move to
 // check; the diagram links above stay for pages without text.
+// The better of the two (12.12, scan/best-of.js): per game the reading that confirms more diagrams
+// with its moves is used; «Другая разборка» takes the other one.
 import { $, $$, esc } from './util.js';
 import { openModal, toast } from './dialogs.js';
 import { boardSVG, sqFromEvent, pieceIcon } from '../board/svg.js';
@@ -27,13 +29,15 @@ import {
   scanGroups, groupOf, previousOf, chainable, mergeGroup, splitGroup, splitAt, joinPrevious,
   changedDiagrams, pagesLabel, unrefuse
 } from '../scan/games.js';
-import { readGameMoves, linkSig, current, fixMove, clearFix } from '../scan/game-moves.js';
+import { linkSig, current, fixMove, clearFix } from '../scan/game-moves.js';
 import { movesToPick } from '../scan/segment.js';
 import { Chess } from '../core/chess.js';
 import { readTextGames, applyTextGames, fixTextMove, clearTextFix } from '../scan/text-games.js';
 import { Core } from '../core/index.js';
 import { movesHTML } from './moves-view.js';
 import { pathNode } from '../core/key-lines.js';
+import { readingUnits, linksMayWin, decide, applyPicks, unitOf, hasOther, pickOther } from '../scan/best-of.js';
+import { readLinks } from '../scan/links-run.js';
 
 var FILTERS = [['todo', 'Не проверенные'], ['bad', 'С ошибками'], ['done', 'Подтверждённые'], ['skipped', 'Пропущенные'], ['games', 'Партии'], ['all', 'Все']];
 
@@ -43,6 +47,7 @@ var FILTERS = [['todo', 'Не проверенные'], ['bad', 'С ошибка
  *   save: (state: any) => any,
  *   getImages: (id: string) => Promise<{ view: string, board: string, text?: string }|null>,
  *   pageText?: (page: number) => Promise<string|null>,
+ *   linksText?: (page: number) => Promise<string|null>,
  *   addToBook: (results: any[]) => { added: number, updated: number, removed?: number, name: string },
  *   learn: (boardUrl: string, cells: Object<string, string>) => Promise<number>,
  *   again: (result: any, boardUrl: string) => Promise<any>,
@@ -172,13 +177,15 @@ export function openScanReview(o) {
         ' Если это продолжение партии с диаграммы на стр. ' + (prev.page + 1) + ', присоедините её.</p>' +
         '<div class="seg wrap"><button class="btn" data-g="join">Присоединить к предыдущей</button></div>';
     }
+    html = readingHTML(r) + html;
     box.hidden = !html; box.innerHTML = html;
     if (g && !g.text) readMovesSoon(g);
   }
 
   // ---------- a game read from the text (main line, variations, diagrams as checkpoints)
   function textProgress() {
-    var p = V.textProgress;
+    var p = V.textProgress, c = V.compare;
+    if (c) return 'Сравниваю с разборкой по связям диаграмм' + (c[1] > 1 ? ' (партия ' + (c[0] + 1) + ' из ' + c[1] + ')' : '') + '…';
     return 'Читаю партии из текста книги' + (p && p[1] > 1 ? ' (часть ' + (p[0] + 1) + ' из ' + p[1] + ')' : '') + '…';
   }
   function textGameHTML(g, r) {
@@ -272,18 +279,71 @@ export function openScanReview(o) {
             progress: function (i, n) { V.textProgress = [i, n]; var c = cur(); var box = $('#sr-game', body); if (box && c && typeof c.tg === 'string' && !groupOf(scanGroups(R), c.id)) renderGame(c); }
           });
           applyTextGames(R, res.games, have);
-          if (res.read) {
-            // the accepted games read again go to the book again
-            var again = []; scanGroups(R).forEach(function (g) { if (g.text && g.merged && g.members.some(function (x) { return x.status === 'confirmed'; })) again.push.apply(again, g.members); });
-            syncBook(again);
-            saveSoon();
-          }
+          await compareReadings(res.games, hi);
+          // the accepted games read again go to the book again
+          var again = [];
+          if (res.read) scanGroups(R).forEach(function (g) { if (g.text && g.merged && g.members.some(function (x) { return x.status === 'confirmed'; })) again.push.apply(again, g.members); });
+          syncBook(again);
+          saveSoon();
         }
       } catch (e) { toast('Не получилось прочитать партии из текста: ' + (e && e.message || e), 'warn'); }
       V.textBusy = false; V.textProgress = null;
       if (V.textAgain) { V.textAgain = false; readBookSoon(); return; }
       var r = cur(); if (r && $('#sr-main', body)) renderGame(r);
     })();
+  }
+
+  // ---------- the better of the two readings per game (scan/best-of.js)
+  // the page texts for the diagram links: read the older way when the scan has them
+  async function linksPages(lo, hi) {
+    var out = [];
+    for (var p = Math.max(0, lo); p <= hi; p++) {
+      var t = o.linksText ? await o.linksText(p) : null;
+      if (t == null && o.pageText) t = await o.pageText(p);
+      if (t != null) out.push({ page: p, text: t });
+    }
+    return out;
+  }
+  // the links are read only where they may win (or the coach took them), in a worker
+  async function compareReadings(games, hi) {
+    var units = readingUnits(R, games), picks = o.state.rpick || {}, all = null, n = 0;
+    var todo = units.filter(function (u) { return u.groups.length && (linksMayWin(u.text, u.bound) || u.ids.some(function (id) { return picks[id] === 'links'; })); });
+    for (var i = 0; i < todo.length; i++) {
+      V.textProgress = null; V.compare = [i, todo.length];
+      for (var j = 0; j < todo[i].groups.length; j++) {
+        var m = todo[i].groups[j];
+        if (!all) all = await linksPages(0, hi);
+        var pages = all.filter(function (p) { return p.page >= m[0].page - 2 && p.page <= m[m.length - 1].page; });
+        await readLinks(m, pages);
+        n++;
+      }
+    }
+    V.compare = null;
+    decide(units, picks);
+    applyPicks(R, units);
+    V.units = units;
+    return n;
+  }
+  // which reading this diagram's game has, and the other one
+  function readingHTML(r) {
+    var u = r && V.units ? unitOf(V.units, r.id) : null;
+    if (!u || !hasOther(u)) return '';
+    var t = u.text, l = u.links;
+    var tx = 'из текста книги (диаграмм сверено с ходами: ' + t.linked + ', ходов: ' + t.moves + (t.unsure ? ', под вопросом: ' + t.unsure : '') + ')';
+    var lx = l ? 'по связям диаграмм (диаграмм сверено с ходами: ' + l.linked + ', ходов: ' + l.moves + (l.unsure ? ', под вопросом: ' + l.unsure : '') + ')' : 'по связям диаграмм (ещё не прочитана)';
+    var now = u.pick === 'text' ? tx : lx, other = u.pick === 'text' ? lx : tx;
+    return '<p class="sr-rd"><b>Разборка ' + now + '.</b> ' + (u.coach ? 'Это ваш выбор.' : 'Выбрана сама: она лучше сверяется с диаграммами.') +
+      ' Другая разборка — ' + other + '. <button class="btn" data-g="other">Другая разборка</button></p>';
+  }
+  function switchReading(r) {
+    var u = V.units ? unitOf(V.units, r.id) : null; if (!u) return;
+    var was = scanGroups(R).some(function (g) { return g.merged && g.members.some(function (x) { return u.ids.indexOf(x.id) >= 0; }); });
+    o.state.rpick = o.state.rpick || {};
+    var want = pickOther(u, o.state.rpick);
+    decide(V.units, o.state.rpick); applyPicks(R, V.units);
+    var res = syncBook([]);
+    saveSoon(); renderGame(r); renderCounts();
+    toast('Разборка ' + (want === 'text' ? 'из текста книги.' : 'по связям диаграмм.') + (was ? ' Проверьте партию и объедините её снова.' : '') + (res ? ' Книга «' + res.name + '» обновлена.' : ''));
   }
 
   // ---------- moves between the diagrams of a game
@@ -355,7 +415,8 @@ export function openScanReview(o) {
   async function pagesOf(g) {
     var m = g.members, lo = Math.max(0, m[0].page - 2), hi = m[m.length - 1].page, out = [];
     for (var p = lo; p <= hi; p++) {
-      var t = o.pageText ? await o.pageText(p) : null;
+      var t = o.linksText ? await o.linksText(p) : null;
+      if (t == null && o.pageText) t = await o.pageText(p);
       if (t == null) { var x = m.filter(function (r) { return r.page === p; })[0]; if (x) { var im = await o.getImages(x.id); t = im && im.text || null; } }
       if (t != null) out.push({ page: p, text: t });
     }
@@ -369,11 +430,8 @@ export function openScanReview(o) {
         var pages = await pagesOf(g);
         V.noText = !pages.some(function (p) { return p.text; });
         if (!V.noText) {
-          // one link at a time, the screen stays responsive
-          for (var guard = 0; guard < 200 && !movesCurrent(g); guard++) {
-            await new Promise(function (res) { setTimeout(res, 0); });
-            if (!readGameMoves(g.members, pages, { limit: 1 })) break;
-          }
+          // in a worker (or one link at a time here): the screen stays responsive
+          await readLinks(g.members, pages);
           saveSoon();
           if (g.merged && g.members.some(function (x) { return x.status === 'confirmed'; })) o.addToBook(g.members);
         }
@@ -411,6 +469,7 @@ export function openScanReview(o) {
     var r = cur(), act = b.getAttribute('data-g'); if (!r || !act) return;
     var g = groupOf(scanGroups(R), r.id), msg;
     if (act === 'again') { unrefuse(R, r); syncBook([]); saveSoon(); renderGame(r); return; }
+    if (act === 'other') { switchReading(r); return; }
     if (act === 'merge' && g) { mergeGroup(g); msg = 'Объединено в одну партию.'; }
     else if (act === 'split' && g) { splitGroup(g); msg = 'Диаграммы останутся отдельными записями.'; }
     else if (act === 'cut') { splitAt(r); msg = 'Отсюда начинается новая запись.'; }

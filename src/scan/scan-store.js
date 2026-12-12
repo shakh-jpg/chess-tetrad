@@ -5,6 +5,7 @@
 //   'job:<fingerprint>'          the job state (pages done, results without images)
 //   'img:<fingerprint>:<result>' { view, board } data URLs of one diagram, text of its page (OCR)
 //   'txt:<fingerprint>:<page>'   moves of a page with the places of its diagrams (OCR)
+//   'ltx:<fingerprint>:<page>'   the same read the older way (200 dpi): for the diagram links
 import { createStore } from '../storage/store.js';
 
 /** @type {any} */ var store = null;
@@ -37,6 +38,13 @@ export async function getImages(fp, id) { var s = await ready(), rec = await s.g
 export async function putPageText(fp, page, text) { var s = await ready(); return s.put({ id: 'txt:' + fp + ':' + page, text: String(text || '') }); }
 /** @param {string} fp @param {number} page @returns {Promise<string|null>} */
 export async function getPageText(fp, page) { var s = await ready(), rec = await s.get('txt:' + fp + ':' + page); return rec ? rec.text || '' : null; }
+/**
+ * The page's moves read the older way (scan/ocr.js ocrPageLinks), for the reading by the diagram
+ * links (scan/game-moves.js, scan/best-of.js). @param {string} fp @param {number} page @param {string} text
+ */
+export async function putLinksText(fp, page, text) { var s = await ready(); return s.put({ id: 'ltx:' + fp + ':' + page, text: String(text || '') }); }
+/** @param {string} fp @param {number} page @returns {Promise<string|null>} */
+export async function getLinksText(fp, page) { var s = await ready(), rec = await s.get('ltx:' + fp + ':' + page); return rec ? rec.text || '' : null; }
 
 /**
  * Moves the images out of fresh results (they are stored separately), returns the results.

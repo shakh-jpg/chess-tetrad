@@ -7,7 +7,7 @@ import { findBoards, readMarker } from './boards.js';
 import { recognizeBoardAuto, recognizeSquares, recognizeSquaresCnn, boardSquares, grayToCanvas } from './recognize.js';
 import { altsFrom } from './review.js';
 import { readMoves, readPageMoves, tokenize, toMovetext, diagramNumber } from './moves.js';
-import { ocrPage } from './ocr.js';
+import { ocrPage, ocrPageLinks } from './ocr.js';
 import { readingOrder } from './segment.js';
 import { Samples } from '../recognition/samples.js';
 import { makeRef } from '../recognition/refs.js';
@@ -64,7 +64,8 @@ export function movesFor(fen, text, sideKnown) {
  * @param opts { ocr: boolean, text?: { hi, k, layer }, onText?: (page, text) => any } ocr: read the
  *   page text (diagram numbers and moves) with OCR — from text.hi, the page rendered k times sharper,
  *   or its PDF text layer; onText gets the moves of every page read, with the diagram places and
- *   marks (pages without diagrams too: a game's moves go on over them; scan/book-text.js)
+ *   marks (pages without diagrams too: a game's moves go on over them; scan/book-text.js);
+ *   onLinksText gets the page's moves read the older way (for the diagram links, scan/best-of.js)
  */
 export async function processScanPage(img, page, file, opts) {
   // the diagrams in reading order (columns): the order of a game's positions (scan/games.js)
@@ -75,6 +76,8 @@ export async function processScanPage(img, page, file, opts) {
   if (opts && opts.ocr && (boards.length || opts.onText)) {
     ocr = await ocrPage(img, boards, opts.text || null);
     if (opts.onText) await opts.onText(page, ocr.marked);
+    // the older reading of the page for the diagram links (scan/best-of.js)
+    if (opts.onLinksText) await opts.onLinksText(page, (await ocrPageLinks(img, boards)).marked);
     if (!boards.length) return [];
   }
   var out = [];

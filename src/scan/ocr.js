@@ -6,6 +6,8 @@
 // scan/page-text.js; this file only plugs the workers in.
 import { grayToCanvas } from './recognize.js';
 import { readPageText, ALPHABETS } from './page-text.js';
+import { moveSpans, boldSpans, MAIN, VAR } from './moves.js';
+import { markedText } from './segment.js';
 
 var workerP = null, latinP = null, russianP = null, latinList = '';
 // the book's alphabet so far (Latin, German, Russian letters): the next page starts from it
@@ -95,6 +97,58 @@ var io = {
     return res.data.text || '';
   }
 };
+
+// ---------- the older reading of a page (before 05.12: the whole page at 200 dpi, Tesseract's
+// own layout, moves read again in English letters). The reading by the diagram links
+// (scan/game-moves.js) was tuned on this text and links diagrams better with it than with the
+// text above, so both are kept (scan/best-of.js takes the better reading per game). The same
+// workers are used with their old settings for the time of the call.
+var LINKS_WHITELIST = 'abcdefgh12345678.!?:+-x=KQRBNO0 ';
+
+/**
+ * The page's moves with the diagram places, read the older way.
+ * @param {{ width: number, height: number, gray: Uint8ClampedArray }} img the page at 200 dpi
+ * @param {{ outer: { x: number, y: number, w: number, h: number } }[]} boards
+ * @returns {Promise<{ moves: string, marked: string }>}
+ */
+export async function ocrPageLinks(img, boards) {
+  var T = await import('tesseract.js');
+  var w = await ocrReady();
+  await w.setParameters({ tessedit_pageseg_mode: T.PSM.AUTO, user_defined_dpi: '200' });
+  var words = [];
+  try {
+    var cv = grayToCanvas(img, { x: 0, y: 0, w: img.width, h: img.height }), ctx = cv.getContext('2d');
+    ctx.fillStyle = '#fff';
+    boards.forEach(function (b) { var o = b.outer; ctx.fillRect(o.x - 4, o.y - 4, o.w + 8, o.h + 8); });
+    var res = await w.recognize(cv, {}, { text: true, blocks: true });
+    cv.width = cv.height = 0;
+    (res.data.blocks || []).forEach(function (bl) {
+      (bl.paragraphs || []).forEach(function (pa) {
+        (pa.lines || []).forEach(function (li) {
+          (li.words || []).forEach(function (wd) { words.push({ text: wd.text, conf: wd.confidence, x0: wd.bbox.x0, y0: wd.bbox.y0, x1: wd.bbox.x1, y1: wd.bbox.y1 }); });
+        });
+      });
+    });
+  } finally {
+    await w.setParameters({ tessedit_pageseg_mode: T.PSM.SINGLE_COLUMN, user_defined_dpi: '300' });
+  }
+  var spans = moveSpans(words), outer = boards.map(function (b) { return b.outer; });
+  if (!spans.length) return { moves: '', marked: markedText([], [], outer, img.width) };
+  var bold = boldSpans(img, words, spans);
+  var w2 = await secondReady(false), parts = [];
+  if (latinList !== LINKS_WHITELIST) { await w2.setParameters({ tessedit_char_whitelist: LINKS_WHITELIST }); latinList = LINKS_WHITELIST; }
+  for (var i = 0; i < spans.length; i++) {
+    var s = spans[i], pad = 6, x = Math.max(0, s.x0 - pad), y = Math.max(0, s.y0 - pad);
+    var r = { x: x, y: y, w: Math.min(img.width - x, s.x1 - s.x0 + 2 * pad), h: Math.min(img.height - y, s.y1 - s.y0 + 2 * pad) };
+    var c2 = canvasOf(img, r, 2);
+    var rr = await w2.recognize(c2);
+    c2.width = c2.height = 0;
+    var inSpan = words.filter(function (wd) { return wd.x0 >= s.x0 && wd.x1 <= s.x1 && wd.y0 >= s.y0 - 2 && wd.y1 <= s.y1 + 2; });
+    var paren = inSpan.some(function (wd) { return wd.text.indexOf('(') >= 0; });
+    parts.push((paren || (bold && !bold[i]) ? VAR : bold ? MAIN : '') + ' ' + (rr.data.text || '').trim());
+  }
+  return { moves: parts.join(' '), marked: markedText(parts, spans, outer, img.width) };
+}
 
 /**
  * Words of a page with the diagrams blanked out ([{ text, conf, x0, y0, x1, y1 }] in the pixels of

@@ -183,6 +183,9 @@ test('game read from the text first: variations, a diagram inside a variation, o
   await page.locator('#sc-review').click();
 
   const box = page.locator('#sr-game');
+  // the links win this game (as many diagrams confirmed, nothing «под вопросом»): take the text reading
+  await expect(box.locator('.sr-rd')).toContainText('Разборка по связям диаграмм', { timeout: 30000 });
+  await box.locator('[data-g=other]').click();
   await expect(box).toContainText('Партия из текста книги: 4 диаграммы, стр. 1–3. Объединить?');
   await expect(box).toContainText('С первого хода');
   await expect(box).toContainText('Диаграмм в ходах: 4 из 4');
@@ -266,9 +269,74 @@ test('game read from the text first: review screen on a phone', async ({ page })
   await page.locator('#imp-scan').click();
   await page.locator('#sc-review').click();
   const box = page.locator('#sr-game');
+  // the links win this game (as many diagrams confirmed, nothing «под вопросом»): take the text reading
+  await expect(box.locator('.sr-rd')).toContainText('Разборка по связям диаграмм', { timeout: 30000 });
+  await box.locator('[data-g=other]').click();
   await expect(box).toContainText('Партия из текста книги: 2 диаграммы, стр. 1–2');
   await expect(box.locator('#sr-links')).toContainText('4.Bxc6 dxc6 5.O-O f6');
   await expect(box.locator('#sr-links')).toContainText('10.Bc2 c5');
   if (shots) { await box.scrollIntoViewIfNeeded(); await page.screenshot({ path: shots + '/12_phone_375x812_text_first_review.png' }); }
+  expect(errors).toEqual([]);
+});
+
+// The better of two readings per game (scan/best-of.js): here the page text read for the text
+// first is spoiled in the middle of the game, the older reading of the same pages (for the
+// diagram links) is clean — the links win; the coach can take the other reading and back.
+test('best of two readings: the diagram links win, «Другая разборка» switches', async ({ page }) => {
+  const errors = await openApp(page);
+  const shots = process.env.SHOTS;
+  const A2 = 'r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4';
+  const B2 = 'r1bq1rk1/2p1bppp/p1np1n2/1p2p3/4P3/1BP2N2/PP1P1PPP/RNBQR1K1 w - - 1 9';
+  const pdf = imagePdf([0, 1].map(pageGray));
+  const name = 'Синтетическая книга, две разборки.pdf', fp = name + '|' + pdf.length;
+  const texts = ['1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ⓓ0 4. Ba4 Nf6 5. %%% %%% 6. %%% %%% 7. Bb3 d6', '8. c3 O-O ⓓ0 9. h3'];
+  const older = ['1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ⓓ0 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6', '8. c3 O-O ⓓ0 9. h3'];
+  const state = { fingerprint: fp, name, pages: 2, done: [0, 1], updated: Date.now(), results: [res(0, 0, A2), res(1, 0, B2)] };
+  await page.evaluate(([st, tx, lx]) => new Promise((ok, bad) => {
+    const rq = indexedDB.open('shakhmatnaya-tetrad-scan', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('books', { keyPath: 'id' });
+    rq.onerror = () => bad(rq.error);
+    rq.onsuccess = () => {
+      const t = rq.result.transaction('books', 'readwrite'), s = t.objectStore('books');
+      s.put({ id: 'job:' + st.fingerprint, state: st });
+      tx.forEach((text, p) => s.put({ id: 'txt:' + st.fingerprint + ':' + p, text }));
+      lx.forEach((text, p) => s.put({ id: 'ltx:' + st.fingerprint + ':' + p, text }));
+      t.oncomplete = () => { rq.result.close(); ok(); };
+    };
+  }), [state, texts, older]);
+  await tap(page, '#btn-import');
+  await page.locator('#imp-file').setInputFiles({ name, mimeType: 'application/pdf', buffer: pdf });
+  await page.locator('#imp-scan').click();
+  await page.locator('#sc-review').click();
+
+  const box = page.locator('#sr-game');
+  await expect(box.locator('.sr-rd')).toContainText('Разборка по связям диаграмм', { timeout: 30000 });
+  await expect(box.locator('.sr-rd')).toContainText('Выбрана сама');
+  await expect(box).toContainText('Похоже, это одна партия');
+  await expect(box.locator('#sr-links')).toContainText('сходится с диаграммами 1 из 1');
+  if (shots) await page.screenshot({ path: shots + '/13_best_of_two_links.png' });
+
+  await box.locator('[data-g=other]').click();
+  await expect(box.locator('.sr-rd')).toContainText('Разборка из текста книги');
+  await expect(box.locator('.sr-rd')).toContainText('Это ваш выбор');
+  await expect(box).toContainText('Партия из текста книги');
+  if (shots) await page.screenshot({ path: shots + '/14_best_of_two_text.png' });
+
+  await box.locator('[data-g=other]').click();
+  await expect(box.locator('.sr-rd')).toContainText('Разборка по связям диаграмм');
+  await box.locator('[data-g=merge]').click();
+  await expect(box).toContainText('Одна партия: 2 позиции, стр. 1–2.');
+  for (let i = 0; i < 2; i++) {
+    await page.locator('#sr-ok').click();
+    await expect(page.locator('#sr-count')).toContainText('подтверждено: ' + (i + 1));
+  }
+  await page.locator('.sr-act [data-close]').click();
+  await goSection(page, 'tetrad');
+  const game = page.locator('#items .item', { hasText: 'Партия, стр. 1–2' });
+  await expect(game).toBeVisible();
+  await game.locator('.it-main').click();
+  await expect(page.locator('#moves .kp')).toHaveCount(2);
+  await page.locator('[data-nav="first"]').click();
+  await expect(page.locator('#board svg use.pc')).toHaveCount(32);
   expect(errors).toEqual([]);
 });

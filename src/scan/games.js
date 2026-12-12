@@ -13,6 +13,8 @@
 // diagram holds the reading (r.tgame). The coach accepts such a game («Объединить»: r.game = its
 // id on every diagram) or refuses it (r.game = 'no'); «Отделить отсюда» (r.join = 'no') cuts
 // the text there. Diagrams of pages without text keep the diagram links above (the fallback).
+// The better of the two readings per game (scan/best-of.js): r.rd === 'links' — this diagram's
+// game is read by the diagram links although its page text was read.
 import { reachable } from './same-game.js';
 
 /**
@@ -39,8 +41,10 @@ export function linked(a, b) {
 /** Groups of 2+ diagrams in book order (a game read from move 1 may have one). @param {Diagram[]} results @returns {Group[]} */
 export function scanGroups(results) {
   var out = textGroups(results);
-  var order = results.filter(function (r) { return chainable(r) && /** @type {any} */ (r).tg === undefined; }).slice().sort(byPlace);
+  // the diagrams read by the links; one read from the text between two of them breaks the run
+  var order = results.filter(chainable).slice().sort(byPlace);
   /** @type {Diagram[]} */ var cur = [];
+  /** @type {Diagram|null} */ var last = null;
   function flush() {
     if (cur.length >= 2) {
       var tail = cur.slice(1);
@@ -48,18 +52,22 @@ export function scanGroups(results) {
     }
     cur = [];
   }
-  order.forEach(function (r, i) {
-    if (i > 0 && !linked(order[i - 1], r)) flush();
-    cur.push(r);
+  order.forEach(function (r) {
+    if (!byLinks(r)) { flush(); last = null; return; }
+    if (last && !linked(last, r)) flush();
+    cur.push(r); last = r;
   });
   flush();
   return out.sort(function (a, b) { return byPlace(a.members[0], b.members[0]); });
 }
 
+/** Is this diagram's game read by the diagram links? @param {any} r */
+export function byLinks(r) { return r.tg === undefined || r.rd === 'links'; }
+
 /** The games read from the text that the coach did not refuse. @param {Diagram[]} results @returns {Group[]} */
 function textGroups(results) {
   /** @type {Object<string, Diagram[]>} */ var by = {};
-  results.forEach(function (r) { var tg = /** @type {any} */ (r).tg; if (tg && chainable(r)) (by[tg] = by[tg] || []).push(r); });
+  results.forEach(function (r) { var tg = /** @type {any} */ (r).tg; if (tg && chainable(r) && !byLinks(r)) (by[tg] = by[tg] || []).push(r); });
   var out = [];
   Object.keys(by).forEach(function (id) {
     var m = by[id].sort(byPlace), holder = m.find(function (r) { return /** @type {any} */ (r).tgame && /** @type {any} */ (r).tgame.id === id; });

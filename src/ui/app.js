@@ -24,7 +24,7 @@ import { createRecordDialog } from './record-dialog.js';
 import { createScanDialog } from './scan-dialog.js';
 import { processScanPage, onScanResults, setScanResultsHandler, profileName, learnBoard, recognizeAgain, referenceFromScan } from '../scan/process.js';
 import { openScanReview } from './scan-review.js';
-import { saveJob, getImages, getPageText } from '../scan/scan-store.js';
+import { saveJob, getImages, getPageText, getLinksText } from '../scan/scan-store.js';
 import { scanBookName, scanUpdate, mergeScanItems } from '../scan/to-items.js';
 import { keyCount, keyPage, keyLabel, keyBarHTML, clampKey, lineOf, lineSource, storeLineText, keyAt, lineKeys, keyNode } from './key-positions.js';
 import { pathNode } from '../core/key-lines.js';
@@ -622,6 +622,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
       save: function (st) { return saveJob(st); },
       getImages: function (id) { return getImages(fp, id); },
       pageText: function (page) { return getPageText(fp, page); },
+      linksText: function (page) { return getLinksText(fp, page); },
       addToBook: function (results) {
         var r = ensureBook(S.books, name, function () { return uid('b'); }, Date.now());
         // diagrams the coach merged into one game become one 'game' record (scan/games.js)

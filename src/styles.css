@@ -381,6 +381,8 @@ input.mono { letter-spacing: .04em; }
 .sr-tg.moves { min-height: 0; max-height: 260px; font-size: 14px; }
 .sr-tg .var { font-size: .95em; }
 .sr-miss { margin: 2px 0; }
+.sr-rd { margin: 0 0 6px; padding: 6px 8px; border-radius: 6px; background: var(--panel2, rgba(127,127,127,.08)); font-size: 13px; }
+.sr-rd .btn { margin-left: 4px; }
 .sr-link .sr-lfix { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
 .sr-links > .sr-lfix { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; padding: 6px; border: 1px solid var(--warn); border-radius: 6px; background: var(--warn-soft); }
 .sr-link select { max-width: 160px; }
