@@ -96,12 +96,13 @@ describe('stretches of moves for the second OCR pass', async () => {
 
 describe('a game through the commentary (figurine book, English OCR pass)', () => {
   // synthetic text in the style of the second OCR pass: figurines lost or read as digits
-  const fen = '2kr2r1/1p3p1p/p1n1bp2/q2Pp3/2B5/P1N5/P1PQ1PPP/3RK2R b K - 0 1';
-  const text = '16... 215? 16... 2xg2! 17. 2d3! 3 17... 2xd3 18. xd3 5d4 19. 0-0 b8 20. h1 xa3 21. f4';
+  // a made-up game (not from any book), spoiled the way the OCR spoils figurine text
+  const fen = 'r4rk1/pp3ppp/1qnp4/1bp1p3/8/2N5/PPPQ1PPP/R3KB1R b K - 0 14';
+  const text = '14... 244? 14... 2xg2! 15. 2d3! 3 15... 2xd3 16. xd3 5e6 17. 2g3 h8 18. 0-0 xb2 19. h1';
   it('reads on across comments, bridges ties, digits for figurines and files', () => {
     const r = readMoves(fen, tokenize(text));
-    expect(r.moves.map((m) => m.san)).toEqual(['Bf5', 'Bd3', 'Bxd3', 'Qxd3', 'Nd4', 'O-O', 'Kb8', 'Kh1', 'Qxa3', 'f4']);
-    expect(r.moves[1].sure).toBe(false); // «2d3»: ♗d3 or ♕d3 — chosen by what follows, marked uncertain
+    expect(r.moves.map((m) => m.san)).toEqual(['Nd4', 'Bd3', 'Bxd3', 'Qxd3', 'Ne6', 'Qg3', 'Kh8', 'O-O', 'Qxb2', 'Kh1']);
+    expect(r.moves[1].sure).toBe(false); // «2d3»: ♗d3 or ♕d3 — chosen by what follows (only a queen goes on to g3), marked uncertain
   });
 });
 
