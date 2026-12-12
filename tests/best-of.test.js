@@ -70,6 +70,30 @@ describe('best of two: units of the book', () => {
   });
 });
 
+describe('best of two: a text game no diagram confirms', () => {
+  it('has all its moves «под вопросом» (an opening read sure may still be an OCR slip)', () => {
+    const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    const R = [diag('0:0', 0, 0, start)];
+    const games = [{ id: 'g1', members: ['0:0'], keys: { '0:0': { line: 0, path: [] } }, lines: [{ fen: start, text: '1. e4 e6 2. Bd3 (2. d4 d5) 2... Bd6' }], doubt: [{ line: 0, path: ['e4', 'e6', 'Bd3', 'Bd6'] }], main: 4, vars: 2, unsure: 1 }];
+    const units = decide(readingUnits(R, games), {});
+    expect(units[0].pick).toBe('text');
+    expect(units[0].text).toEqual({ linked: 0, unsure: 6, moves: 6 });
+    expect(games[0].doubt.map((d) => d.path.join(' '))).toContain('e4');
+    expect(games[0].doubt.map((d) => d.path.join(' '))).toContain('e4 e6 d4 d5');
+    // the same again changes nothing
+    decide(units, {});
+    expect(games[0].doubt).toHaveLength(6);
+  });
+  it('a game that reaches a diagram keeps its sure moves', () => {
+    const { fens } = smallGame();
+    const R = [diag('0:0', 0, 0, fens[0]), diag('0:1', 0, 1, fens[1])];
+    const games = [{ id: 'g1', members: ['0:0', '0:1'], keys: { '0:0': { line: 0, path: [] }, '0:1': { line: 0, path: ['a', 'b'] } }, lines: [{ fen: fens[0], text: '' }], doubt: [], main: 6, vars: 0, unsure: 0 }];
+    const units = decide(readingUnits(R, games), {});
+    expect(units[0].text.unsure).toBe(0);
+    expect(games[0].doubt).toEqual([]);
+  });
+});
+
 describe('best of two: the pick on the diagrams and the coach\'s «Другая разборка»', () => {
   function setup() {
     const { fens } = smallGame();

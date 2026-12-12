@@ -14,7 +14,11 @@
 //   the text is read again, the coach's choice stays with the diagrams)
 // On the diagrams: r.rd = 'links' when the unit takes the diagram links (scan/games.js groups such
 // diagrams by the links even though their page text was read); no r.rd = the text reading.
+// A unit whose text reading reaches no diagram has nothing that confirms its moves: all of them
+// are «под вопросом» then (a move read sure from the opening may still be an OCR slip; the
+// diagram links never give unconfirmed moves, so the better of the two must not either).
 import { reachable } from './same-game.js';
+import { Core } from '../core/index.js';
 
 /**
  * @typedef {{ linked: number, unsure: number, moves: number }} Score
@@ -163,6 +167,7 @@ export function readingUnits(results, games) {
  */
 export function decide(units, picks) {
   units.forEach(function (u) {
+    if (u.games.length && !u.text.linked && u.text.unsure < u.text.moves) { u.games.forEach(allDoubtful); u.text = textScore(u.games); }
     var read = u.groups.length && u.groups.every(function (m) { return m.slice(1).every(function (r) { return !!r.seg; }) && !!m[0].lead; });
     u.links = read ? linksScore(u.groups) : null;
     u.auto = better(u.text, u.links);
@@ -174,6 +179,22 @@ export function decide(units, picks) {
     if (u.pick === 'links' && !u.groups.length) u.pick = 'text';
   });
   return units;
+}
+
+/**
+ * Every move of a text game «под вопросом» (a game no diagram confirms). @param {any} g
+ */
+export function allDoubtful(g) {
+  /** @type {{ line: number, path: string[] }[]} */ var doubt = [];
+  (g.lines || []).forEach(function (/** @type {any} */ ln, /** @type {number} */ li) {
+    var root;
+    try { root = Core.parseMovetext(ln.fen, ln.text || '').root; } catch (e) { return; }
+    /** @param {any} n @param {string[]} path */
+    (function walk(n, path) {
+      n.kids.forEach(function (/** @type {any} */ k) { var p = path.concat(k.san); doubt.push({ line: li, path: p }); walk(k, p); });
+    })(root, []);
+  });
+  g.doubt = doubt; g.unsure = doubt.length;
 }
 
 /** Puts the picks on the diagrams (r.rd). @param {any[]} results @param {Unit[]} units */
