@@ -36,7 +36,7 @@ import { readTextGames, applyTextGames, fixTextMove, clearTextFix } from '../sca
 import { Core } from '../core/index.js';
 import { movesHTML } from './moves-view.js';
 import { pathNode } from '../core/key-lines.js';
-import { readingUnits, linksMayWin, decide, applyPicks, unitOf, hasOther, pickOther } from '../scan/best-of.js';
+import { readingUnits, linksMayWin, decide, applyPicks, unitOf, hasOther, pickOther, linksSnapshot, keepBetterLinks } from '../scan/best-of.js';
 import { readLinks } from '../scan/links-run.js';
 
 var FILTERS = [['todo', 'Не проверенные'], ['bad', 'С ошибками'], ['done', 'Подтверждённые'], ['skipped', 'Пропущенные'], ['games', 'Партии'], ['all', 'Все']];
@@ -47,7 +47,9 @@ var FILTERS = [['todo', 'Не проверенные'], ['bad', 'С ошибка
  *   save: (state: any) => any,
  *   getImages: (id: string) => Promise<{ view: string, board: string, text?: string }|null>,
  *   pageText?: (page: number) => Promise<string|null>,
+ *   pageLayer?: (page: number) => Promise<boolean>,
  *   linksText?: (page: number) => Promise<string|null>,
+ *   linksScan?: (pages: number[], progress?: (done: number, all: number) => void) => Promise<void>,
  *   addToBook: (results: any[]) => { added: number, updated: number, removed?: number, name: string },
  *   learn: (boardUrl: string, cells: Object<string, string>) => Promise<number>,
  *   again: (result: any, boardUrl: string) => Promise<any>,
@@ -77,7 +79,8 @@ export function openScanReview(o) {
     body.innerHTML =
       '<div class="sr-top"><span id="sr-count" class="hint-note"></span>' +
       '<label class="sr-filter">Показать <select id="sr-filter">' + FILTERS.map(function (f) { return '<option value="' + f[0] + '"' + (f[0] === V.filter ? ' selected' : '') + '>' + f[1] + '</option>'; }).join('') + '</select></label>' +
-      '<button class="btn" id="sr-bulk"></button></div>' +
+      '<button class="btn" id="sr-bulk"></button>' +
+      '<button class="btn" id="sr-relink" hidden title="Распознаёт страницы с партиями ещё раз, по-старому (это долго), и сравнивает разборку по связям диаграмм с разборкой из текста">Сверить связи диаграмм</button></div>' +
       '<div id="sr-game" class="sr-game" hidden></div>' +
       '<div class="sr-main" id="sr-main">' +
       '<figure class="sr-img"><img id="sr-view" alt="Диаграмма в книге"><figcaption id="sr-where"></figcaption></figure>' +
@@ -98,6 +101,7 @@ export function openScanReview(o) {
     $('[data-close]', body).addEventListener('click', m.close);
     $('#sr-filter', body).addEventListener('change', function (e) { V.filter = e.target.value; V.pos = 0; refilter(); renderItem(); });
     $('#sr-bulk', body).addEventListener('click', renderBulk);
+    $('#sr-relink', body).addEventListener('click', relink);
     $('#sr-pal', body).addEventListener('click', function (e) { var b = e.target.closest('.pal'); if (b) setTool(b.getAttribute('data-t')); });
     $('#sr-board', body).addEventListener('pointerdown', onBoard);
     $$('input[name=sr-turn]', body).forEach(function (r) { r.addEventListener('change', function () { edit(); }); });
@@ -269,16 +273,19 @@ export function openScanReview(o) {
     if (!o.pageText) return;
     if (V.textBusy) { V.textAgain = true; return; }
     V.textBusy = true;
+    // the reading is going on (for tests and time measurements)
+    body.setAttribute('data-reading', '1');
     (async function () {
       try {
         var hi = R.reduce(function (a, x) { return Math.max(a, x.page); }, -1) + 1, pages = [], have = [];
-        for (var p = 0; p <= hi; p++) { var t = await o.pageText(p); if (t) { pages.push({ page: p, text: t }); have.push(p); } }
+        for (var p = 0; p <= hi; p++) { var t = await o.pageText(p); if (t) { pages.push({ page: p, text: t, layer: o.pageLayer ? await o.pageLayer(p) : false }); have.push(p); } }
         if (pages.length) {
           var res = await readTextGames(pages, R, o.state, {
             pause: function () { return new Promise(function (ok) { setTimeout(ok, 0); }); },
             progress: function (i, n) { V.textProgress = [i, n]; var c = cur(); var box = $('#sr-game', body); if (box && c && typeof c.tg === 'string' && !groupOf(scanGroups(R), c.id)) renderGame(c); }
           });
           applyTextGames(R, res.games, have);
+          V.games = res.games; V.hi = hi;
           await compareReadings(res.games, hi);
           // the accepted games read again go to the book again
           var again = [];
@@ -289,6 +296,8 @@ export function openScanReview(o) {
       } catch (e) { toast('Не получилось прочитать партии из текста: ' + (e && e.message || e), 'warn'); }
       V.textBusy = false; V.textProgress = null;
       if (V.textAgain) { V.textAgain = false; readBookSoon(); return; }
+      await showRelink();
+      body.removeAttribute('data-reading');
       var r = cur(); if (r && $('#sr-main', body)) renderGame(r);
     })();
   }
@@ -304,10 +313,16 @@ export function openScanReview(o) {
     }
     return out;
   }
-  // the links are read only where they may win (or the coach took them), in a worker
+  // the units whose diagram links are read: where they may win (or the coach took them)
+  function linksTodo(units) {
+    var picks = o.state.rpick || {};
+    return units.filter(function (u) { return u.groups.length && (linksMayWin(u.text, u.bound) || u.ids.some(function (id) { return picks[id] === 'links'; })); });
+  }
+  // the links are read in a worker, on the older reading of the pages where the coach asked for
+  // it («Сверить связи диаграмм»), else on the page text read for the text games
   async function compareReadings(games, hi) {
     var units = readingUnits(R, games), picks = o.state.rpick || {}, all = null, n = 0;
-    var todo = units.filter(function (u) { return u.groups.length && (linksMayWin(u.text, u.bound) || u.ids.some(function (id) { return picks[id] === 'links'; })); });
+    var todo = linksTodo(units);
     for (var i = 0; i < todo.length; i++) {
       V.textProgress = null; V.compare = [i, todo.length];
       for (var j = 0; j < todo[i].groups.length; j++) {
@@ -323,6 +338,52 @@ export function openScanReview(o) {
     applyPicks(R, units);
     V.units = units;
     return n;
+  }
+  // «Сверить связи диаграмм»: the pages of those games not yet read the older way (OCR again;
+  // a page from the PDF text layer needs no OCR)
+  async function relinkPages() {
+    if (!o.linksScan || !o.linksText || !V.units) return [];
+    var want = {};
+    linksTodo(V.units).forEach(function (u) { u.groups.forEach(function (m) { for (var p = Math.max(0, m[0].page - 2); p <= m[m.length - 1].page; p++) want[p] = true; }); });
+    var out = [];
+    for (var p in want) {
+      var pg = +p;
+      if ((await o.pageText(pg)) == null || (await o.linksText(pg)) != null) continue;
+      if (o.pageLayer && await o.pageLayer(pg)) continue;
+      out.push(pg);
+    }
+    return out.sort(function (a, b) { return a - b; });
+  }
+  async function showRelink() {
+    var b = $('#sr-relink', body); if (!b) return;
+    var pages = V.textBusy ? [] : await relinkPages();
+    b.hidden = !pages.length; b.disabled = false;
+    b.textContent = 'Сверить связи диаграмм (' + countLabel(pages.length, 'страница', 'страницы', 'страниц') + ')';
+  }
+  function relink() {
+    if (V.textBusy || !V.games) return;
+    var b = $('#sr-relink', body);
+    V.textBusy = true; body.setAttribute('data-reading', '1'); b.disabled = true;
+    (async function () {
+      try {
+        var pages = await relinkPages();
+        await o.linksScan(pages, function (i, n) { b.textContent = 'Сверяю связи диаграмм: страница ' + (i + 1) + ' из ' + n + '…'; });
+        // the links of those games are read again on the new page texts; per game the better of
+        // the two readings of the links stays
+        var saved = linksSnapshot(linksTodo(V.units).reduce(function (a, u) { return a.concat(u.groups); }, []));
+        saved.forEach(function (s) { s.m.forEach(function (r) { delete r.seg; delete r.lead; }); });
+        b.textContent = 'Сравниваю разборки…';
+        await compareReadings(V.games, V.hi);
+        if (keepBetterLinks(saved)) { decide(V.units, o.state.rpick || {}); applyPicks(R, V.units); }
+        var res = syncBook([]);
+        saveSoon();
+        toast('Связи диаграмм сверены.' + (res ? ' Книга «' + res.name + '» обновлена.' : ''));
+      } catch (e) { toast('Не получилось сверить связи диаграмм: ' + (e && e.message || e), 'warn'); }
+      V.textBusy = false;
+      await showRelink();
+      body.removeAttribute('data-reading');
+      var r = cur(); if (r) renderItem();
+    })();
   }
   // which reading this diagram's game has, and the other one
   function readingHTML(r) {

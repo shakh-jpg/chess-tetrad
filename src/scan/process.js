@@ -61,11 +61,13 @@ export function movesFor(fen, text, sideKnown) {
 }
 
 /**
- * @param opts { ocr: boolean, text?: { hi, k, layer }, onText?: (page, text) => any } ocr: read the
+ * @param opts { ocr: boolean, text?: { hi, k, layer }, onText?: (page, text, layer) => any } ocr: read the
  *   page text (diagram numbers and moves) with OCR — from text.hi, the page rendered k times sharper,
  *   or its PDF text layer; onText gets the moves of every page read, with the diagram places and
  *   marks (pages without diagrams too: a game's moves go on over them; scan/book-text.js);
- *   onLinksText gets the page's moves read the older way (for the diagram links, scan/best-of.js)
+ *   onLinksText gets the page's moves read the older way (for the diagram links, scan/best-of.js);
+ *   the scan dialog does not ask for it any more: that second reading of every page doubled the
+ *   scan time, so it runs only from «Сверить связи диаграмм» on the review screen (linksPageText)
  */
 export async function processScanPage(img, page, file, opts) {
   // the diagrams in reading order (columns): the order of a game's positions (scan/games.js)
@@ -75,7 +77,7 @@ export async function processScanPage(img, page, file, opts) {
   var ocr = null;
   if (opts && opts.ocr && (boards.length || opts.onText)) {
     ocr = await ocrPage(img, boards, opts.text || null);
-    if (opts.onText) await opts.onText(page, ocr.marked);
+    if (opts.onText) await opts.onText(page, ocr.marked, ocr.layer);
     // the older reading of the page for the diagram links (scan/best-of.js)
     if (opts.onLinksText) await opts.onLinksText(page, (await ocrPageLinks(img, boards)).marked);
     if (!boards.length) return [];
@@ -115,6 +117,15 @@ export async function processScanPage(img, page, file, opts) {
     });
   }
   return out;
+}
+
+/**
+ * The page's moves read the older way (200 dpi, as main read them) for the diagram links: the
+ * coach's «Сверить связи диаграмм» on the review screen. @param {any} img the page at 200 dpi
+ */
+export async function linksPageText(img) {
+  var boards = readingOrder(findBoards(img), img.width);
+  return (await ocrPageLinks(img, boards)).marked;
 }
 
 // --- learning from the coach's corrections (stage D): work on the stored board image

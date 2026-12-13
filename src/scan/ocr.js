@@ -206,5 +206,5 @@ export async function ocrPage(img, boards, text) {
   bookAlphabet = res.alphabet;
   // words back in the pixels of the page the diagrams were found on (diagram numbers)
   var words = res.words.map(function (w) { return { text: w.text, conf: w.conf, x0: w.x0 / k, y0: w.y0 / k, x1: w.x1 / k, y1: w.y1 / k }; });
-  return { words: words, text: res.text, moves: res.moves, marked: res.marked };
+  return { words: words, text: res.text, moves: res.moves, marked: res.marked, layer: !!res.layer };
 }

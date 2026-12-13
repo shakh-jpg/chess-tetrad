@@ -17,6 +17,9 @@
 // A unit whose text reading reaches no diagram has nothing that confirms its moves: all of them
 // are «под вопросом» then (a move read sure from the opening may still be an OCR slip; the
 // diagram links never give unconfirmed moves, so the better of the two must not either).
+// Except a game read from the PDF text layer (no OCR slips) from move 1 to a clear end, with no
+// move made up (BookGame.clean, scan/book-text.js): its moves keep the marks of the reading (a
+// diagram not found still puts the moves before it «под вопросом»; 13.12, the coach's decision).
 import { reachable } from './same-game.js';
 import { Core } from '../core/index.js';
 
@@ -93,6 +96,29 @@ export function linksScore(groups) {
   });
   return s;
 }
+/**
+ * The diagram links of these groups as read now (to read them again on another text of the pages:
+ * «Сверить связи диаграмм» reads the pages the older way). @param {any[][]} groups
+ */
+export function linksSnapshot(groups) {
+  return groups.map(function (m) { return { m: m, score: linksScore([m]), seg: m.map(function (r) { return r.seg; }), lead: m[0].lead }; });
+}
+/**
+ * After the links were read again: a group whose earlier reading reached more diagrams (or as many
+ * with fewer moves «под вопросом») gets it back. Returns how many groups did.
+ * @param {{ m: any[], score: Score, seg: any[], lead: any }[]} saved
+ */
+export function keepBetterLinks(saved) {
+  var n = 0;
+  saved.forEach(function (s) {
+    var now = linksScore([s.m]), was = s.score;
+    if (!(was.linked > now.linked || (was.linked === now.linked && was.unsure < now.unsure))) return;
+    s.m.forEach(function (r, k) { if (s.seg[k]) r.seg = s.seg[k]; else delete r.seg; });
+    if (s.lead) s.m[0].lead = s.lead; else delete s.m[0].lead;
+    n++;
+  });
+  return n;
+}
 // the same signatures as scan/game-moves.js (kept here: that module is not needed to compare)
 /** @param {string} fen */
 function placement(fen) { return String(fen || '').split(' ')[0]; }
@@ -167,7 +193,7 @@ export function readingUnits(results, games) {
  */
 export function decide(units, picks) {
   units.forEach(function (u) {
-    if (u.games.length && !u.text.linked && u.text.unsure < u.text.moves) { u.games.forEach(allDoubtful); u.text = textScore(u.games); }
+    if (u.games.length && !u.text.linked && u.text.unsure < u.text.moves) { u.games.forEach(function (g) { if (!g.clean || g.timedOut) allDoubtful(g); }); u.text = textScore(u.games); }
     var read = u.groups.length && u.groups.every(function (m) { return m.slice(1).every(function (r) { return !!r.seg; }) && !!m[0].lead; });
     u.links = read ? linksScore(u.groups) : null;
     u.auto = better(u.text, u.links);

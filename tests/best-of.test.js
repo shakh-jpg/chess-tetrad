@@ -2,7 +2,7 @@
 // (scan/book-text.js) against the diagram links (scan/game-moves.js). Books here are generated
 // (tests/synth-book.js) or made up by hand, never real ones.
 import { describe, it, expect } from 'vitest';
-import { better, linksMayWin, readingUnits, decide, applyPicks, unitOf, pickOther, hasOther, textScore, linksScore, linkRuns } from '../src/scan/best-of.js';
+import { better, linksMayWin, readingUnits, decide, applyPicks, unitOf, pickOther, hasOther, textScore, linksScore, linkRuns, linksSnapshot, keepBetterLinks } from '../src/scan/best-of.js';
 import { scanGroups } from '../src/scan/games.js';
 import { readGameMoves } from '../src/scan/game-moves.js';
 import { readBookGames } from '../src/scan/book-text.js';
@@ -91,6 +91,60 @@ describe('best of two: a text game no diagram confirms', () => {
     const units = decide(readingUnits(R, games), {});
     expect(units[0].text.unsure).toBe(0);
     expect(games[0].doubt).toEqual([]);
+  });
+});
+
+describe('«Сверить связи диаграмм»: the links read again on the older text of the pages', () => {
+  const sg = (a, b) => a.fen.split(' ')[0] + ' ' + a.fen.split(' ')[1] + '>' + b.fen.split(' ')[0] + ' ' + b.fen.split(' ')[1];
+  const seg = (a, b, ok, unsure) => ({ ok, sig: sg(a, b), moves: [{ san: 'x', sure: true }, { san: 'y', sure: !unsure }], unsure: unsure || 0 });
+  it('a group keeps the better of its two readings of the links', () => {
+    const { fens } = smallGame();
+    const g1 = [diag('0:0', 0, 0, fens[0]), diag('0:1', 0, 1, fens[1]), diag('1:0', 1, 0, fens[2])];
+    const g2 = [diag('2:0', 2, 0, fens[0]), diag('2:1', 2, 1, fens[1])];
+    g1[1].seg = seg(g1[0], g1[1], true); g1[2].seg = seg(g1[1], g1[2], true); // both links reached
+    g2[1].seg = seg(g2[0], g2[1], true, 1);
+    const saved = linksSnapshot([g1, g2]);
+    // read again: g1 now reaches one diagram less, g2 reaches as many with nothing doubtful
+    g1[2].seg = seg(g1[1], g1[2], false); g2[1].seg = seg(g2[0], g2[1], true, 0);
+    expect(keepBetterLinks(saved)).toBe(1);
+    expect(linksScore([g1]).linked).toBe(3); // the earlier reading is back
+    expect(linksScore([g2])).toEqual({ linked: 2, unsure: 0, moves: 2 }); // the new one stays
+  });
+});
+
+describe('best of two: a game from the PDF text layer (no OCR slips)', () => {
+  // a made-up game from move 1 to its result; the diagram shows a position of another opening,
+  // so the text reaches no diagram (the unit has nothing linked)
+  function read(text, layer) {
+    const c = new Chess(); ['d4', 'd5', 'c4', 'e6', 'Nc3', 'Nf6', 'Bg5', 'Be7'].forEach((s) => c.move(s));
+    const R = [diag('0:0', 0, 0, c.fen())];
+    const games = readBookGames([{ page: 0, text, layer }], R);
+    games.forEach((g) => { R[0].tg = g.id; });
+    const units = decide(readingUnits(R, games), {});
+    return { games, units };
+  }
+  const GAME = 'ⓗ ⓜ 1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5 ⓓ0 7.Bb3 d6 8.c3 O-O 9.h3 Nb8 10.d4 Nbd7 1-0';
+  it('keeps the sure moves of a clean game (legal, from move 1 to the result, nothing made up)', () => {
+    const { games, units } = read(GAME, true);
+    expect(games).toHaveLength(1);
+    expect(games[0].clean).toBe(true);
+    expect(units[0].text.linked).toBe(0);
+    expect(units[0].text.moves).toBe(20);
+    expect(units[0].text.unsure).toBeLessThan(20);
+    expect(units[0].text.unsure).toBe(games[0].unsure); // the reading's own marks stay as they were
+  });
+  it('the same text read by OCR: all moves «под вопросом»', () => {
+    const { games, units } = read(GAME, false);
+    expect(games[0].clean).toBe(false);
+    expect(units[0].text).toEqual({ linked: 0, unsure: 20, moves: 20 });
+  });
+  it('a text-layer game without a clear end or with a move made up stays all «под вопросом»', () => {
+    const open = read(GAME.replace(' 1-0', ''), true); // the scanned pages end in the middle of the game
+    expect(open.games[0].clean).toBe(false);
+    expect(open.units[0].text.unsure).toBe(open.units[0].text.moves);
+    const gap = read(GAME.replace(' 4.Ba4 Nf6', ' 4.Ba4'), true); // a move the rules must make up
+    expect(gap.games[0].clean).toBe(false);
+    expect(gap.units[0].text.unsure).toBe(gap.units[0].text.moves);
   });
 });
 

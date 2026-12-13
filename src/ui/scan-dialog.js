@@ -3,7 +3,7 @@
 // OCR) is plugged in through ctx.processPage. Nothing leaves the device.
 import { $, esc } from './util.js';
 import { openModal, toast } from './dialogs.js';
-import { loadJob, saveJob, stashImages, putPageText, putLinksText } from '../scan/scan-store.js';
+import { loadJob, saveJob, stashImages, putPageText } from '../scan/scan-store.js';
 import { ocrClose } from '../scan/ocr.js';
 import { openScanSource, fileFingerprint } from '../scan/source.js';
 import { createScanJob, newScanState, pendingPages } from '../scan/scan-job.js';
@@ -67,7 +67,7 @@ export function createScanDialog(ctx) {
       job = createScanJob({
         source: source, state: state, dpi: SCAN_DPI,
         textDpi: function () { return state.ocr === true ? TEXT_DPI : 0; },
-        processPage: async function (img, page, text) { return stashImages(fp, ctx.processPage ? await ctx.processPage(img, page, file, { ocr: state.ocr === true, text: text, onText: function (p, t) { return putPageText(fp, p, t); }, onLinksText: function (p, t) { return putLinksText(fp, p, t); } }) : []); },
+        processPage: async function (img, page, text) { return stashImages(fp, ctx.processPage ? await ctx.processPage(img, page, file, { ocr: state.ocr === true, text: text, onText: function (p, t, layer) { return putPageText(fp, p, t, layer); } }) : []); },
         save: function (st) { return saveJob(st); }
       });
       body.querySelector('#sc-stop').addEventListener('click', function () { job.cancel(); txt.textContent = 'Останавливаю после текущей страницы…'; });

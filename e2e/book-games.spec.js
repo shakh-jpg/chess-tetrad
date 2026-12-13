@@ -340,3 +340,47 @@ test('best of two readings: the diagram links win, «Другая разборк
   await expect(page.locator('#board svg use.pc')).toHaveCount(32);
   expect(errors).toEqual([]);
 });
+
+// «Сверить связи диаграмм»: the scan reads each page once; the older reading of the pages (for the
+// diagram links) runs only from this button. Here the pages are pictures without text: the button
+// reads them (OCR), compares the readings again and hides.
+test('«Сверить связи диаграмм» reads the pages again for the links, then hides', async ({ page }) => {
+  test.setTimeout(180000);
+  const errors = await openApp(page);
+  const A2 = 'r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4';
+  const B2 = 'r1bq1rk1/2p1bppp/p1np1n2/1p2p3/4P3/1BP2N2/PP1P1PPP/RNBQR1K1 w - - 1 9';
+  const pdf = imagePdf([0, 1].map(pageGray));
+  const name = 'Синтетическая книга, сверка связей.pdf', fp = name + '|' + pdf.length;
+  const texts = ['1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ⓓ0 4. Ba4 Nf6 5. %%% %%% 6. %%% %%% 7. Bb3 d6', '8. c3 O-O ⓓ0 9. h3'];
+  const state = { fingerprint: fp, name, pages: 2, done: [0, 1], updated: Date.now(), results: [res(0, 0, A2), res(1, 0, B2)] };
+  await page.evaluate(([st, tx]) => new Promise((ok, bad) => {
+    const rq = indexedDB.open('shakhmatnaya-tetrad-scan', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('books', { keyPath: 'id' });
+    rq.onerror = () => bad(rq.error);
+    rq.onsuccess = () => {
+      const t = rq.result.transaction('books', 'readwrite'), s = t.objectStore('books');
+      s.put({ id: 'job:' + st.fingerprint, state: st });
+      tx.forEach((text, p) => s.put({ id: 'txt:' + st.fingerprint + ':' + p, text }));
+      t.oncomplete = () => { rq.result.close(); ok(); };
+    };
+  }), [state, texts]);
+  await tap(page, '#btn-import');
+  await page.locator('#imp-file').setInputFiles({ name, mimeType: 'application/pdf', buffer: pdf });
+  await page.locator('#imp-scan').click();
+  await page.locator('#sc-review').click();
+  const btn = page.locator('#sr-relink');
+  await expect(btn).toBeVisible({ timeout: 30000 });
+  await expect(btn).toHaveText('Сверить связи диаграмм (2 страницы)');
+  await btn.click();
+  await expect(btn).toBeHidden({ timeout: 150000 });
+  await expect(page.locator('#sr-body')).not.toHaveAttribute('data-reading', '1');
+  // stored: opened again, nothing is left to read
+  await page.locator('.sr-act [data-close]').click();
+  await tap(page, '#btn-import');
+  await page.locator('#imp-file').setInputFiles({ name, mimeType: 'application/pdf', buffer: pdf });
+  await page.locator('#imp-scan').click();
+  await page.locator('#sc-review').click();
+  await expect(page.locator('#sr-body')).not.toHaveAttribute('data-reading', '1', { timeout: 30000 });
+  await expect(btn).toBeHidden();
+  expect(errors).toEqual([]);
+});

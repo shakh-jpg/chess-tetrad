@@ -42,7 +42,7 @@ export var P = {
  * @typedef {{ id: string, page: number, index: number, fen: string, side?: string, sideKnown?: boolean,
  *   task?: boolean, valid?: boolean, status?: string, join?: string }} Diagram
  * @typedef {{ t: string, kind: string, flag: string, num: number, dots: boolean, vars: string[], raw: string[],
- *   depth: number, page: number, diag: Diagram|null }} Tok
+ *   depth: number, page: number, diag: Diagram|null, layer?: boolean }} Tok
  * @typedef {{ san: string, ti: number, how: string, tok?: string, d?: number, near?: number, alts?: string[], brk?: Diagram, fen?: string, sure?: boolean, odd?: boolean, skip?: boolean }} Mv
  *   odd: read from a variation's words, or right after a main-line word was skipped
  * @typedef {{ m: Mv, prev: Chain|null, n: number }} Chain
@@ -81,7 +81,8 @@ export function splitBook(text) {
 
 /**
  * The token stream of the pages, with the diagrams their marks stand for.
- * @param {{ page: number, text: string }[]} pages in book order @param {Diagram[]} diagrams
+ * @param {{ page: number, text: string, layer?: boolean }[]} pages in book order (layer: the text is the PDF
+ *   text layer, not OCR) @param {Diagram[]} diagrams
  * @returns {Tok[]}
  */
 export function bookStream(pages, diagrams) {
@@ -91,7 +92,7 @@ export function bookStream(pages, diagrams) {
   pages.forEach(function (pg) {
     splitBook(pg.text).forEach(function (t) {
       var m = /^ⓓ(\d+)$/.exec(t);
-      toks.push(t); where.push({ page: pg.page, diag: m ? dmap[pg.page + ':' + m[1]] || null : null });
+      toks.push(t); where.push({ page: pg.page, layer: !!pg.layer, diag: m ? dmap[pg.page + ':' + m[1]] || null : null });
     });
   });
   var cls = /** @type {Tok[]} */ (/** @type {any} */ (classify(toks))), depth = 0, opened = -1;
@@ -108,7 +109,7 @@ export function bookStream(pages, diagrams) {
     if (!c.vars.length) c.kind = 'junk';
   });
   cls.forEach(function (c, i) {
-    c.page = where[i].page; c.diag = where[i].diag;
+    c.page = where[i].page; c.diag = where[i].diag; c.layer = where[i].layer;
     // a «)» the OCR lost: a parenthesis closes by itself at a new page or after P.parenMax words
     if (depth && ((P.parenPage && c.page !== cls[opened].page) || i - opened > P.parenMax)) depth = 0;
     if (c.t === '(') { if (!depth) opened = i; depth++; c.kind = 'open'; }
@@ -566,7 +567,10 @@ function addVariations(cls, roots, lo, hi, used) {
 /**
  * @typedef {{ id: string, members: string[], start: string, lines: { fen: string, text: string, rid: string|null, ti: number[] }[],
  *   keys: Object<string, { line: number, path: string[], off?: boolean }>, missing: string[], doubt: { line: number, path: string[] }[],
- *   main: number, vars: number, unsure: number, found: number, total: number, pages: number[], timedOut: boolean, ms: number, dbg?: any[] }} BookGame
+ *   main: number, vars: number, unsure: number, found: number, total: number, pages: number[], timedOut: boolean, ms: number,
+ *   clean?: boolean, dbg?: any[] }} BookGame
+ *   clean: read from the PDF text layer only (no OCR), from move 1 to a clear end (a result, a header,
+ *   a new game), with no move made up by the rules (scan/best-of.js)
  *   lines: line 0 from the start, a new line where the reading restarted at a diagram (rid);
  *   keys: where each diagram stands (line and path of SAN from the line's start; off: in a variation);
  *   missing: diagrams of the game not found in the tree; doubt: moves «под вопросом»;
@@ -575,7 +579,7 @@ function addVariations(cls, roots, lo, hi, used) {
 
 /**
  * The games of a book from its page texts.
- * @param {{ page: number, text: string }[]} pages in book order (pages without text are skipped)
+ * @param {{ page: number, text: string, layer?: boolean }[]} pages in book order (pages without text are skipped)
  * @param {Diagram[]} diagrams all diagrams of the scan
  * @param {{ fixes?: Object<string, { sans: string[], from: number }>, deadline?: number }} [opts] fixes: the coach's main-line moves per game id (read on from token `from`)
  * @returns {BookGame[]}
@@ -601,7 +605,7 @@ export function bookPlan(pages, diagrams) {
     var parts = [];
     for (var t = sg[0]; t < sg[1]; t++) {
       var c = cls[t], d = c.diag;
-      parts.push(d ? DIAG + d.id + ':' + d.fen + ':' + (d.sideKnown === false ? '?' : '') + (chainable(d) ? 'c' : 'x') + (d.join || '') : c.t);
+      parts.push(d ? DIAG + d.id + ':' + d.fen + ':' + (d.sideKnown === false ? '?' : '') + (chainable(d) ? 'c' : 'x') + (d.join || '') : c.t + (c.layer ? '\u00b9' : ''));
     }
     return hash(parts.join(' '));
   });
@@ -778,6 +782,11 @@ function buildGame(cls, lo, hi, lines, kind, main, verified, used, id) {
   /** @type {any[]} */ var dbg = [];
   if (P.debug) roots.forEach(function (r) { walk(r, function (n) { if (n !== r) dbg.push({ line: n.line, path: pathOf(n).join(' '), san: n.san, sure: n.sure, how: n.how, main: n.main, ver: !!/** @type {any} */ (n).ver, ti: n.ti, tok: n.tok, d: n.d, near: n.near, why: /** @type {any} */ (n).why || (n.main ? '' : 'var') }); }); });
   members.sort(function (a, b) { return a.page - b.page || a.index - b.index; });
+  var repaired = false;
+  roots.forEach(function (r) { walk(r, function (n) { if (n.how === 'ins' || n.how === 'sub') repaired = true; }); });
+  var layer = true;
+  for (t = lo; t < hi; t++) if (!cls[t].layer) { layer = false; break; }
+  var endsClear = cls[hi - 1].kind === 'result' || (hi < cls.length && (cls[hi].kind === 'head' || (cls[hi].kind === 'num' && numOf(cls[hi]) === 1)));
   return {
     id: id, members: members.map(function (m) { return m.id; }), start: kind,
     lines: roots.map(function (r, li) {
@@ -786,6 +795,7 @@ function buildGame(cls, lo, hi, lines, kind, main, verified, used, id) {
     }),
     keys: keys, missing: missing, doubt: doubt, main: mainCount, vars: varMoves, unsure: unsure,
     found: members.length - missing.length, total: members.length, pages: [cls[lo].page, cls[Math.max(lo, hi - 1)].page], timedOut: false, ms: 0,
+    clean: layer && kind === 'start' && endsClear && !repaired,
     dbg: P.debug ? dbg : undefined
   };
 }

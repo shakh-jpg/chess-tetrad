@@ -33,11 +33,14 @@ export async function getImages(fp, id) { var s = await ready(), rec = await s.g
 /**
  * Moves read on a page with the places of its diagrams (scan/ocr.js), kept for the moves between
  * the diagrams of a game. 'txt:<fingerprint>:<page>' (0-based page). Only move notation, no prose.
- * @param {string} fp @param {number} page @param {string} text
+ * layer: the text came from the PDF text layer (no OCR).
+ * @param {string} fp @param {number} page @param {string} text @param {boolean} [layer]
  */
-export async function putPageText(fp, page, text) { var s = await ready(); return s.put({ id: 'txt:' + fp + ':' + page, text: String(text || '') }); }
+export async function putPageText(fp, page, text, layer) { var s = await ready(); return s.put({ id: 'txt:' + fp + ':' + page, text: String(text || ''), layer: !!layer }); }
 /** @param {string} fp @param {number} page @returns {Promise<string|null>} */
 export async function getPageText(fp, page) { var s = await ready(), rec = await s.get('txt:' + fp + ':' + page); return rec ? rec.text || '' : null; }
+/** Was the page text read from the PDF text layer? @param {string} fp @param {number} page */
+export async function getPageLayer(fp, page) { var s = await ready(), rec = await s.get('txt:' + fp + ':' + page); return !!(rec && rec.layer); }
 /**
  * The page's moves read the older way (scan/ocr.js ocrPageLinks), for the reading by the diagram
  * links (scan/game-moves.js, scan/best-of.js). @param {string} fp @param {number} page @param {string} text

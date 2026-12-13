@@ -110,4 +110,13 @@ describe('scan store (separate database, images apart from the job)', async () =
     expect(await S.getImages('fp1', '9:9')).toBe(null);
     expect(await S.loadJob('other')).toBe(null);
   });
+  it('remembers which page texts came from the PDF text layer', async () => {
+    S.useScanStore({ indexedDB: new IDBFactory(), storage: null });
+    await S.putPageText('fp1', 0, '1.e4 e5', true);
+    await S.putPageText('fp1', 1, '2.Nf3');
+    expect(await S.getPageText('fp1', 0)).toBe('1.e4 e5');
+    expect(await S.getPageLayer('fp1', 0)).toBe(true);
+    expect(await S.getPageLayer('fp1', 1)).toBe(false);
+    expect(await S.getPageLayer('fp1', 7)).toBe(false);
+  });
 });

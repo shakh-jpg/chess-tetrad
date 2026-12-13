@@ -21,10 +21,11 @@ import { createDataDialog } from './data-dialog.js';
 import { createImportDialog } from './import-dialog.js';
 import { createEditorDialog } from './editor-dialog.js';
 import { createRecordDialog } from './record-dialog.js';
-import { createScanDialog } from './scan-dialog.js';
-import { processScanPage, onScanResults, setScanResultsHandler, profileName, learnBoard, recognizeAgain, referenceFromScan } from '../scan/process.js';
+import { createScanDialog, SCAN_DPI } from './scan-dialog.js';
+import { processScanPage, onScanResults, setScanResultsHandler, profileName, learnBoard, recognizeAgain, referenceFromScan, linksPageText } from '../scan/process.js';
 import { openScanReview } from './scan-review.js';
-import { saveJob, getImages, getPageText, getLinksText } from '../scan/scan-store.js';
+import { saveJob, getImages, getPageText, getPageLayer, getLinksText, putLinksText } from '../scan/scan-store.js';
+import { openScanSource } from '../scan/source.js';
 import { scanBookName, scanUpdate, mergeScanItems } from '../scan/to-items.js';
 import { keyCount, keyPage, keyLabel, keyBarHTML, clampKey, lineOf, lineSource, storeLineText, keyAt, lineKeys, keyNode } from './key-positions.js';
 import { pathNode } from '../core/key-lines.js';
@@ -622,7 +623,18 @@ import { savePageImages } from '../pdf-import/page-images.js';
       save: function (st) { return saveJob(st); },
       getImages: function (id) { return getImages(fp, id); },
       pageText: function (page) { return getPageText(fp, page); },
+      pageLayer: function (page) { return getPageLayer(fp, page); },
       linksText: function (page) { return getLinksText(fp, page); },
+      // «Сверить связи диаграмм»: these pages read again the older way, for the diagram links
+      linksScan: async function (pages, progress) {
+        var src = await openScanSource(file);
+        try {
+          for (var i = 0; i < pages.length; i++) {
+            if (progress) progress(i, pages.length);
+            await putLinksText(fp, pages[i], await linksPageText(await src.renderPage(pages[i], SCAN_DPI)));
+          }
+        } finally { if (src.close) src.close(); }
+      },
       addToBook: function (results) {
         var r = ensureBook(S.books, name, function () { return uid('b'); }, Date.now());
         // diagrams the coach merged into one game become one 'game' record (scan/games.js)
