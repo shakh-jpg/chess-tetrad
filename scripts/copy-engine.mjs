@@ -3,7 +3,8 @@
 //  - public/engine/      Stockfish lite single-threaded build (GPL-3.0)
 //  - public/pdfjs/wasm/  pdf.js image decoders for scanned PDFs (JBIG2, JPEG 2000, colour profiles)
 //  - public/ocr/         tesseract.js worker + LSTM cores and rus/eng data (Apache-2.0), loaded only
-//                        when a scanned book is read with moves; not in the first offline download
+//                        when a scanned book is read with moves; not in the first offline download;
+//                        plus our own moves model (src/scan/model/chess.traineddata.gz)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,5 +37,7 @@ copyAll(path.join(nm, 'tesseract.js-core'), path.join(root, 'public', 'ocr'), [
 ]);
 copyAll(path.join(nm, '@tesseract.js-data', 'rus', '4.0.0_best_int'), path.join(root, 'public', 'ocr', 'lang'), [['rus.traineddata.gz']]);
 copyAll(path.join(nm, '@tesseract.js-data', 'eng', '4.0.0_best_int'), path.join(root, 'public', 'ocr', 'lang'), [['eng.traineddata.gz']]);
+// the moves model fine-tuned from tessdata_best rus on made-up chess lines (Apache-2.0, see LICENSES.md)
+copyAll(path.join(root, 'src', 'scan', 'model'), path.join(root, 'public', 'ocr', 'lang'), [['chess.traineddata.gz']]);
 
 console.log('engine files ready in public/engine; pdf.js decoders in public/pdfjs/wasm');

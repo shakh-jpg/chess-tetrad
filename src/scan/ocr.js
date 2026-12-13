@@ -9,7 +9,7 @@ import { readPageText, ALPHABETS } from './page-text.js';
 import { moveSpans, boldSpans, MAIN, VAR } from './moves.js';
 import { markedText } from './segment.js';
 
-var workerP = null, latinP = null, russianP = null, latinList = '';
+var workerP = null, latinP = null, russianP = null, latinList = '', chessP = null, chessOff = false;
 // the book's alphabet so far (Latin, German, Russian letters): the next page starts from it
 var bookAlphabet = '';
 
@@ -34,8 +34,8 @@ export function ocrReady(onLog) {
   return workerP;
 }
 
-// Second pass over the stretches with moves: only the characters of moves, one line at a time.
-// Figurines are not in Tesseract's alphabet: they come out as digits or vanish, and the rules
+// Second pass over the stretches with moves (stock models, when ours does not load): only the
+// characters of moves, one line at a time. Figurines are not in Tesseract's alphabet: they come out as digits or vanish, and the rules
 // restore them (scan/moves.js); the squares, though, read much better than in the first pass.
 function secondReady(russian) {
   var make = async function (langs, list) {
@@ -53,9 +53,40 @@ function secondReady(russian) {
   return latinP;
 }
 
+// The second pass reads with our own model when it loads (13.12): tessdata_best rus fine-tuned on
+// made-up chess lines (local-e2e/tess-train, only free fonts and generated games, nothing from
+// real books). It knows figurines, Latin and Russian piece letters, so no character list is set
+// (on held-out made-up lines it reads moves better without one). If it fails to load, the stock
+// eng / rus+eng workers below are used, as before.
+var CHESS_WAIT = 60000;
+function chessReady() {
+  if (!chessP) {
+    chessP = (async function () {
+      var T = await import('tesseract.js');
+      var b = base();
+      // tesseract never answers on a file that is not a model (a host may send its page instead of
+      // a missing file): check it is not a page first (gzip, or unpacked by the host on the way:
+      // both are fine), and give up on a load that takes too long
+      var res = await fetch(b + 'lang/chess.traineddata.gz');
+      var head = new Uint8Array(await res.arrayBuffer(), 0, 16);
+      var start = String.fromCharCode.apply(null, Array.from(head)).trim().toLowerCase();
+      if (!res.ok || head.length < 16 || /text\/html/.test(res.headers.get('content-type') || '') || start.charAt(0) === '<') throw new Error('no moves model');
+      // cacheMethod 'none': the service worker keeps the file; tesseract's own cache would keep an old model
+      var make = T.createWorker('chess', T.OEM.LSTM_ONLY, { workerPath: b + 'worker.min.js', corePath: b, langPath: b + 'lang', gzip: true, workerBlobURL: false, cacheMethod: 'none' });
+      var late = new Promise(function (_, fail) { setTimeout(function () { fail(new Error('moves model: too slow')); }, CHESS_WAIT); });
+      make.then(function (w) { if (chessOff) w.terminate(); }, function () { /* the race below reports it */ });
+      var w = await Promise.race([make, late]);
+      await w.setParameters({ tessedit_pageseg_mode: T.PSM.SINGLE_LINE, user_defined_dpi: '400' });
+      return w;
+    })();
+    chessP.catch(function () { chessP = null; chessOff = true; });
+  }
+  return chessP;
+}
+
 /** Stops the OCR workers (frees their memory). */
 export async function ocrClose() {
-  var ps = [workerP, latinP, russianP]; workerP = latinP = russianP = null; bookAlphabet = '';
+  var ps = [workerP, latinP, russianP, chessP]; workerP = latinP = russianP = chessP = null; bookAlphabet = '';
   for (var i = 0; i < ps.length; i++) { if (ps[i]) { try { (await ps[i]).terminate(); } catch (e) { /* already gone */ } } }
 }
 
@@ -86,6 +117,16 @@ var io = {
     return words;
   },
   pass2: async function (img, r, scale, alphabet) {
+    if (!chessOff) {
+      var wc = null;
+      try { wc = await chessReady(); } catch (e) { chessOff = true; }
+      if (wc) {
+        var cc = canvasOf(img, r, scale);
+        var rc = await wc.recognize(cc);
+        cc.width = cc.height = 0;
+        return rc.data.text || '';
+      }
+    }
     var w = await secondReady(alphabet === 'russian');
     if (alphabet !== 'russian') {
       var list = ALPHABETS[alphabet] || ALPHABETS.latin;
