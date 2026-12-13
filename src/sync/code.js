@@ -32,6 +32,7 @@ var ERRORS = {
   no_login: 'Впишите логин в верхнее поле. Серый текст «arman2014» — только пример, его нужно заменить своим.',
   bad_login: 'Логин: только латинские буквы и цифры, от 3 до 30 знаков.',
   bad_password: 'Пароль должен быть не короче 8 знаков.',
+  weak_password: 'Такой пароль легко угадать (например, 12345678 или qwerty123). Придумайте другой: смешайте буквы и цифры.',
   login_taken: 'Такой логин уже занят. Придумайте другой.',
   invalid_login: 'Логин или пароль не подошли. Проверьте и попробуйте ещё раз.',
   not_student: 'Сначала войдите по коду тренера.',
@@ -50,11 +51,29 @@ var ERRORS = {
   too_many: 'Слишком много открытых приглашений. Отзовите ненужные или подождите день.'
 };
 
+// Passwords that are guessed first (the same list is checked on the server, migration 20261213000001).
+var COMMON = ['password', 'password1', 'password123', 'qwerty123', 'qwertyui', 'qwertyuiop', '1q2w3e4r', '1q2w3e4r5t',
+  'iloveyou', 'abcdefgh', 'abc12345', '123qweasd', 'qwerty12', 'asdfghjk', 'zxcvbnm1', 'йцукенгш', 'пароль123'];
+
+/**
+ * A password that an attacker tries first: one repeated symbol, a run of digits (12345678, 87654321),
+ * a well-known password or the login itself. The same rule is in set_student_login on the server.
+ * @param {string} pass @param {string} [login]
+ */
+export function weakPassword(pass, login) {
+  var p = String(pass || '').toLowerCase();
+  if (/^(.)\1+$/.test(p)) return true;
+  if (/^[0-9]+$/.test(p) && ('0123456789012345678901234567890123456789'.indexOf(p) >= 0 || '9876543210987654321098765432109876543210'.indexOf(p) >= 0)) return true;
+  if (COMMON.indexOf(p) >= 0) return true;
+  return !!login && p === String(login).trim().toLowerCase();
+}
+
 /** Checks a login and a password before sending them: error code or ''. */
 export function checkLogin(login, pass, pass2) {
   if (!String(login || '').trim()) return 'no_login';
   if (!/^[a-zA-Z0-9]{3,30}$/.test(String(login || '').trim())) return 'bad_login';
   if (String(pass || '').length < 8 || String(pass).length > 72) return 'bad_password';
+  if (weakPassword(pass, login)) return 'weak_password';
   if (pass2 !== undefined && pass !== pass2) return 'password_mismatch';
   return '';
 }
