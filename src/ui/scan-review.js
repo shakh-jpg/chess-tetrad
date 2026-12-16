@@ -215,7 +215,7 @@ export function openScanReview(o) {
       return '<p class="sr-miss">Диаграмма ' + (m.indexOf(x) + 1) + ' (стр. ' + (x.page + 1) + ') не найдена в ходах — ходы перед ней под вопросом. Если с неё начинается другая партия: ' +
         '<button class="btn" data-cutid="' + esc(id) + '">Отделить отсюда</button></p>';
     }).join('');
-    return head + sum + strip + acts + miss + '<div class="sr-links" id="sr-links">' + textLinesHTML(g) + '</div>';
+    return head + sum + strip + acts + miss + (t.found < t.total ? relinkHint(g) : '') + '<div class="sr-links" id="sr-links">' + textLinesHTML(g) + '</div>';
   }
   // the lines of the game with the diagrams (◆) and the moves to check («?»); moves in Latin letters
   function textLinesHTML(g) {
@@ -357,6 +357,7 @@ export function openScanReview(o) {
   async function showRelink() {
     var b = $('#sr-relink', body); if (!b) return;
     var pages = V.textBusy ? [] : await relinkPages();
+    V.relinkSet = pages;
     b.hidden = !pages.length; b.disabled = false;
     b.textContent = 'Сверить связи диаграмм (' + countLabel(pages.length, 'страница', 'страницы', 'страниц') + ')';
   }
@@ -384,6 +385,14 @@ export function openScanReview(o) {
       body.removeAttribute('data-reading');
       var r = cur(); if (r) renderItem();
     })();
+  }
+  // a game whose diagrams did not all meet its moves: «Сверить связи диаграмм» right there, when
+  // it can help this game (its pages are among those the button reads)
+  function relinkHint(g) {
+    var pages = V.relinkSet || [], m = g.members, lo = m[0].page - 2, hi = m[m.length - 1].page;
+    if (V.textBusy || !pages.some(function (p) { return p >= lo && p <= hi; })) return '';
+    return '<p class="sr-relink-hint hint-note">Не все диаграммы этой партии сошлись с ходами. Можно сверить связи диаграмм: страницы партии распознаются ещё раз по-старому (это долго), и останется лучшая разборка. ' +
+      '<button class="btn" data-relink="1">Сверить связи диаграмм</button></p>';
   }
   // which reading this diagram's game has, and the other one
   function readingHTML(r) {
@@ -417,7 +426,7 @@ export function openScanReview(o) {
   }
   function linksHTML(g) {
     var m = g.members;
-    if (V.noText) return '<p class="hint-note">Текст страниц не читался, поэтому ходов между позициями нет. Чтобы прочитать их, распознайте страницы с отметкой «Читать текст».</p>';
+    if (V.noText && V.noText[g.id]) return '<p class="hint-note">Текст страниц этой партии не прочитан, поэтому ходов между позициями нет. Закройте проверку и нажмите «Дочитать текст» в окне «Распознать скан».</p>';
     if (!movesCurrent(g)) return '<p class="hint-note">Читаю ходы между позициями…</p>';
     var ok = 0, out = '';
     for (var i = 1; i < m.length; i++) {
@@ -426,7 +435,7 @@ export function openScanReview(o) {
       out += '<div class="sr-link" data-link="' + i + '">' + linkHTML(i, s) + '</div>';
     }
     var lead = m[0].lead && m[0].lead.ok ? ' С начала партии до позиции 1 прочитано ходов: ' + m[0].lead.moves.length + '.' : '';
-    return '<p><b>Ходы между позициями:</b> сходится с диаграммами ' + ok + ' из ' + (m.length - 1) + '.' + lead + '</p>' + out;
+    return '<p><b>Ходы между позициями:</b> сходится с диаграммами ' + ok + ' из ' + (m.length - 1) + '.' + lead + '</p>' + (ok < m.length - 1 ? relinkHint(g) : '') + out;
   }
   // «24. Фd2» for move i of a link
   function moveName(s, i) {
@@ -489,8 +498,10 @@ export function openScanReview(o) {
     (async function () {
       try {
         var pages = await pagesOf(g);
-        V.noText = !pages.some(function (p) { return p.text; });
-        if (!V.noText) {
+        // per game: one game without text does not hide the moves of the others
+        V.noText = V.noText || {};
+        V.noText[g.id] = !pages.some(function (p) { return p.text; });
+        if (!V.noText[g.id]) {
           // in a worker (or one link at a time here): the screen stays responsive
           await readLinks(g.members, pages);
           saveSoon();
@@ -517,6 +528,7 @@ export function openScanReview(o) {
     readMovesSoon(g);
   }
   function onGame(e) {
+    if (e.target.closest('[data-relink]')) { relink(); return; }
     var r0 = cur(), g0 = r0 && groupOf(scanGroups(R), r0.id);
     if (e.target.closest('#sr-links')) { if (g0 && g0.text) onTextLinks(e, g0); else onLinks(e); return; }
     var b = e.target.closest('button'); if (!b || V.busy) return;
@@ -565,7 +577,7 @@ export function openScanReview(o) {
   function renderMoves(r) {
     var el = $('#sr-moves', body), list = r.movesList || [];
     $('#sr-nomoves', body).hidden = !list.length;
-    if (!list.length) { el.textContent = V.text === '' ? 'Текст страницы не читался.' : r.noMoves ? 'Ходы убраны.' : 'Не найдены.'; return; }
+    if (!list.length) { el.textContent = V.text === '' ? 'Текст страницы не прочитан.' : r.noMoves ? 'Ходы убраны.' : 'Не найдены.'; return; }
     var k = 0;
     el.innerHTML = toMovetext(r.fen, list).split(' ').map(function (t) {
       if (/^\d+\.+$/.test(t)) return esc(t);
