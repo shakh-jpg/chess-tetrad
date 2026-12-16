@@ -64,7 +64,7 @@ test('book diagrams of one game: suggested, merged on the review screen, one gam
   await tap(page, '#btn-import');
   await page.locator('#imp-file').setInputFiles({ name, mimeType: 'application/pdf', buffer: pdf });
   await page.locator('#imp-scan').click();
-  await expect(page.locator('.modal .status.warn')).toContainText('Уже обработано: 4 страницы, найдено: 5');
+  await expect(page.locator('.modal .status.warn').first()).toContainText('Уже обработано: 4 страницы, найдено: 5');
   await page.locator('#sc-review').click();
 
   // the suggestion on the first diagram: 3 positions (the task «?» between them is not part of it)
@@ -314,6 +314,7 @@ test('best of two readings: the diagram links win, «Другая разборк
   await expect(box.locator('.sr-rd')).toContainText('Выбрана сама');
   await expect(box).toContainText('Похоже, это одна партия');
   await expect(box.locator('#sr-links')).toContainText('сходится с диаграммами 1 из 1');
+  await expect(box.locator('[data-relink]')).toHaveCount(0); // all links meet: no hint
   if (shots) await page.screenshot({ path: shots + '/13_best_of_two_links.png' });
 
   await box.locator('[data-g=other]').click();
@@ -371,8 +372,12 @@ test('«Сверить связи диаграмм» reads the pages again for t
   const btn = page.locator('#sr-relink');
   await expect(btn).toBeVisible({ timeout: 30000 });
   await expect(btn).toHaveText('Сверить связи диаграмм (2 страницы)');
-  await btn.click();
+  // the game whose diagrams did not all meet its moves has the same button right there
+  const hint = page.locator('#sr-game [data-relink]');
+  await expect(hint).toBeVisible();
+  await hint.click();
   await expect(btn).toBeHidden({ timeout: 150000 });
+  await expect(hint).toHaveCount(0);
   await expect(page.locator('#sr-body')).not.toHaveAttribute('data-reading', '1');
   // stored: opened again, nothing is left to read
   await page.locator('.sr-act [data-close]').click();
