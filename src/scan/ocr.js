@@ -15,16 +15,28 @@ var bookAlphabet = '';
 
 function base() { return new URL((import.meta.env && import.meta.env.BASE_URL || './') + 'ocr/', location.href).href; }
 
+// How long the first load of the OCR files may take (≈17 MB on the first scan; a slow phone
+// network included). tesseract.js never answers when its worker script fails to load, so without
+// a limit an offline first scan would wait forever.
+export var OCR_LOAD_WAIT = 180000;
+
 /** The first-pass worker (created once): Russian + English, one column at a time. @param {(m: any) => void} [onLog] */
 export function ocrReady(onLog) {
   if (!workerP) {
     workerP = (async function () {
       var T = await import('tesseract.js');
       var b = base();
-      var w = await T.createWorker(['rus', 'eng'], T.OEM.LSTM_ONLY, {
+      // a missing worker script (offline, not cached yet) fails here at once instead of hanging
+      var head = await fetch(b + 'worker.min.js').catch(function () { return null; });
+      var type = head ? head.headers.get('content-type') || '' : '';
+      if (!head || !head.ok || /text\/html/.test(type)) throw new Error('ocr files');
+      var make = T.createWorker(['rus', 'eng'], T.OEM.LSTM_ONLY, {
         workerPath: b + 'worker.min.js', corePath: b, langPath: b + 'lang', gzip: true, workerBlobURL: false,
         logger: function (m) { if (onLog) onLog(m); }
       });
+      var late = false;
+      make.then(function (x) { if (late) x.terminate(); }, function () { /* the race below reports it */ });
+      var w = await Promise.race([make, new Promise(function (_, fail) { setTimeout(function () { late = true; fail(new Error('ocr files: too slow')); }, OCR_LOAD_WAIT); })]);
       // columns are found before (scan/prep.js): each is read line by line
       await w.setParameters({ tessedit_pageseg_mode: T.PSM.SINGLE_COLUMN, preserve_interword_spaces: '1', user_defined_dpi: '300' });
       return w;

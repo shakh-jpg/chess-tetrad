@@ -76,10 +76,7 @@ export async function processScanPage(img, page, file, opts) {
   var prof = profileName(file), samples = { old: Samples.list(prof), nn: Samples.nnList(prof) };
   var ocr = null;
   if (opts && opts.ocr && (boards.length || opts.onText)) {
-    ocr = await ocrPage(img, boards, opts.text || null);
-    if (opts.onText) await opts.onText(page, ocr.marked, ocr.layer);
-    // the older reading of the page for the diagram links (scan/best-of.js)
-    if (opts.onLinksText) await opts.onLinksText(page, (await ocrPageLinks(img, boards)).marked);
+    ocr = await pageText(img, boards, page, opts);
     if (!boards.length) return [];
   }
   var out = [];
@@ -105,18 +102,79 @@ export async function processScanPage(img, page, file, opts) {
     }
     out.push(r);
   }
-  if (ocr) {
-    // all diagrams of the page at once: a stretch of moves belongs to one diagram only.
-    // Without a □/■ marker the side to move comes from the moves (movesFor tries both).
-    var fens = out.map(function (r) { return r.valid ? (r.sideKnown ? r.fen : movesFor(r.fen, r.text, false).fen) : null; });
-    readPageMoves(fens, tokenize(out.length ? out[0].text : '')).forEach(function (run, k) {
-      if (!fens[k] || !run.moves.length) return;
-      out[k].fen = fens[k]; out[k].side = fens[k].split(' ')[1];
-      out[k].moves = toMovetext(fens[k], run.moves);
-      out[k].movesList = run.moves.map(function (m) { return { san: m.san, sure: m.sure }; });
-    });
-  }
+  if (ocr) pageMoves(out, out.length ? out[0].text : '');
   return out;
+}
+
+// A page may take this long to read; then the text is left for later (the diagrams are kept).
+export var PAGE_TEXT_WAIT = 240000;
+
+/**
+ * The page text with OCR (or the PDF text layer), stored through opts.onText. When the text cannot
+ * be read (the OCR files did not load: offline on the first scan, a failed download; a page that
+ * reads too long) the scan goes on without it: opts.onTextFail gets the error, the page keeps no
+ * text and «Дочитать текст» reads it later. @returns {Promise<any>} null without text
+ */
+async function pageText(img, boards, page, opts) {
+  var timer = null, ocr;
+  try {
+    ocr = await Promise.race([
+      ocrPage(img, boards, opts.text || null),
+      new Promise(function (_, fail) { timer = setTimeout(function () { fail(new Error('page text: too slow')); }, PAGE_TEXT_WAIT); })
+    ]);
+  } catch (e) {
+    clearTimeout(timer);
+    if (opts.onTextFail) await opts.onTextFail(e);
+    return null;
+  }
+  clearTimeout(timer);
+  if (opts.onText) await opts.onText(page, ocr.marked, ocr.layer);
+  // the older reading of the page for the diagram links (scan/best-of.js)
+  if (opts.onLinksText) await opts.onLinksText(page, (await ocrPageLinks(img, boards)).marked);
+  return ocr;
+}
+
+// all diagrams of the page at once: a stretch of moves belongs to one diagram only.
+// Without a □/■ marker the side to move comes from the moves (movesFor tries both).
+// keep: results that stay as they are (a board the coach confirmed, moves already there or removed)
+function pageMoves(out, text, keep) {
+  var fens = out.map(function (r) { return !r.valid ? null : keep && keep(r) ? r.fen : r.sideKnown ? r.fen : movesFor(r.fen, r.text, false).fen; });
+  readPageMoves(fens, tokenize(text)).forEach(function (run, k) {
+    if (!fens[k] || !run.moves.length || (keep && keep(out[k]))) return;
+    out[k].fen = fens[k]; out[k].side = fens[k].split(' ')[1];
+    out[k].moves = toMovetext(fens[k], run.moves);
+    out[k].movesList = run.moves.map(function (m) { return { san: m.san, sure: m.sure }; });
+  });
+}
+
+/**
+ * «Дочитать текст»: the text of a page processed earlier without it (a scan before 17.12 without
+ * «Читать текст», or the OCR files did not load). The diagrams are not searched or recognized
+ * again: the page's results get their diagram numbers, the text kept with their images and the
+ * moves after them, as a scan with text gives them. The coach's work stays: a confirmed board is
+ * not changed, moves the coach removed are not put back.
+ * @param img the page at the scan dpi @param {number} page @param {any[]} results the results of
+ *   this page (changed in place) @param opts as processScanPage, plus getImages/putImages (scan-store)
+ * @returns {Promise<boolean>} the text was read
+ */
+export async function readScanPageText(img, page, results, opts) {
+  var boards = readingOrder(findBoards(img), img.width);
+  var ocr = await pageText(img, boards, page, opts);
+  if (!ocr) return false;
+  var mine = results.filter(function (r) { return r.page === page; }).sort(function (a, b) { return a.index - b.index; });
+  var text = ocr.moves || ocr.text;
+  for (var i = 0; i < mine.length; i++) {
+    var r = mine[i], b = boards[r.index];
+    if (b && !r.number) { var num = diagramNumber(ocr.words, b.outer); if (num) r.number = num; }
+    r.text = text;
+    if (opts.getImages && opts.putImages) {
+      var im = await opts.getImages(r.id);
+      if (im) await opts.putImages(r.id, { view: im.view, board: im.board, text: text });
+    }
+  }
+  pageMoves(mine, text, function (r) { return r.status === 'confirmed' || r.noMoves || !!(r.moves && r.moves.length); });
+  mine.forEach(function (r) { delete r.text; });
+  return true;
 }
 
 /**

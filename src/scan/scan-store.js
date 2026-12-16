@@ -39,6 +39,16 @@ export async function getImages(fp, id) { var s = await ready(), rec = await s.g
 export async function putPageText(fp, page, text, layer) { var s = await ready(); return s.put({ id: 'txt:' + fp + ':' + page, text: String(text || ''), layer: !!layer }); }
 /** @param {string} fp @param {number} page @returns {Promise<string|null>} */
 export async function getPageText(fp, page) { var s = await ready(), rec = await s.get('txt:' + fp + ':' + page); return rec ? rec.text || '' : null; }
+/**
+ * Done pages with no text kept: processed without reading the text (scans before 17.12 had a
+ * «Читать текст» box) or the OCR files did not load. «Дочитать текст» reads them.
+ * @param {string} fp @param {number[]} pages @returns {Promise<number[]>}
+ */
+export async function pagesWithoutText(fp, pages) {
+  var out = [];
+  for (var i = 0; i < pages.length; i++) if ((await getPageText(fp, pages[i])) == null) out.push(pages[i]);
+  return out.sort(function (a, b) { return a - b; });
+}
 /** Was the page text read from the PDF text layer? @param {string} fp @param {number} page */
 export async function getPageLayer(fp, page) { var s = await ready(), rec = await s.get('txt:' + fp + ':' + page); return !!(rec && rec.layer); }
 /**
