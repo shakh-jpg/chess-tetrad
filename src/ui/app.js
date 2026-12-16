@@ -22,7 +22,7 @@ import { createImportDialog } from './import-dialog.js';
 import { createEditorDialog } from './editor-dialog.js';
 import { createRecordDialog } from './record-dialog.js';
 import { createScanDialog, SCAN_DPI } from './scan-dialog.js';
-import { processScanPage, onScanResults, setScanResultsHandler, profileName, learnBoard, recognizeAgain, referenceFromScan, linksPageText } from '../scan/process.js';
+import { processScanPage, readScanPageText, onScanResults, setScanResultsHandler, profileName, learnBoard, recognizeAgain, referenceFromScan, linksPageText } from '../scan/process.js';
 import { openScanReview } from './scan-review.js';
 import { saveJob, getImages, getPageText, getPageLayer, getLinksText, putLinksText } from '../scan/scan-store.js';
 import { openScanSource } from '../scan/source.js';
@@ -613,7 +613,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
     showBoard: function () { showBoard(); }
   };
   // scanned books (ui/scan-dialog.js); page processing is plugged in by scan/process.js
-  var scanDialog = createScanDialog({ processPage: processScanPage, onResults: onScanResults });
+  var scanDialog = createScanDialog({ processPage: processScanPage, readText: readScanPageText, onResults: onScanResults });
   // stage D: found diagrams go to the review screen; confirmed ones are added to «<file> (скан)»
   setScanResultsHandler(function (state, file, modal) {
     if (modal) modal.close();
