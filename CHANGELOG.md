@@ -7,6 +7,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- Scanned books: the page text (diagram numbers, the moves of the games) is always read; the «Читать текст» box is
+  gone. Pages processed earlier without text are read later («Дочитать текст», or «Продолжить» over them) instead
+  of a silent «Готово». When the OCR files cannot load (offline on the first scan) the scan goes on without text
+  with a warning; the diagrams are kept. The review screen offers «Сверить связи диаграмм» in each game whose
+  diagrams did not all meet its moves.
 - Diagram recognition: SquareNet v4 (same size, 0.52 MB). Fine-tuned v1 on old-scan synthetic boards and on
   diagrams of public-domain books (1881-1926). Blind test on 10 such books: pieces 84.7% -> 98.2%, boards without
   an error 18 -> 63 of 89; every older check is the same or better. The previous model stays in
