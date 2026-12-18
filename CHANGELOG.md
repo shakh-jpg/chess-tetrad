@@ -7,6 +7,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- Scanned books, game headers: a header «Player – Player / place year» (centred or set apart, also over two
+  lines with an event line) starts a game and gives the saved game its PGN tags White, Black, Site, Date (year),
+  Event; the review screen shows the players, the game's title starts with them. A reference to another game
+  inside the author's text (a full line of a paragraph, in parentheses, or followed by moves of the game being
+  read) no longer starts a new game, and in a book with headers an example «1.…» in a comment is not a game of
+  its own. The «1.» right after a header is taken even when its bold type was misread as regular.
 - Scanned books: the page text (diagram numbers, the moves of the games) is always read; the «Читать текст» box is
   gone. Pages processed earlier without text are read later («Дочитать текст», or «Продолжить» over them) instead
   of a silent «Готово». When the OCR files cannot load (offline on the first scan) the scan goes on without text
