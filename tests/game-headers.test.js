@@ -192,3 +192,25 @@ describe('book-text: headers in the stream', function () {
 describe('START_FEN sanity', function () {
   it('is the initial position', function () { expect(new Chess().fen()).toBe(START_FEN); });
 });
+
+describe('book-text: the «1.» right after a header (E1-4, light part)', function () {
+  var d = diag('0:0', 0, 0, after(G1.slice(0, 8)));
+  var d2 = diag('0:1', 0, 1, after(G1));
+  var rest = ' 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 ⓓ0 ⓜ 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O ⓓ1 ⓡ';
+  it('its type misread as regular: the game still starts at move 1', function () {
+    var games = readBookGames([{ page: 0, text: TAGS + ' ⓥ 1. e4 e5' + rest }], [d, d2]);
+    expect(games.length).toBe(1);
+    expect(games[0].start).toBe('start');
+    expect(games[0].lines[0].text.indexOf('1. e4 e5 2. Nf3')).toBe(0);
+  });
+  it('a main-line «1.» later in the game wins over a regular one after the header', function () {
+    var cls = bookStream([{ page: 0, text: TAGS + ' ⓥ 1. d4 ⓜ 1. e4 e5' + rest }], [d, d2]);
+    var st = gameStart(cls, 0, cls.length);
+    expect(st.kind).toBe('start');
+    expect(cls[st.at + 1].t).toBe('e4');
+  });
+  it('without a header a regular «1.» does not start the game (as before)', function () {
+    var games = readBookGames([{ page: 0, text: 'ⓥ 1. e4 e5' + rest }], [d, d2]);
+    expect(games[0].start).toBe('diagram');
+  });
+});

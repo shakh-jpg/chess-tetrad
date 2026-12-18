@@ -692,6 +692,14 @@ export function gameStart(cls, lo, hi) {
     if (before.every(function (x) { return reachable(START_FEN, /** @type {Diagram} */ (cls[x].diag).fen).ok; })) return { kind: 'start', at: i, from: i, fens: [START_FEN], diag: null };
     break;
   }
+  // the «1.» right after the header, its type misread as regular (no main-line «1.» in the game)
+  if (i >= hi && cls[lo].kind === 'head') {
+    for (i = lo + 1; i < hi; i++) {
+      var s = cls[i];
+      if (s.kind === 'num' && numOf(s) === 1 && !s.dots && s.depth === 0 && startsGame(cls, i)) return { kind: 'start', at: i, from: i, fens: [START_FEN], diag: null };
+      if (s.kind !== 'mark' && s.kind !== 'ann' && s.kind !== 'prose') break;
+    }
+  }
   if (!diags.length) return null;
   var at = diags[0], d = /** @type {Diagram} */ (cls[at].diag);
   return { kind: 'diagram', at: at, from: at + 1, fens: sidesAt(cls, at).map(function (s) { return withSide(d.fen, s); }), diag: d };
