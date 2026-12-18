@@ -35,14 +35,16 @@ export var P = {
   varRead: 0.6, parenRead: 2, numCost: 1, dotsCost: 0.25,
   miss: 3, missVar: 0, resync: 2.5, resyncVar: 3.5, pend: 2,
   insCost: 1.5, maxRepairs: 3, usedBonus: 0.2, ambig: 0.75, steer: 0.1,
-  doubtWindow: 8, minGameNum: 6, varBeam: 6, msPerGame: 8000, debug: false
+  doubtWindow: 8, minGameNum: 6, varBeam: 6, msPerGame: 8000, debug: false,
+  // a bare «1.» (no header) cuts a game also in a book with game headers
+  bareCut: false
 };
 
 /**
  * @typedef {{ id: string, page: number, index: number, fen: string, side?: string, sideKnown?: boolean,
  *   task?: boolean, valid?: boolean, status?: string, join?: string }} Diagram
  * @typedef {{ t: string, kind: string, flag: string, num: number, dots: boolean, vars: string[], raw: string[],
- *   depth: number, page: number, diag: Diagram|null, layer?: boolean }} Tok
+ *   depth: number, page: number, diag: Diagram|null, layer?: boolean, tags?: Object<string, string> }} Tok
  * @typedef {{ san: string, ti: number, how: string, tok?: string, d?: number, near?: number, alts?: string[], brk?: Diagram, fen?: string, sure?: boolean, odd?: boolean, skip?: boolean }} Mv
  *   odd: read from a variation's words, or right after a main-line word was skipped
  * @typedef {{ m: Mv, prev: Chain|null, n: number }} Chain
@@ -64,8 +66,8 @@ export function isResult(t) { return /^(1-0|0-1|½-½|1\/2-1\/2|1:0|0:1|½:½|\+
 export function splitBook(text) {
   var s = String(text || '').replace(/\(\s*([!?]{1,2})\s*\)/g, ' $1 ');
   var out = [];
-  s.split(/([ⓜⓥⓡⓗ]|ⓓ\d+)/).forEach(function (part) {
-    if (/^([ⓜⓥⓡⓗ]|ⓓ\d+)$/.test(part)) { out.push(part); return; }
+  s.split(/([ⓜⓥⓡ]|ⓗ(?:\{[^\s{}]*\})?|ⓓ\d+)/).forEach(function (part) {
+    if (/^([ⓜⓥⓡ]|ⓗ(\{[^\s{}]*\})?|ⓓ\d+)$/.test(part)) { out.push(part); return; }
     tokenize(part).forEach(function (t) {
       var lead = /^[([]+/.exec(t), tail = /[)\]]+[,;.]?$/.exec(t), core = t;
       if (lead) { for (var i = 0; i < lead[0].length; i++) out.push('('); core = core.slice(lead[0].length); }
@@ -91,8 +93,10 @@ export function bookStream(pages, diagrams) {
   var toks = [], where = [];
   pages.forEach(function (pg) {
     splitBook(pg.text).forEach(function (t) {
-      var m = /^ⓓ(\d+)$/.exec(t);
-      toks.push(t); where.push({ page: pg.page, layer: !!pg.layer, diag: m ? dmap[pg.page + ':' + m[1]] || null : null });
+      var m = /^ⓓ(\d+)$/.exec(t), tags = null;
+      // a header with its tags («ⓗ{White=..&Black=..}», scan/page-text.js): the word is the mark alone
+      if (t.charAt(0) === HEAD) { tags = parseTags(t.slice(1)); t = HEAD; }
+      toks.push(t); where.push({ page: pg.page, layer: !!pg.layer, diag: m ? dmap[pg.page + ':' + m[1]] || null : null, tags: tags });
     });
   });
   var cls = /** @type {Tok[]} */ (/** @type {any} */ (classify(toks))), depth = 0, opened = -1;
@@ -110,6 +114,11 @@ export function bookStream(pages, diagrams) {
   });
   cls.forEach(function (c, i) {
     c.page = where[i].page; c.diag = where[i].diag; c.layer = where[i].layer;
+    if (where[i].tags) c.tags = where[i].tags;
+  });
+  // a header that no game follows is a reference to another game inside the author's text: not a cut
+  cls.forEach(function (c, i) { if (c.t === HEAD && !headStarts(cls, i)) c.t = '·'; });
+  cls.forEach(function (c, i) {
     // a «)» the OCR lost: a parenthesis closes by itself at a new page or after P.parenMax words
     if (depth && ((P.parenPage && c.page !== cls[opened].page) || i - opened > P.parenMax)) depth = 0;
     if (c.t === '(') { if (!depth) opened = i; depth++; c.kind = 'open'; }
@@ -138,18 +147,58 @@ function startsGame(cls, i) {
 function numOf(c) { var m = /^(\d+)/.exec(c.t); return m ? +m[1] : 0; }
 
 /**
+ * Does a game follow the header at i? Its first move number is «1.» or «2.» (a game from the start,
+ * a lost or misread «1.» allowed) or a diagram comes first (a game or an ending from a position). A
+ * header followed by later moves of the game being read («…в партии Иванов – Петров… 12…Кf6») is a
+ * reference inside the text, not a header. Diagram numbers («5.12») are not move numbers. The end
+ * of the pages proves nothing: the header stays. @param {Tok[]} cls @param {number} i
+ */
+function headStarts(cls, i) {
+  var loose = 0;
+  for (var j = i + 1; j < cls.length && j <= i + 60; j++) {
+    var c = cls[j];
+    if (c.t === HEAD || c.t === RESULT || isResult(c.t)) return false;
+    if (c.kind === 'diag') { if (c.diag && chainable(c.diag)) return true; continue; }
+    if (c.kind === 'num') { if (/^\d+\.\d/.test(c.t) || (cls[j + 1] && /^\d+$/.test(cls[j + 1].t))) { j++; continue; } return numOf(c) <= 2; }
+    if ((c.kind === 'move' || c.kind === 'junk') && ++loose > 3) return false;
+  }
+  return true;
+}
+
+/** Are there game headers in the pages read? @param {Tok[]} cls */
+function hasHeads(cls) {
+  var a = /** @type {any} */ (cls);
+  if (a._heads === undefined) a._heads = cls.some(function (c) { return c.kind === 'head'; });
+  return a._heads;
+}
+
+/** @param {string} s «{White=..&Black=..}» @returns {Object<string, string>|null} */
+function parseTags(s) {
+  var m = /^\{([^\s{}]*)\}$/.exec(s || '');
+  if (!m) return null;
+  /** @type {Object<string, string>} */ var out = {};
+  m[1].split('&').forEach(function (kv) {
+    var i = kv.indexOf('='), k = kv.slice(0, i), v;
+    try { v = decodeURIComponent(kv.slice(i + 1)); } catch (e) { v = ''; }
+    if (/^(White|Black|Site|Event|Date)$/.test(k) && v) out[k] = v.slice(0, 60);
+  });
+  return Object.keys(out).length ? out : null;
+}
+
+/**
  * Where games begin: after a result, at a header, at «1.» after a long game, at a diagram the coach
  * split off («Отделить отсюда»). A diagram the coach joined to the previous one removes the cuts
  * between them. @param {Tok[]} cls @returns {number[][]} [lo, hi) per segment
  */
 export function segments(cls) {
-  var cuts = [0], maxNum = 0;
+  var cuts = [0], maxNum = 0, heads = hasHeads(cls);
   for (var i = 0; i < cls.length; i++) {
     var c = cls[i];
     if (c.kind === 'result') { cuts.push(i + 1); maxNum = 0; }
     else if (c.kind === 'head') { cuts.push(i); maxNum = 0; }
     else if (c.kind === 'diag' && c.diag && c.diag.join === 'no' && chainable(c.diag)) { cuts.push(i); maxNum = 0; }
-    else if (c.kind === 'num' && c.depth === 0 && c.flag !== 'v') {
+    // in a book with game headers a game starts at its header: a bare «1.» is an example in the text
+    else if (c.kind === 'num' && c.depth === 0 && c.flag !== 'v' && !(heads && !P.bareCut)) {
       var n = numOf(c);
       if (n === 1 && !c.dots && maxNum >= P.minGameNum && startsGame(cls, i)) { cuts.push(i); maxNum = 0; }
       if (n > maxNum && n < 200) maxNum = n;
@@ -568,7 +617,8 @@ function addVariations(cls, roots, lo, hi, used) {
  * @typedef {{ id: string, members: string[], start: string, lines: { fen: string, text: string, rid: string|null, ti: number[] }[],
  *   keys: Object<string, { line: number, path: string[], off?: boolean }>, missing: string[], doubt: { line: number, path: string[] }[],
  *   main: number, vars: number, unsure: number, found: number, total: number, pages: number[], timedOut: boolean, ms: number,
- *   clean?: boolean, dbg?: any[] }} BookGame
+ *   clean?: boolean, dbg?: any[], tags?: Object<string, string> }} BookGame
+ *   tags: White, Black, Site, Event, Date (YYYY.??.??) from the game's header (scan/page-text.js headerTags)
  *   clean: read from the PDF text layer only (no OCR), from move 1 to a clear end (a result, a header,
  *   a new game), with no move made up by the rules (scan/best-of.js)
  *   lines: line 0 from the start, a new line where the reading restarted at a diagram (rid);
@@ -605,7 +655,7 @@ export function bookPlan(pages, diagrams) {
     var parts = [];
     for (var t = sg[0]; t < sg[1]; t++) {
       var c = cls[t], d = c.diag;
-      parts.push(d ? DIAG + d.id + ':' + d.fen + ':' + (d.sideKnown === false ? '?' : '') + (chainable(d) ? 'c' : 'x') + (d.join || '') : c.t + (c.layer ? '\u00b9' : ''));
+      parts.push(d ? DIAG + d.id + ':' + d.fen + ':' + (d.sideKnown === false ? '?' : '') + (chainable(d) ? 'c' : 'x') + (d.join || '') : c.t + (c.tags ? JSON.stringify(c.tags) : '') + (c.layer ? '\u00b9' : ''));
     }
     return hash(parts.join(' '));
   });
@@ -631,7 +681,11 @@ export function readTextSegment(plan, i, opts) {
 export function gameStart(cls, lo, hi) {
   /** @type {number[]} */ var diags = [];
   for (var i = lo; i < hi; i++) if (cls[i].kind === 'diag' && chainable(cls[i].diag)) diags.push(i);
-  for (i = lo; i < hi; i++) {
+  // in a book with game headers a game from move 1 begins at its header; a «1.» in a part without
+  // one is an example in the author's text (except the first part: its header may be on a page
+  // before the scanned ones)
+  var bare = lo > 0 && cls[lo].kind !== 'head' && hasHeads(cls);
+  for (i = lo; i < hi && !bare; i++) {
     var c = cls[i];
     if (c.kind !== 'num' || numOf(c) !== 1 || c.dots || c.depth > 0 || c.flag === 'v' || !startsGame(cls, i)) continue;
     var before = diags.filter(function (x) { return x < i; });
@@ -684,7 +738,12 @@ function readGame(cls, lo, hi, opts) {
   for (var gi = 0; gi < groups.length; gi++) {
     var glo = groups[gi][0].from, ghi = gi + 1 < groups.length ? groups[gi + 1][0].from : hi;
     var game = buildGame(cls, gi === 0 ? Math.min(lo, glo) : glo, ghi, groups[gi], gi === 0 ? st.kind : 'diagram', main, verified, used, gi === 0 ? id : /** @type {string} */ (groups[gi][0].rid));
-    if (game) { game.timedOut = main.timedOut; game.ms = Date.now() - t0; out.push(game); }
+    if (game) {
+      game.timedOut = main.timedOut; game.ms = Date.now() - t0;
+      // the PGN tags of the game's header (players, place, year)
+      if (gi === 0 && cls[lo].kind === 'head' && cls[lo].tags) game.tags = Object.assign({}, cls[lo].tags);
+      out.push(game);
+    }
   }
   return out;
 }

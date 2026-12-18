@@ -82,21 +82,81 @@ export function readingLines(words, cols) {
   return out;
 }
 
+// A name in a header: a capitalised word («Соколов», «Ван», «Sokol»), initials allowed («А.»).
+var NAME = "[A-ZА-ЯЁ][a-zа-яёäöüßéè'’.-]*";
+var NAMES = '(' + NAME + '(?:\\s+' + NAME + '){0,3})';
+// the dash between the players: a long dash, or a hyphen with spaces (a hyphen inside a word is a compound name)
+var DASH = '(?:\\s*[—–−]+\\s*|\\s+-+\\s+)';
+// «5.» or «№ 5» may lead the names
+var LEAD = '((?:№\\s*)?\\d{1,3}[.)]?\\s+)?';
+// «Имя Фамилия – Имя Фамилия» as the whole first line (after the names: a comma, a place, a year)
+var NAMES_RE = new RegExp('^' + LEAD + NAMES + ',?' + DASH + NAMES + '(?=[\\s,.;:]|$)');
+// the first line ends with the dash: the second player is on the next line
+var NAMES_OPEN_RE = new RegExp('^' + LEAD + NAMES + ',?' + '\\s*(?:[—–−]+|-+)\\s*$');
+var NUMBERED_RE = /^(Партия|Partie|Game|Spiel|Party|№)\s*(№\s*)?\d+/i;
+/** «Партия 5», «№ 46. Испанская партия» (a bare «№ 75» is a diagram's number, not a header). @param {string} t */
+function numbered(t) { return NUMBERED_RE.test(t) && !/^№\s*\d+[.)]?\s*$/.test(t); }
+var YEAR_RE = /(^|[\s,(])((?:1[5-9]|20)\d\d)(?=[\s,.)]|$)/;
+
 /**
- * Results and game headers among the words: [{ x0, y0, x1, y1, text: ⓡ|ⓗ }].
- * A header is a short line without moves with two names joined by a dash, or «Партия 5» / «Partie 5» / «Game 5».
- * @param {Word[]} words in reading order
+ * The PGN tags of a header block (its lines, top to bottom): White and Black from «A – B» on the
+ * first line (or «A –» / «B» on two), then the place and the year from the line with a year (an
+ * event may stand before the place). Only these facts are kept, never other words of the book.
+ * @param {string[]} lines
+ * @returns {{ White?: string, Black?: string, Site?: string, Event?: string, Date?: string }}
  */
-export function structureMarks(words) {
+export function headerTags(lines) {
+  var ls = lines.map(function (l) { return String(l).replace(/\s+/g, ' ').trim(); }).filter(Boolean), out = /** @type {any} */ ({});
+  var rest = '', m = ls.length ? NAMES_RE.exec(ls[0]) : null, o = ls.length ? NAMES_OPEN_RE.exec(ls[0]) : null;
+  /** @param {string} s */
+  function clean(s) { return s.replace(/[,.;:]+$/, '').trim(); }
+  if (m) { out.White = clean(m[2]); out.Black = clean(m[3]); rest = [ls[0].slice(m[0].length)].concat(ls.slice(1)).join(', '); }
+  else if (o && ls.length > 1) {
+    var b = new RegExp('^' + NAMES + '(?=[\\s,.;:]|$)').exec(ls[1]);
+    out.White = clean(o[2]); if (b) out.Black = clean(b[1]);
+    rest = [b ? ls[1].slice(b[0].length) : ls[1]].concat(ls.slice(2)).join(', ');
+  } else if (ls.length && numbered(ls[0])) rest = [ls[0].replace(NUMBERED_RE, '')].concat(ls.slice(1)).join(', ');
+  rest = rest.replace(/^[\s,.;:]+/, '').replace(/(,\s*)+/g, ', ');
+  var y = YEAR_RE.exec(rest);
+  if (y) {
+    out.Date = y[2] + '.??.??';
+    var before = rest.slice(0, y.index + y[1].length).replace(/[\s,.(]+$/, '').trim();
+    // «Кубок озёр, Нижнеозёрск»: the event, then the place (the last part before the year)
+    var parts = before.split(/,\s*/).map(clean).filter(Boolean);
+    if (parts.length) out.Site = parts.pop();
+    if (parts.length) out.Event = parts.join(', ');
+  }
+  Object.keys(out).forEach(function (k) { out[k] = String(out[k]).slice(0, 60); if (!out[k]) delete out[k]; });
+  return out;
+}
+
+/** The header mark with its tags: «ⓗ{White=..&Black=..}» (no spaces: one word of the page text). @param {Object<string, string>} tags */
+export function headerMark(tags) {
+  var keys = Object.keys(tags || {}).filter(function (k) { return tags[k]; });
+  return HEAD + (keys.length ? '{' + keys.map(function (k) { return k + '=' + encodeURIComponent(tags[k]); }).join('&') + '}' : '');
+}
+
+/** @param {number[]} xs @param {number} q */
+function quantile(xs, q) { var s = xs.slice().sort(function (a, b) { return a - b; }); return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : 0; }
+
+/**
+ * Results and game headers among the words: [{ x0, y0, x1, y1, text: ⓡ|ⓗ{tags} }].
+ * A header is a block of 1–5 short lines without moves, set apart from the text around it
+ * (centred in its column, or with space above it, or first in the column), that starts with two
+ * names joined by a dash («Соколов – Горный», the dash may end the line) or with «Партия 5» /
+ * «Partie 5» / «Game 5». A reference to another game inside a paragraph («…в партии Иванов –
+ * Петров, 1950…») is not one: its line is a full line of the paragraph and other words lead.
+ * @param {Word[]} words in reading order @param {{ cols?: Region[] }} [opts] the page's columns
+ */
+export function structureMarks(words, opts) {
+  var cols = opts && opts.cols && opts.cols.length ? opts.cols : null;
+  /** @type {{ ws: Word[], text: string, x0: number, x1: number, y0: number, y1: number, col: number, moves: number }[]} */ var lines = [];
   var out = [], line = /** @type {Word[]} */ ([]);
   function flush() {
     if (!line.length) return;
-    var text = line.map(function (w) { return w.text; }).join(' ');
-    var moves = line.filter(function (w) { return /[a-h][1-8]/.test(w.text); }).length;
     var b = line.reduce(function (a, w) { return { x0: Math.min(a.x0, w.x0), y0: Math.min(a.y0, w.y0), x1: Math.max(a.x1, w.x1), y1: Math.max(a.y1, w.y1) }; }, { x0: 1e9, y0: 1e9, x1: 0, y1: 0 });
-    var names = /(^|\s)[A-ZА-ЯЁ][a-zа-яёäöüß.]+,?(\s[A-ZА-ЯЁ]\.)*\s*[—–-]\s*[A-ZА-ЯЁ][a-zа-яёäöüß]+/.test(text);
-    var numbered = /^(Партия|Partie|Game|Spiel|Party|№)\s*(№\s*)?\d+/i.test(text);
-    if (!moves && line.length <= 10 && (names || numbered)) out.push(Object.assign(b, { text: HEAD }));
+    lines.push({ ws: line, text: line.map(function (w) { return w.text; }).join(' '), x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1,
+      col: cols ? regionOf(cols, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2) : 0, moves: line.filter(function (w) { return /[a-h][1-8]/.test(w.text); }).length });
     line = [];
   }
   var prev = null;
@@ -107,6 +167,54 @@ export function structureMarks(words) {
     if (isResult(t)) out.push({ x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1, text: RESULT });
   });
   flush();
+  // the text column of each line: its margins and the usual line pitch (from the full lines)
+  /** @type {Object<number, { l: number, r: number, pitch: number }>} */ var geo = {};
+  lines.forEach(function (ln) { if (!geo[ln.col]) geo[ln.col] = { l: 0, r: 0, pitch: 0 }; });
+  Object.keys(geo).forEach(function (k) {
+    var ls = lines.filter(function (ln) { return ln.col === +k; });
+    var gaps = [];
+    for (var i = 1; i < ls.length; i++) { var d = ls[i].y0 - ls[i - 1].y0; if (d > 0) gaps.push(d); }
+    geo[+k] = { l: quantile(ls.map(function (ln) { return ln.x0; }), 0.1), r: quantile(ls.map(function (ln) { return ln.x1; }), 0.9), pitch: quantile(gaps, 0.5) };
+  });
+  /** @param {number} i */
+  function setApart(i) {
+    var ln = lines[i], g = geo[ln.col], w = Math.max(1, g.r - g.l), pv = i > 0 && lines[i - 1].col === ln.col ? lines[i - 1] : null;
+    var centred = ln.x0 - g.l > 0.06 * w && g.r - ln.x1 > 0.06 * w;
+    var short = ln.x1 - ln.x0 < 0.85 * w;
+    var spaceAbove = !pv || (g.pitch > 0 && ln.y0 - pv.y0 > 1.45 * g.pitch);
+    return centred || (short && spaceAbove) || !pv;
+  }
+  /** @param {number} i */
+  function headish(i) { var ln = lines[i]; return !ln.moves && ln.ws.length <= 10 && !/[()]/.test(ln.text); }
+  for (var i = 0; i < lines.length; i++) {
+    if (!headish(i) || !setApart(i)) continue;
+    // the block: the next short lines of the same column, close below, set apart too (centred or short)
+    var block = [i];
+    for (var j = i + 1; j < lines.length && block.length < 5; j++) {
+      var a = lines[j - 1], c = lines[j], g = geo[c.col];
+      if (c.col !== a.col || !headish(j) || (g.pitch > 0 && c.y0 - a.y0 > 1.6 * g.pitch)) break;
+      // centred (a little space on both sides; a paragraph line touches the right margin)
+      var w = Math.max(1, g.r - g.l);
+      if (!(c.x0 - g.l > 0.03 * w && g.r - c.x1 > 0.03 * w)) break;
+      block.push(j);
+    }
+    var texts = block.map(function (k) { return lines[k].text; });
+    // «Партия 5» may stand over the names; the names are the first words after it: «A – B» on one
+    // line, or «A –» and «B» on two
+    var lead = numbered(texts[0]) ? 1 : 0, at = texts[lead] || '';
+    var nm = NAMES_RE.test(at) ? 1 : NAMES_OPEN_RE.test(at) && texts.length > lead + 1 && /^[A-ZА-ЯЁ]/.test(texts[lead + 1]) ? 2 : 0;
+    var used = lead + nm;
+    // then up to two lines that end with the line holding the year (an event, a place and year)
+    for (var u = used; u < block.length && u < used + 2; u++) if (YEAR_RE.test(texts[u])) { used = u + 1; break; }
+    var tags = headerTags(texts.slice(nm ? lead : 0, used));
+    // a player has a name of 3+ letters (two misread letters around a dash are not players)
+    if (nm && !(/[A-Za-zА-Яа-яЁё]{3}/.test(tags.White || '') && /[A-Za-zА-Яа-яЁё]{3}/.test(tags.Black || ''))) { if (!lead) continue; nm = 0; used = 1; tags = headerTags(texts.slice(0, 1)); }
+    if (!lead && !nm) continue;
+    block = block.slice(0, used);
+    var bx = block.reduce(function (acc, k) { var l = lines[k]; return { x0: Math.min(acc.x0, l.x0), y0: Math.min(acc.y0, l.y0), x1: Math.max(acc.x1, l.x1), y1: Math.max(acc.y1, l.y1) }; }, { x0: 1e9, y0: 1e9, x1: 0, y1: 0 });
+    out.push(Object.assign(bx, { text: headerMark(tags) }));
+    i = block[block.length - 1];
+  }
   return out;
 }
 
@@ -121,7 +229,7 @@ export function markedPage(parts, spans, boards, marks, cols) {
   function col(x0, x1, y) { return regionOf(cols, (x0 + x1) / 2, y); }
   var items = spans.map(function (s, i) { return { col: col(s.x0, s.x1, (s.y0 + s.y1) / 2), y: (s.y0 + s.y1) / 2, text: parts[i], o: i }; });
   boards.forEach(function (b, k) { items.push({ col: col(b.x, b.x + b.w, b.y + b.h / 2), y: b.y + b.h / 2, text: DIAG + k, o: -1 }); });
-  marks.forEach(function (m) { items.push({ col: col(m.x0, m.x1, (m.y0 + m.y1) / 2), y: (m.y0 + m.y1) / 2, text: m.text, o: m.text === HEAD ? -2 : 1e6 }); });
+  marks.forEach(function (m) { items.push({ col: col(m.x0, m.x1, (m.y0 + m.y1) / 2), y: (m.y0 + m.y1) / 2, text: m.text, o: m.text.charAt(0) === HEAD ? -2 : 1e6 }); });
   items.sort(function (a, b) { return a.col - b.col || a.y - b.y || a.o - b.o; });
   return items.map(function (x) { return x.text; }).join(' ');
 }
@@ -177,7 +285,7 @@ export async function readPageText(img, boards, io) {
     }
     parts.push((bold ? (bold[k] ? MAIN : VAR) : '') + ' ' + txt);
   }
-  var marks = structureMarks(ordered);
+  var marks = structureMarks(ordered, { cols: cols });
   var marked = markedPage(parts, spans, bx, marks, cols);
   return { words: ordered, text: ordered.map(function (wd) { return wd.text; }).join(' '), moves: parts.join(' '), marked: marked, alphabet: alphabet, cols: cols.length, deg: deg, layer: layer };
 }

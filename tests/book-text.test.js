@@ -279,7 +279,7 @@ describe('page clean-up and layout', function () {
     expect(detectAlphabet([W('Кf3', 0, 0), W('Сb5', 0, 0), W('Лe1', 0, 0)])).toBe('russian');
     expect(detectAlphabet([W('Nf3', 0, 0), W('Bb5', 0, 0), W('Re1', 0, 0)])).toBe('latin');
     var marks = structureMarks([W('Ivanov', 0, 0), W('—', 40, 0), W('Petrov', 80, 0), W('1.', 0, 20), W('e4', 40, 20), W('1-0', 80, 20)]);
-    expect(marks.map(function (m) { return m.text; }).sort()).toEqual(['ⓗ', 'ⓡ']);
+    expect(marks.map(function (m) { return m.text; }).sort()).toEqual(['ⓗ{White=Ivanov&Black=Petrov}', 'ⓡ']);
     var order = readingLines([W('b', 50, 0), W('a', 0, 1), W('c', 0, 20)], [{ x0: 0, x1: 1000, y0: 0, y1: 1000 }]);
     expect(order.map(function (w) { return w.text; })).toEqual(['a', 'b', 'c']);
     expect(markedPage(['1.e4', 'e5'], [{ x0: 0, y0: 0, x1: 10, y1: 10 }, { x0: 0, y0: 100, x1: 10, y1: 110 }], [{ x: 0, y: 40, w: 50, h: 50 }], [], [{ x0: 0, x1: 1000, y0: 0, y1: 1000 }])).toBe('1.e4 ⓓ0 e5');
