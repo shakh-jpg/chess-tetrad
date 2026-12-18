@@ -56,10 +56,34 @@ export function puzzleIdOf(r) { return 'scan-' + r.page + '-' + r.index; }
 /** The game item of a group is named after its first diagram. @param {{ page: number, index: number }} r */
 export function gameIdOf(r) { return 'scan-game-' + r.page + '-' + r.index; }
 
-/** @param {ScanResult[]} members */
-function gameTitle(members) {
+/** @param {ScanResult[]} members @param {any} [tags] the game's header (players, place, year) */
+function gameTitle(members, tags) {
   var unchecked = members.some(function (r) { return r.status !== 'confirmed'; });
-  return 'Партия, ' + pagesLabel(members) + ' (позиций: ' + members.length + ')' + (unchecked ? ' · не проверено' : '');
+  var who = tagsLabel(tags);
+  return (who ? who + ' · ' : 'Партия, ') + pagesLabel(members) + ' (позиций: ' + members.length + ')' + (unchecked ? ' · не проверено' : '');
+}
+
+/**
+ * The PGN tags read from the game's header in the book (scan/book-text.js BookGame.tags): kept on the
+ * text game of the diagrams (r.tgame), whichever reading (text or diagram links) the game uses.
+ * @param {any[]} members @returns {{ White?: string, Black?: string, Site?: string, Event?: string, Date?: string }|null}
+ */
+export function tagsOf(members) {
+  for (var i = 0; i < members.length; i++) { var g = members[i] && members[i].tgame; if (g && g.tags && (g.tags.White || g.tags.Black)) return g.tags; }
+  return null;
+}
+/** «Соколов — Горный, Нижнеозёрск 1968» ('' without players). @param {any} tags */
+export function tagsLabel(tags) {
+  if (!tags || !(tags.White || tags.Black)) return '';
+  var year = /^(\d{4})/.exec(tags.Date || ''), where = [tags.Site, year ? year[1] : ''].filter(Boolean).join(' ');
+  return (tags.White || '?') + ' — ' + (tags.Black || '?') + (where ? ', ' + where : '');
+}
+/** PGN headers of a scanned game (the format of recorded games, ui/record.js, plus Site). @param {any} tags */
+function headersOf(tags) {
+  if (!tags || !(tags.White || tags.Black)) return null;
+  /** @type {any} */ var h = { White: tags.White || '', Black: tags.Black || '', Event: tags.Event || '', Date: /^\d{4}\.\?\?\.\?\?$/.test(tags.Date || '') ? tags.Date : '????.??.??', Result: '*' };
+  if (tags.Site) h.Site = tags.Site;
+  return h;
 }
 
 /**
@@ -87,7 +111,7 @@ export function gameItemFrom(g, source, fp) {
   if (gl.lead && mm[0].lead) doubt += mm[0].lead.unsure || 0;
   if (doubt) how += ' Ходов под вопросом: ' + doubt + ' (проверьте на экране проверки скана).';
   var it = {
-    id: gameIdOf(first), type: 'game', title: gameTitle(m), startFen: l0.fen, text: text, autoText: text,
+    id: gameIdOf(first), type: 'game', title: gameTitle(m, tagsOf(m)), startFen: l0.fen, text: text, autoText: text,
     plies: l0.sans.length, result: '', err: null, warn: 0,
     keys: keys,
     note: (unchecked ? 'Распознано автоматически, не всё проверено. ' : '') + how,
@@ -95,6 +119,7 @@ export function gameItemFrom(g, source, fp) {
     section: 'Стр. ' + (first.page + 1), srcPage: first.page + 1, num: first.index + 1,
     source: source + ', ' + pagesLabel(m)
   };
+  var hd = headersOf(tagsOf(m)); if (hd) /** @type {any} */ (it).headers = hd;
   /** @type {any} */ (it).autoTitle = it.title;
   if (fp) /** @type {any} */ (it).fp = fp;
   return it;
@@ -134,7 +159,7 @@ export function gameItemFromText(g, source, fp) {
     'Диаграмм найдено в ходах: ' + tg.found + ' из ' + tg.total + '.' +
     (tg.unsure ? ' Ходов под вопросом: ' + tg.unsure + ' (отмечены «?», проверьте).' : '');
   var it = {
-    id: gameIdOf(first), type: 'game', title: gameTitle(m), startFen: l0.fen, text: l0.text, autoText: l0.text,
+    id: gameIdOf(first), type: 'game', title: gameTitle(m, tg.tags || tagsOf(m)), startFen: l0.fen, text: l0.text, autoText: l0.text,
     plies: l0.ti.length, result: '', err: null, warn: 0,
     keys: keys, doubt: doubt,
     note: (unchecked ? 'Распознано автоматически, не всё проверено. ' : '') + how,
@@ -142,6 +167,7 @@ export function gameItemFromText(g, source, fp) {
     section: 'Стр. ' + (first.page + 1), srcPage: first.page + 1, num: first.index + 1,
     source: source + ', ' + pagesLabel(m)
   };
+  var hd = headersOf(tg.tags || tagsOf(m)); if (hd) /** @type {any} */ (it).headers = hd;
   /** @type {any} */ (it).autoTitle = it.title;
   if (fp) /** @type {any} */ (it).fp = fp;
   return it;

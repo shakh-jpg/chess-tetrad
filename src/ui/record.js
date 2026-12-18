@@ -50,7 +50,11 @@ export function normalizeHeaders(h, now) {
   if (!/^(\d{4}|\?{4})\.(\d{2}|\?{2})\.(\d{2}|\?{2})$/.test(date)) date = pgnDate(now);
   var res = clip(h.Result, 7).replace('½-½', '1/2-1/2');
   if (RESULTS.indexOf(res) < 0) res = '*';
-  return { White: clip(h.White, 60), Black: clip(h.Black, 60), Event: clip(h.Event, 80), Date: date, Result: res };
+  var out = { White: clip(h.White, 60), Black: clip(h.Black, 60), Event: clip(h.Event, 80), Date: date, Result: res };
+  // the place of a game read from a book scan (scan/to-items.js); recorded games have none
+  var site = clip(/** @type {any} */ (h).Site, 60);
+  if (site) /** @type {any} */ (out).Site = site;
+  return out;
 }
 
 /** @param {string} r */

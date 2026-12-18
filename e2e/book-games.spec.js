@@ -279,6 +279,51 @@ test('game read from the text first: review screen on a phone', async ({ page })
   expect(errors).toEqual([]);
 });
 
+// The game's header in the book (E1-2): «Player – Player / place year» gives the players, place and
+// year of the saved game; a reference to another game in the author's text does not split it.
+// Made-up names and a typed Ruy Lopez.
+test('game header: players, place and year reach the saved game, a reference in the text does not split it', async ({ page }) => {
+  const errors = await openApp(page);
+  const A2 = 'r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4';
+  const B2 = 'r1bq1rk1/2p1bppp/p1np1n2/1p2p3/4P3/1BP2N2/PP1P1PPP/RNBQR1K1 w - - 1 9';
+  const pdf = imagePdf([0, 1].map(pageGray));
+  const name = 'Синтетическая книга с заголовком.pdf', fp = name + '|' + pdf.length;
+  const head = 'ⓗ{White=Ivan%20Sokol&Black=Pyotr%20Gorn&Site=Lindau&Date=1931.%3F%3F.%3F%3F}';
+  const ref = 'ⓗ{White=Ilya%20Brod&Black=Oleg%20Vint}';
+  const texts = [head + ' 1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ⓓ0 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6', ref + ' 8. c3 O-O ⓓ0 9. h3 Na5 10. Bc2 c5 1-0'];
+  const state = { fingerprint: fp, name, pages: 2, done: [0, 1], updated: Date.now(), results: [res(0, 0, A2), res(1, 0, B2)] };
+  await page.evaluate(([st, tx]) => new Promise((ok, bad) => {
+    const rq = indexedDB.open('shakhmatnaya-tetrad-scan', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('books', { keyPath: 'id' });
+    rq.onerror = () => bad(rq.error);
+    rq.onsuccess = () => {
+      const t = rq.result.transaction('books', 'readwrite'), s = t.objectStore('books');
+      s.put({ id: 'job:' + st.fingerprint, state: st });
+      tx.forEach((text, p) => s.put({ id: 'txt:' + st.fingerprint + ':' + p, text }));
+      t.oncomplete = () => { rq.result.close(); ok(); };
+    };
+  }), [state, texts]);
+  await tap(page, '#btn-import');
+  await page.locator('#imp-file').setInputFiles({ name, mimeType: 'application/pdf', buffer: pdf });
+  await page.locator('#imp-scan').click();
+  await page.locator('#sc-review').click();
+  const box = page.locator('#sr-game');
+  await expect(box.locator('.sr-rd')).toBeVisible({ timeout: 30000 });
+  await expect(box.locator('.sr-g-pl')).toHaveText('Ivan Sokol — Pyotr Gorn, Lindau 1931');
+  await expect(box).toContainText('стр. 1–2');
+  await expect(box).not.toContainText('Ilya Brod');
+  await box.locator('[data-g=merge]').click();
+  await expect(box).toContainText('Одна партия');
+  for (let i = 0; i < 2; i++) {
+    await page.locator('#sr-ok').click();
+    await expect(page.locator('#sr-count')).toContainText('подтверждено: ' + (i + 1));
+  }
+  await page.locator('.sr-act [data-close]').click();
+  await goSection(page, 'tetrad');
+  await expect(page.locator('#items .item', { hasText: 'Ivan Sokol — Pyotr Gorn, Lindau 1931 · стр. 1–2' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 // The better of two readings per game (scan/best-of.js): here the page text read for the text
 // first is spoiled in the middle of the game, the older reading of the same pages (for the
 // diagram links) is clean — the links win; the coach can take the other reading and back.

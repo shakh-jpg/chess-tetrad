@@ -38,6 +38,7 @@ import { movesHTML } from './moves-view.js';
 import { pathNode } from '../core/key-lines.js';
 import { readingUnits, linksMayWin, decide, applyPicks, unitOf, hasOther, pickOther, linksSnapshot, keepBetterLinks } from '../scan/best-of.js';
 import { readLinks } from '../scan/links-run.js';
+import { tagsOf, tagsLabel } from '../scan/to-items.js';
 
 var FILTERS = [['todo', 'Не проверенные'], ['bad', 'С ошибками'], ['done', 'Подтверждённые'], ['skipped', 'Пропущенные'], ['games', 'Партии'], ['all', 'Все']];
 
@@ -159,8 +160,9 @@ export function openScanReview(o) {
     var gs = scanGroups(R), g = r ? groupOf(gs, r.id) : null, html = '';
     if (g && g.text) html = textGameHTML(g, r);
     else if (g) {
+      html = playersHTML(g);
       var k = g.members.indexOf(r), n = g.members.length, where = countLabel(n, 'позиция', 'позиции', 'позиций') + ', ' + pagesLabel(g.members);
-      html = (g.merged
+      html += (g.merged
         ? '<p class="sr-g-t"><b>Одна партия:</b> ' + where + '. Эта диаграмма — позиция ' + (k + 1) + ' из ' + n + '.</p>'
         : '<p class="sr-g-t"><b>Похоже, это одна партия:</b> ' + where + '. Объединить?</p>' +
           '<p class="hint-note">В книге будет одна запись «Партия» с этими позициями по порядку, вместо отдельных задач.</p>') +
@@ -186,6 +188,12 @@ export function openScanReview(o) {
     if (g && !g.text) readMovesSoon(g);
   }
 
+  // the players, place and year from the game's header in the book (they go into the saved game)
+  function playersHTML(g) {
+    var who = tagsLabel(tagsOf(g.members));
+    return who ? '<p class="sr-g-pl"><b>' + esc(who) + '</b></p>' : '';
+  }
+
   // ---------- a game read from the text (main line, variations, diagrams as checkpoints)
   function textProgress() {
     var p = V.textProgress, c = V.compare;
@@ -195,10 +203,10 @@ export function openScanReview(o) {
   function textGameHTML(g, r) {
     var t = g.text, m = g.members, k = m.indexOf(r), n = m.length;
     var where = countLabel(n, 'диаграмма', 'диаграммы', 'диаграмм') + ', ' + pagesLabel(m);
-    var head = g.merged
+    var head = playersHTML(g) + (g.merged
       ? '<p class="sr-g-t"><b>Одна партия:</b> ' + where + '. Эта диаграмма — позиция ' + (k + 1) + ' из ' + n + '.</p>'
       : '<p class="sr-g-t"><b>Партия из текста книги:</b> ' + where + '. Объединить?</p>' +
-        '<p class="hint-note">В книге будет одна запись «Партия» со всеми ходами и вариантами, диаграммы отмечены «◆».</p>';
+        '<p class="hint-note">В книге будет одна запись «Партия» со всеми ходами и вариантами, диаграммы отмечены «◆».</p>');
     var sum = '<p>' + (t.start === 'start' ? 'С первого хода' : 'С диаграммы на стр. ' + (m[0].page + 1)) + ': ходов ' + t.main +
       (t.vars ? ', в вариантах ещё ' + t.vars : '') + '. Диаграмм в ходах: <span class="' + (t.found === t.total ? 'ok' : 'bad') + '">' + t.found + ' из ' + t.total + '</span>.' +
       (t.unsure ? ' Под вопросом: ' + t.unsure + ' (отмечены «?»).' : '') + (t.timedOut ? ' Текст длинный — дочитано не всё.' : '') + '</p>';
