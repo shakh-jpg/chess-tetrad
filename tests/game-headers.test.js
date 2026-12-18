@@ -25,6 +25,9 @@ describe('headerTags: players, place and year of a header block', function () {
     expect(headerTags(['Тимур Соколов —', 'Остап Горный', 'Кубок Северных озёр,', 'Нижнеозёрск 1968']))
       .toEqual({ White: 'Тимур Соколов', Black: 'Остап Горный', Event: 'Кубок Северных озёр', Site: 'Нижнеозёрск', Date: '1968.??.??' });
   });
+  it('the round in parentheses is not part of the place', function () {
+    expect(headerTags(['Ivan Sokol –', 'Pyotr Gorn', 'Lindau (3) 1931'])).toEqual({ White: 'Ivan Sokol', Black: 'Pyotr Gorn', Site: 'Lindau', Date: '1931.??.??' });
+  });
   it('a hyphenated place is not a pair of players', function () {
     expect(headerTags(['Сан-Озёрск 1950'])).toEqual({});
   });
@@ -64,7 +67,7 @@ describe('structureMarks: a header is set apart from the text', function () {
     lineOf('ends here.', 100, 200),
     lineOf('Ivan Sokol —', 380, 300),
     lineOf('Pyotr Gorn', 390, 350),
-    lineOf('Lindau 1931', 390, 400),
+    lineOf('Lindau (3) 1931', 390, 400),
     fullLine('the game began quietly and then White', 500, 160),
     fullLine('played well, as in the game Ilya Brod – Oleg Vint,', 550),
     fullLine('Ostrov 1925, where the knight went to f5', 600),

@@ -120,7 +120,8 @@ export function headerTags(lines) {
   var y = YEAR_RE.exec(rest);
   if (y) {
     out.Date = y[2] + '.??.??';
-    var before = rest.slice(0, y.index + y[1].length).replace(/[\s,.(]+$/, '').trim();
+    // «Город (3) 1971»: the round in parentheses is not part of the place
+    var before = rest.slice(0, y.index + y[1].length).replace(/[\s,.(]+$/, '').replace(/\s*\(\s*\d{1,2}\s*\)$/, '').trim();
     // «Кубок озёр, Нижнеозёрск»: the event, then the place (the last part before the year)
     var parts = before.split(/,\s*/).map(clean).filter(Boolean);
     if (parts.length) out.Site = parts.pop();
@@ -184,15 +185,15 @@ export function structureMarks(words, opts) {
     var spaceAbove = !pv || (g.pitch > 0 && ln.y0 - pv.y0 > 1.45 * g.pitch);
     return centred || (short && spaceAbove) || !pv;
   }
-  /** @param {number} i */
-  function headish(i) { var ln = lines[i]; return !ln.moves && ln.ws.length <= 10 && !/[()]/.test(ln.text); }
+  /** A short line without moves; parentheses only below the first line («Город (3) 1971»). @param {number} i @param {boolean} [below] */
+  function headish(i, below) { var ln = lines[i]; return !ln.moves && ln.ws.length <= 10 && (below || !/[()]/.test(ln.text)); }
   for (var i = 0; i < lines.length; i++) {
     if (!headish(i) || !setApart(i)) continue;
     // the block: the next short lines of the same column, close below, set apart too (centred or short)
     var block = [i];
     for (var j = i + 1; j < lines.length && block.length < 5; j++) {
       var a = lines[j - 1], c = lines[j], g = geo[c.col];
-      if (c.col !== a.col || !headish(j) || (g.pitch > 0 && c.y0 - a.y0 > 1.6 * g.pitch)) break;
+      if (c.col !== a.col || !headish(j, true) || (g.pitch > 0 && c.y0 - a.y0 > 1.6 * g.pitch)) break;
       // centred (a little space on both sides; a paragraph line touches the right margin)
       var w = Math.max(1, g.r - g.l);
       if (!(c.x0 - g.l > 0.03 * w && g.r - c.x1 > 0.03 * w)) break;
