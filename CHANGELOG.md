@@ -7,6 +7,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- Scanned books, lost half-moves: when the OCR dropped one or two half-moves of a game, the reading makes
+  them up by the rules where the next word does not read (or the move number shows the gap) and the words
+  after it read again, steered toward the next diagram. A made-up move is always «под вопросом»; it is kept
+  only if the next three words read as moves or the next diagram is reached (then the moves up to it are
+  confirmed), never more than two made-up half-moves at a time; three lost half-moves still break the line.
 - Scanned books, game headers: a header «Player – Player / place year» (centred or set apart, also over two
   lines with an event line) starts a game and gives the saved game its PGN tags White, Black, Site, Date (year),
   Event; the review screen shows the players, the game's title starts with them. A reference to another game
