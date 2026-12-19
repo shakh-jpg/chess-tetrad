@@ -283,15 +283,32 @@ function lostPlies(fen, c, nextTok, plies, maxD, cap, goal) {
     if (cd.length) out.push({ sans: sans, fen: f, d: cd[0].d, ahead: false, san: cd[0].san });
   };
   // the squares the word goes to (as scan/segment.js candidates reads them): a cheap filter first
-  var sqs = /** @type {Object<string, boolean>|null} */ ({});
-  c.vars.forEach(function (v) { var m = v.match(/[a-h][1-8]/g); if (!m) sqs = null; else if (sqs) sqs[m[m.length - 1]] = true; });
+  // (read closely, the piece too: «N» a knight, a file letter a pawn, «*» an unreadable sign)
+  var byPiece = maxD < 1, sqs = /** @type {Object<string, boolean>|null} */ ({});
+  c.vars.forEach(function (v) {
+    var m = v.match(/[a-h][1-8]/g);
+    if (!m) { sqs = null; return; }
+    var pc = /^[KQRBN]/.test(v) ? v[0].toLowerCase() : /^[a-h]/.test(v) ? 'p' : '*';
+    // long notation («Ng1-f3», «e2-e4»): the square it comes from too
+    var fr = /^[KQRBN*]?([a-h][1-8])[-:x][a-h][1-8]/.exec(v);
+    if (sqs) sqs[(byPiece ? pc + (fr ? fr[1] : '') : '') + m[m.length - 1]] = true;
+  });
   var sq = (/[x:]([a-h][1-8])/.exec(c.vars.join(' ')) || [])[1] || '';
   lostBoard.load(fen);
-  /** @type {{ from: string, to: string, promotion?: string }[][]} */ var seqs = /** @type {any} */ (lostBoard).lost_raw(plies, sqs, sq);
+  /** @type {{ moves: { from: string, to: string, promotion?: string }[], fen: string }[]} */
+  var seqs = /** @type {any} */ (lostBoard).lost_raw(plies, sqs, sq, byPiece);
+  // a capped search checks only the sequences closest to the next diagram
+  if (cap < Infinity && seqs.length > 3 * cap) {
+    if (goal) {
+      seqs.forEach(function (x) { /** @type {any} */ (x).gd = placementDiff(x.fen, goal); });
+      seqs.sort(function (x, y) { return /** @type {any} */ (x).gd - /** @type {any} */ (y).gd; });
+    }
+    seqs = seqs.slice(0, 3 * cap);
+  }
   seqs.forEach(function (seq) {
     var f = fen, sans = [];
-    for (var i = 0; i < seq.length; i++) {
-      var m = seq[i], lm = legal(f).find(function (x) { return x.from === m.from && x.to === m.to && (!x.promotion || x.promotion === m.promotion); });
+    for (var i = 0; i < seq.moves.length; i++) {
+      var m = seq.moves[i], lm = legal(f).find(function (x) { return x.from === m.from && x.to === m.to && (!x.promotion || x.promotion === m.promotion); });
       var nf = lm ? play(f, lm.san) : null;
       if (!lm || !nf) return;
       sans.push(lm.san); f = nf;
@@ -383,7 +400,7 @@ export function readMain(cls, from, hi, starts, num, opts) {
     var readCost = paren ? P.parenRead : c.flag === 'v' ? P.varRead : 0;
     // a main-line word: skipping it fails the trial of made-up plies
     var mainWord = c.kind === 'move' && !paren && c.flag !== 'v';
-    var repaired = 0, tried = 0;
+    var repaired = 0, tried = 0, triedNew = 0;
     // the previous and the next move word (a reading in step read the previous one)
     var prevMv = -1, prevMv2 = -1, nextTok = null;
     for (var pj = t - 1; pj >= from; pj--) if (cls[pj].kind === 'move' || cls[pj].kind === 'junk') { if (prevMv < 0) prevMv = pj; else { prevMv2 = pj; break; } }
@@ -429,26 +446,28 @@ export function readMain(cls, from, hi, starts, num, opts) {
     /** @type {{ b: State, ahead: boolean, gd: number }[]} */ var pool = [];
     for (var si = 0; si < states.length; si++) {
       var s = states[si];
-      // a reading is in step when it read the last word or the one before (a stray word skipped)
-      var canRepair = s.repairs < P.maxRepairs + Math.floor((s.n - s.repBase) / 6) && (s.last >= t - 6 || s.last === prevMv || s.last === prevMv2) && repaired < B && !paren;
+      // a reading that read about as many words as any is in step when it read the last word or the
+      // one before (a stray word skipped), however far back in the text that was
+      var high = s.used >= mostUsed - 2;
+      var canRepair = s.repairs < P.maxRepairs + Math.floor((s.n - s.repBase) / 6) && (s.last >= t - 6 || (high && (s.last === prevMv || s.last === prevMv2))) && repaired < B && !paren;
       /** @type {State[]} */ var bases = [s];
       // lost plies: the best readings and the ones in step with the words (a reading the beam ranks
       // low may be the one that read every word so far)
-      if (canRepair && c.kind === 'move' && tried < P.insStates && (si < 8 || s.last === prevMv)) {
+      if (canRepair && c.kind === 'move' && tried < P.insStates && (si < 8 || (high && s.last === prevMv))) {
         var reads = candidates(s.fen, c.vars, 0.5).length > 0;
         var k = lostCount(s, c, reads), gap1 = k === 1 && !!c.num && !!s.mn;
         // at most 2 made-up plies on trial at a time (two gaps of one ply each, or one of two)
         if ((s.insRun || 0) + k > 2) k = 0;
-        // beyond the old one-ply number gap: only a reading in step with the words that read about
-        // as many as any, not far behind the best, and without a number gap only on the main line
-        if (k && !gap1 && !(s.used >= mostUsed - 2 && s.last === prevMv && s.cost <= states[0].cost + P.insMargin && (c.num && s.mn || c.flag !== 'v'))) k = 0;
+        // beyond the old one-ply number gap: one reading per word, in step with the words, that read
+        // about as many as any, not far behind the best, and without a number gap only on the main line
+        if (k && !gap1 && !(!triedNew && high && s.last === prevMv && s.cost <= states[0].cost + P.insMargin && (c.num && s.mn || c.flag !== 'v'))) k = 0;
         // … and only where no reading in step reads the word (a clean text never makes plies up)
         if (k && !gap1) {
           if (stepReads < 0) stepReads = states.some(function (x) { return x.last === prevMv && candidates(x.fen, c.vars, 0.5).length > 0; }) ? 1 : 0;
           if (stepReads) k = 0;
         }
         if (k) {
-          tried++; repaired++;
+          tried++; repaired++; if (!gap1) triedNew++;
           var found = lostPlies(s.fen, c, nextTok, k, gap1 ? 1 : 0.5, gap1 ? Infinity : P.insKeep, ahead[t] || '');
           if (gap1) found.forEach(function (x) { bases.push(madeUp(s, x)); });
           else found.forEach(function (x) { pool.push({ b: madeUp(/** @type {State} */ (s), x), ahead: x.ahead, gd: x.gd || 0 }); });

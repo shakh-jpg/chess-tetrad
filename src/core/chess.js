@@ -1303,34 +1303,42 @@ var Chess = function(fen) {
       return false
     },
     /* Added for this app (scan/book-text.js, lost plies): the sequences of `plies` (1 or 2) legal
-     * moves after which the side to move then can reach one of the squares `sqs` (null: any). Two
-     * plies: the first move must let its own side reach them (the reply not counted), or the reply
+     * moves after which the side to move then can reach one of the squares `sqs` (null: any; with
+     * `byPiece` the keys are piece + square, «nf3», or with the square it comes from, «ng1f3»; «*» for
+     * any piece), each with the FEN it leads to. Two
+     * plies: the first move must let its own side reach them (not in reach before it; the reply not
+     * counted), or the reply
      * lands on `capSq`. A cheap filter by squares only, without SAN or FEN; the caller checks the rest.
      */
-    lost_raw: function(plies, sqs, capSq) {
+    lost_raw: function(plies, sqs, capSq, byPiece) {
       var us = turn, out = []
       function reaches() {
         var ms = generate_moves({ legal: true })
-        for (var k = 0; k < ms.length; k++) if (!sqs || sqs[algebraic(ms[k].to)]) return true
+        for (var k = 0; k < ms.length; k++) {
+          var to = algebraic(ms[k].to), fr = algebraic(ms[k].from), pc = ms[k].piece
+          if (!sqs || (byPiece ? sqs[pc + to] || sqs['*' + to] || sqs[pc + fr + to] || sqs['*' + fr + to] : sqs[to])) return true
+        }
         return false
       }
       function raw(m) { return { from: algebraic(m.from), to: algebraic(m.to), promotion: m.promotion } }
+      // already in reach before the first move: that move is not what makes the word possible
+      var before = plies === 2 && reaches()
       var first = generate_moves({ legal: true })
       for (var i = 0; i < first.length; i++) {
         var a = first[i]
         make_move(a)
-        if (plies === 1) { if (reaches()) out.push([raw(a)]) }
+        if (plies === 1) { if (reaches()) out.push({ moves: [raw(a)], fen: generate_fen() }) }
         else {
           var them = turn
           turn = us
-          var free = reaches()
+          var free = !before && reaches()
           turn = them
           var second = generate_moves({ legal: true })
           for (var j = 0; j < second.length; j++) {
             var b = second[j]
             if (!free && !(capSq && algebraic(b.to) === capSq)) continue
             make_move(b)
-            if (reaches()) out.push([raw(a), raw(b)])
+            if (reaches()) out.push({ moves: [raw(a), raw(b)], fen: generate_fen() })
             undo_move()
           }
         }
