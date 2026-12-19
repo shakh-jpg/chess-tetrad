@@ -1302,6 +1302,42 @@ var Chess = function(fen) {
       }
       return false
     },
+    /* Added for this app (scan/book-text.js, lost plies): the sequences of `plies` (1 or 2) legal
+     * moves after which the side to move then can reach one of the squares `sqs` (null: any). Two
+     * plies: the first move must let its own side reach them (the reply not counted), or the reply
+     * lands on `capSq`. A cheap filter by squares only, without SAN or FEN; the caller checks the rest.
+     */
+    lost_raw: function(plies, sqs, capSq) {
+      var us = turn, out = []
+      function reaches() {
+        var ms = generate_moves({ legal: true })
+        for (var k = 0; k < ms.length; k++) if (!sqs || sqs[algebraic(ms[k].to)]) return true
+        return false
+      }
+      function raw(m) { return { from: algebraic(m.from), to: algebraic(m.to), promotion: m.promotion } }
+      var first = generate_moves({ legal: true })
+      for (var i = 0; i < first.length; i++) {
+        var a = first[i]
+        make_move(a)
+        if (plies === 1) { if (reaches()) out.push([raw(a)]) }
+        else {
+          var them = turn
+          turn = us
+          var free = reaches()
+          turn = them
+          var second = generate_moves({ legal: true })
+          for (var j = 0; j < second.length; j++) {
+            var b = second[j]
+            if (!free && !(capSq && algebraic(b.to) === capSq)) continue
+            make_move(b)
+            if (reaches()) out.push([raw(a), raw(b)])
+            undo_move()
+          }
+        }
+        undo_move()
+      }
+      return out
+    },
 
     moves: function(options) {
       /* The internal representation of a chess move is in 0x88 format, and

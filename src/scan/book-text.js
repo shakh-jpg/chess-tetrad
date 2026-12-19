@@ -35,6 +35,10 @@ export var P = {
   varRead: 0.6, parenRead: 2, numCost: 1, dotsCost: 0.25,
   miss: 3, missVar: 0, resync: 2.5, resyncVar: 3.5, pend: 2,
   insCost: 1.5, maxRepairs: 3, usedBonus: 0.2, ambig: 0.75, steer: 0.1,
+  // lost plies: made-up half-moves are kept only if the next insProbe words read as moves (or a
+  // diagram is reached) without a main-line word skipped; insStates readings tried per word, at most
+  // insKeep made-up sequences per reading; a diagram reached pays back insRefund of their cost
+  insProbe: 3, insStates: 3, insKeep: 6, insMargin: 6, insRefund: 1,
   doubtWindow: 8, minGameNum: 6, varBeam: 6, msPerGame: 8000, debug: false,
   // a bare «1.» (no header) cuts a game also in a book with game headers
   bareCut: false
@@ -248,8 +252,82 @@ function inVariation(cls, at) {
 
 /**
  * @typedef {{ fen: string, cost: number, tail: Chain|null, n: number, mn: number, repairs: number, repBase: number,
- *   last: number, used: number, amb: Object<number, boolean>|null, pend: any, hits: any[], misses: any[], diff?: number, skipM?: boolean }} State
+ *   last: number, used: number, amb: Object<number, boolean>|null, pend: any, hits: any[], misses: any[], diff?: number, skipM?: boolean,
+ *   probe?: number, insRun?: number, insPaid?: number, dead?: boolean }} State
+ *   probe: words still to read before the plies made up last are trusted (0: nothing on trial);
+ *   insRun: plies made up and still on trial; insPaid: their cost since the last diagram reached;
+ *   dead: a reading whose made-up plies failed their trial
  */
+
+var lostBoard = new Chess();
+/** @type {Map<string, { sans: string[], fen: string, d: number, ahead: boolean, san: string, gd?: number }[]>} */
+var lostCache = new Map();
+
+/**
+ * Plies the OCR lost before a word: sequences of `plies` (1 or 2) legal moves from `fen` after which
+ * the word reads as a move (distance <= maxD). Two plies: the word's own side moved first and the
+ * other side answered — the first move must make the word possible (or the answer lands on the
+ * square the word captures on).
+ * @param {string} fen @param {Tok} c @param {Tok|null} nextTok the next move word (lookahead) @param {number} plies @param {number} maxD
+ * @param {number} cap at most this many (the old number gap keeps them all)
+ * @param {string} goal the placement of the next diagram ('' none): the sequences closer to it first
+ */
+function lostPlies(fen, c, nextTok, plies, maxD, cap, goal) {
+  var key = fen + '|' + c.vars.join(',') + '|' + (nextTok ? nextTok.vars.join(',') : '') + '|' + plies + '|' + maxD + '|' + cap + '|' + goal;
+  var hit = lostCache.get(key);
+  if (hit) return hit;
+  /** @type {{ sans: string[], fen: string, d: number, ahead: boolean, san: string, gd?: number }[]} */ var out = [];
+  /** @param {string[]} sans @param {string} f */
+  var tryWord = function (sans, f) {
+    var cd = candidates(f, c.vars, maxD);
+    if (cd.length) out.push({ sans: sans, fen: f, d: cd[0].d, ahead: false, san: cd[0].san });
+  };
+  // the squares the word goes to (as scan/segment.js candidates reads them): a cheap filter first
+  var sqs = /** @type {Object<string, boolean>|null} */ ({});
+  c.vars.forEach(function (v) { var m = v.match(/[a-h][1-8]/g); if (!m) sqs = null; else if (sqs) sqs[m[m.length - 1]] = true; });
+  var sq = (/[x:]([a-h][1-8])/.exec(c.vars.join(' ')) || [])[1] || '';
+  lostBoard.load(fen);
+  /** @type {{ from: string, to: string, promotion?: string }[][]} */ var seqs = /** @type {any} */ (lostBoard).lost_raw(plies, sqs, sq);
+  seqs.forEach(function (seq) {
+    var f = fen, sans = [];
+    for (var i = 0; i < seq.length; i++) {
+      var m = seq[i], lm = legal(f).find(function (x) { return x.from === m.from && x.to === m.to && (!x.promotion || x.promotion === m.promotion); });
+      var nf = lm ? play(f, lm.san) : null;
+      if (!lm || !nf) return;
+      sans.push(lm.san); f = nf;
+    }
+    tryWord(sans, f);
+  });
+  // a capped search: the ones after which the next word reads too first, then the closest to the next diagram
+  if (cap < Infinity) {
+    var nt = nextTok;
+    out.forEach(function (x) { var after = play(x.fen, x.san); x.ahead = !!after && !!nt && candidates(after, nt.vars, 0.5).length > 0; x.gd = goal && after ? placementDiff(after, goal) : 0; });
+    out.sort(function (x, y) { return (x.ahead === y.ahead ? 0 : x.ahead ? -1 : 1) || x.gd - y.gd || x.d - y.d; });
+    out = out.slice(0, cap);
+  }
+  if (lostCache.size > 2000) lostCache.clear();
+  lostCache.set(key, out);
+  return out;
+}
+
+/**
+ * How many plies the OCR lost before word c for reading s (0: none to look for). The move number
+ * printed with the word says it when the line knows its number; a word without a number is a black
+ * move (a white move lost its number with it). Only a word that does not read is looked at, except
+ * the old number gap of one ply («7.Bg5 8.f3»: a black move lost; «7...Bb7 8...h6»: a white one).
+ * @param {State} s @param {Tok} c @param {boolean} reads
+ */
+function lostCount(s, c, reads) {
+  var turn = s.fen.split(' ')[1];
+  if (c.num && s.mn) {
+    if ((turn === 'b' && !c.dots && c.num === s.mn + 1) || (turn === 'w' && c.dots && c.num === s.mn)) return 1;
+    if (!reads && ((turn === 'w' && !c.dots && c.num === s.mn + 1) || (turn === 'b' && c.dots && c.num === s.mn + 1))) return 2;
+    return 0;
+  }
+  if (reads) return 0;
+  var mover = c.num ? (c.dots ? 'b' : 'w') : 'b';
+  return mover === turn ? 2 : 1;
+}
 
 /** @param {Chain|null} tail @returns {Mv[]} */
 function listOf(tail) { var out = []; for (var x = tail; x; x = x.prev) out.push(x.m); return out.reverse(); }
@@ -293,6 +371,7 @@ export function readMain(cls, from, hi, starts, num, opts) {
     /** @type {Map<string, State>} */ var next = new Map();
     var keep = function (/** @type {State} */ s) {
       var key = s.fen.split(' ').slice(0, 2).join(' ') + (s.pend ? '|' + s.pend.d.id : '');
+      if (s.dead) return;
       var old = next.get(key);
       if (!old) { next.set(key, s); return; }
       var win = s.cost < old.cost ? s : old, lose = win === s ? old : s;
@@ -302,54 +381,102 @@ export function readMain(cls, from, hi, starts, num, opts) {
     var paren = c.depth > 0;
     var skip = (paren ? P.parenSkip : P.skip[c.flag]) * (c.kind === 'junk' ? P.junkSkip : 1);
     var readCost = paren ? P.parenRead : c.flag === 'v' ? P.varRead : 0;
-    var repaired = 0;
-    for (var si = 0; si < states.length; si++) {
-      var s = states[si], turn = s.fen.split(' ')[1];
-      var canRepair = s.repairs < P.maxRepairs + Math.floor((s.n - s.repBase) / 6) && s.last >= t - 6 && repaired < B && !paren;
-      var gap = canRepair && si < 8 && s.mn && c.num &&
-        ((turn === 'b' && !c.dots && c.num === s.mn + 1) || (turn === 'w' && c.dots && c.num === s.mn));
-      /** @type {State[]} */ var bases = [s];
-      if (gap) {
+    // a main-line word: skipping it fails the trial of made-up plies
+    var mainWord = c.kind === 'move' && !paren && c.flag !== 'v';
+    var repaired = 0, tried = 0;
+    // the previous and the next move word (a reading in step read the previous one)
+    var prevMv = -1, prevMv2 = -1, nextTok = null;
+    for (var pj = t - 1; pj >= from; pj--) if (cls[pj].kind === 'move' || cls[pj].kind === 'junk') { if (prevMv < 0) prevMv = pj; else { prevMv2 = pj; break; } }
+    for (var nj = t + 1; nj < hi && nj <= t + 6; nj++) if (cls[nj].kind === 'move') { nextTok = cls[nj]; break; }
+    var mostUsed = states.reduce(function (m, x) { return Math.max(m, x.used); }, 0), stepReads = -1;
+    /** One reading of this word from b (first: b is a reading of the beam, not made-up plies). @param {State} b @param {boolean} first @param {boolean} canRepair */
+    var readFrom = function (b, first, canRepair) {
+      var bt = b.fen.split(' ')[1];
+      // made-up plies are there for this word: not skipped right after them, nor a main-line word on trial
+      if (first && !(b.probe && mainWord)) keep(Object.assign({}, b, { cost: b.cost + skip, diff: undefined, skipM: b.skipM || (c.kind === 'move' && !paren && c.flag !== 'v') }));
+      var cands = c.kind === 'move' ? candidates(b.fen, c.vars, 1) : [];
+      cands.forEach(function (cd, ci) {
+        var fi2 = play(b.fen, cd.san);
+        if (!fi2) return;
+        var cost = (cd.d <= 0.5 ? cd.d / 2 : cd.d) + readCost + numCost(b, c, bt);
+        /** @type {Mv} */ var mv = { san: cd.san, ti: t, how: cd.d === 0 ? 'exact' : 'close', tok: c.t, d: cd.d, odd: paren || c.flag === 'v' || !!b.skipM, skip: !!b.skipM,
+          near: cands.filter(function (x, xi) { return xi !== ci && x.d <= 0.5; }).length };
+        if (cands.length > 1) mv.alts = cands.filter(function (x, xi) { return xi !== ci; }).slice(0, 3).map(function (x) { return x.san; });
+        var r = advance(b, mv, fi2, bt, cost, c);
+        if (r.probe && cd.d <= 0.5 && !--r.probe) r.insRun = 0;
+        keep(r);
+      });
+      if (first && !cands.length && canRepair && !b.probe && !(c.num && c.dots !== (bt === 'b'))) {
         repaired++;
-        legal(s.fen).forEach(function (m) {
-          var fi = play(s.fen, m.san);
-          if (fi) bases.push(Object.assign(advance(s, { san: m.san, ti: -1, how: 'ins' }, fi, turn, P.insCost, null), { repairs: s.repairs + 1, last: t }));
+        var subs = c.kind === 'move' ? candidates(b.fen, c.vars, 2.5).filter(function (x) { return x.d > 1; }).slice(0, 6)
+          : candidates(b.fen, c.raw, 2.5).slice(0, 6).map(function (x) { return { san: x.san, d: Math.max(x.d, 1.5) }; });
+        subs.forEach(function (cd) {
+          var fi3 = play(b.fen, cd.san);
+          if (fi3) keep(Object.assign(advance(b, { san: cd.san, ti: t, how: 'sub', tok: c.t, d: cd.d, alts: subs.filter(function (x) { return x !== cd; }).slice(0, 3).map(function (x) { return x.san; }) }, fi3, bt, cd.d + numCost(b, c, bt), c), { repairs: b.repairs + 1 }));
         });
       }
-      for (var bi = 0; bi < bases.length; bi++) {
-        var b = bases[bi], bt = b.fen.split(' ')[1];
-        keep(Object.assign({}, b, { cost: b.cost + skip, diff: undefined, skipM: b.skipM || (c.kind === 'move' && !paren && c.flag !== 'v') }));
-        var cands = c.kind === 'move' ? candidates(b.fen, c.vars, 1) : [];
-        cands.forEach(function (cd, ci) {
-          var fi2 = play(b.fen, cd.san);
-          if (!fi2) return;
-          var cost = (cd.d <= 0.5 ? cd.d / 2 : cd.d) + readCost + numCost(b, c, bt);
-          /** @type {Mv} */ var mv = { san: cd.san, ti: t, how: cd.d === 0 ? 'exact' : 'close', tok: c.t, d: cd.d, odd: paren || c.flag === 'v' || !!b.skipM, skip: !!b.skipM,
-            near: cands.filter(function (x, xi) { return xi !== ci && x.d <= 0.5; }).length };
-          if (cands.length > 1) mv.alts = cands.filter(function (x, xi) { return xi !== ci; }).slice(0, 3).map(function (x) { return x.san; });
-          keep(advance(b, mv, fi2, bt, cost, c));
-        });
-        if (bi === 0 && !cands.length && canRepair && !(c.num && c.dots !== (bt === 'b'))) {
-          repaired++;
-          var subs = c.kind === 'move' ? candidates(b.fen, c.vars, 2.5).filter(function (x) { return x.d > 1; }).slice(0, 6)
-            : candidates(b.fen, c.raw, 2.5).slice(0, 6).map(function (x) { return { san: x.san, d: Math.max(x.d, 1.5) }; });
-          subs.forEach(function (cd) {
-            var fi3 = play(b.fen, cd.san);
-            if (fi3) keep(Object.assign(advance(b, { san: cd.san, ti: t, how: 'sub', tok: c.t, d: cd.d, alts: subs.filter(function (x) { return x !== cd; }).slice(0, 3).map(function (x) { return x.san; }) }, fi3, bt, cd.d + numCost(b, c, bt), c), { repairs: b.repairs + 1 }));
-          });
+    };
+    /** @param {State} s @param {{ sans: string[] }} x */
+    var madeUp = function (s, x) {
+      var b = s;
+      x.sans.forEach(function (san) {
+        var mover = b.fen.split(' ')[1], fi = /** @type {string} */ (play(b.fen, san));
+        b = advance(b, { san: san, ti: -1, how: 'ins' }, fi, mover, P.insCost, null);
+      });
+      return Object.assign(b, { repairs: s.repairs + 1, last: t, probe: P.insProbe, insRun: (s.insRun || 0) + x.sans.length, insPaid: (s.insPaid || 0) + P.insCost * x.sans.length });
+    };
+    // made-up plies beyond the old number gap, of all readings: only the best insKeep are read
+    /** @type {{ b: State, ahead: boolean, gd: number }[]} */ var pool = [];
+    for (var si = 0; si < states.length; si++) {
+      var s = states[si];
+      // a reading is in step when it read the last word or the one before (a stray word skipped)
+      var canRepair = s.repairs < P.maxRepairs + Math.floor((s.n - s.repBase) / 6) && (s.last >= t - 6 || s.last === prevMv || s.last === prevMv2) && repaired < B && !paren;
+      /** @type {State[]} */ var bases = [s];
+      // lost plies: the best readings and the ones in step with the words (a reading the beam ranks
+      // low may be the one that read every word so far)
+      if (canRepair && c.kind === 'move' && tried < P.insStates && (si < 8 || s.last === prevMv)) {
+        var reads = candidates(s.fen, c.vars, 0.5).length > 0;
+        var k = lostCount(s, c, reads), gap1 = k === 1 && !!c.num && !!s.mn;
+        // at most 2 made-up plies on trial at a time (two gaps of one ply each, or one of two)
+        if ((s.insRun || 0) + k > 2) k = 0;
+        // beyond the old one-ply number gap: only a reading in step with the words that read about
+        // as many as any, not far behind the best, and without a number gap only on the main line
+        if (k && !gap1 && !(s.used >= mostUsed - 2 && s.last === prevMv && s.cost <= states[0].cost + P.insMargin && (c.num && s.mn || c.flag !== 'v'))) k = 0;
+        // … and only where no reading in step reads the word (a clean text never makes plies up)
+        if (k && !gap1) {
+          if (stepReads < 0) stepReads = states.some(function (x) { return x.last === prevMv && candidates(x.fen, c.vars, 0.5).length > 0; }) ? 1 : 0;
+          if (stepReads) k = 0;
+        }
+        if (k) {
+          tried++; repaired++;
+          var found = lostPlies(s.fen, c, nextTok, k, gap1 ? 1 : 0.5, gap1 ? Infinity : P.insKeep, ahead[t] || '');
+          if (gap1) found.forEach(function (x) { bases.push(madeUp(s, x)); });
+          else found.forEach(function (x) { pool.push({ b: madeUp(/** @type {State} */ (s), x), ahead: x.ahead, gd: x.gd || 0 }); });
         }
       }
+      for (var bi = 0; bi < bases.length; bi++) readFrom(bases[bi], bi === 0, canRepair);
     }
+    // the closest to the next diagram first (then the cheapest)
+    pool.sort(function (x, y) { return (x.ahead === y.ahead ? 0 : x.ahead ? -1 : 1) || x.gd - y.gd || x.b.cost - y.b.cost; });
+    pool.slice(0, P.insKeep).forEach(function (x) { readFrom(x.b, false, false); });
     var all = Array.from(next.values());
     all.forEach(function (x) { rank(x, t); });
     all.sort(function (a, b) { return rank(a, t) - rank(b, t); });
     var top = all.slice(0, B), sync = all.slice(B).filter(function (x) { return x.last >= t - 2; })
       .sort(function (a, b) { return b.used - a.used || rank(a, t) - rank(b, t); }).slice(0, P.inSync);
-    states = top.concat(sync);
+    // readings in step with made-up plies no diagram has confirmed yet keep a few places of their own
+    // (they paid for the plies; a diagram reached pays it back)
+    var most = all.reduce(function (m, x) { return Math.max(m, x.used); }, 0);
+    var trial = all.slice(B).filter(function (x) { return x.insPaid && x.last >= t - 2 && x.used >= most - 2 && sync.indexOf(x) < 0; }).slice(0, P.insKeep);
+    states = top.concat(sync, trial);
     if (opts.trace) opts.trace(t, states);
   }
-  // pending checkpoints at the end of the game are misses
-  states = states.map(function (s) { return s.pend ? resolveMiss(s) : s; });
+  // pending checkpoints at the end of the game are misses; made-up plies still on trial are not
+  // trusted (another reading, if any, wins)
+  var ended = states.map(function (s) { return s.pend ? resolveMiss(s) : s; });
+  var trusted = ended.filter(function (s) { return !s.dead && !s.probe; });
+  states = trusted.length ? trusted : ended.filter(function (s) { return !s.dead; });
+  if (!states.length) states = ended;
   states.sort(function (a, b) { return (a.cost - P.usedBonus * a.used) - (b.cost - P.usedBonus * b.used); });
   var best = states[0];
   var rivals = states.filter(function (g) { return g !== best && g.cost - P.usedBonus * g.used <= best.cost - P.usedBonus * best.used + P.ambig; });
@@ -364,7 +491,8 @@ export function readMain(cls, from, hi, starts, num, opts) {
 /** The window of a missed diagram closes (its cost was paid at the mark). @param {State} s */
 function resolveMiss(s) {
   var p = s.pend;
-  return Object.assign({}, s, { pend: null, misses: s.misses.concat([{ d: p.d, at: p.at, n: s.n }]) });
+  // made-up plies on trial that miss the diagram fail it
+  return Object.assign({}, s, { pend: null, misses: s.misses.concat([{ d: p.d, at: p.at, n: s.n }]), dead: s.dead || !!s.probe });
 }
 
 /**
@@ -381,13 +509,17 @@ function checkpoint(states, cls, at) {
   if (v && !P.missVar) return states;
   var out = states.map(function (s) {
     if (s.pend) s = resolveMiss(s);
+    if (s.dead) return s;
     if (placement(s.fen) === want && sides.indexOf(s.fen.split(' ')[1]) >= 0) return hit(s, d, at);
     // the miss costs at once, the same for every reading; a hit in the next moves pays it back
     var cost = v ? P.missVar : P.miss;
     return Object.assign({}, s, { cost: s.cost + cost, diff: undefined, pend: { d: d, at: at, want: want, sides: sides, left: P.pend, v: v, refund: cost } });
   });
-  // the restart: from the cheapest reading so far
-  var best = out.reduce(function (a, b) { return a.cost - P.usedBonus * a.used <= b.cost - P.usedBonus * b.used ? a : b; });
+  var live = out.filter(function (s) { return !s.dead; });
+  out = live.length ? live : out.map(function (s) { return Object.assign({}, s, { dead: false, probe: 0, insRun: 0 }); });
+  // the restart: from the cheapest reading so far (not from plies made up on trial)
+  var calm = out.filter(function (s) { return !s.probe; });
+  var best = (calm.length ? calm : out).reduce(function (a, b) { return a.cost - P.usedBonus * a.used <= b.cost - P.usedBonus * b.used ? a : b; });
   sides.forEach(function (sd) {
     var fen = withSide(d.fen, sd);
     if (out.some(function (s) { return s.fen.split(' ').slice(0, 2).join(' ') === fen.split(' ').slice(0, 2).join(' ') && !s.pend; })) return;
@@ -401,7 +533,11 @@ function checkpoint(states, cls, at) {
 }
 
 /** @param {State} s @param {Diagram} d @param {number} at */
-function hit(s, d, at) { return Object.assign({}, s, { pend: null, hits: s.hits.concat([{ d: d, at: at, n: s.n }]), repairs: 0, repBase: s.n }); }
+function hit(s, d, at) {
+  // the diagram confirms the plies made up on the way: their cost is paid back
+  return Object.assign({}, s, { pend: null, hits: s.hits.concat([{ d: d, at: at, n: s.n }]), repairs: 0, repBase: s.n, probe: 0, insRun: 0,
+    cost: s.cost - P.insRefund * (s.insPaid || 0), insPaid: 0, diff: undefined });
+}
 
 /** Move number cost: a number in the text that disagrees with the line. @param {State} s @param {Tok} c @param {string} mover */
 function numCost(s, c, mover) {
@@ -422,7 +558,7 @@ function advance(s, m, fen, mover, cost, c) {
   if (mn && mover === 'b') mn++;
   /** @type {State} */
   var r = { fen: fen, cost: s.cost + cost, tail: { m: m, prev: s.tail, n: s.n + 1 }, n: s.n + 1, mn: mn, repairs: s.repairs, repBase: s.repBase,
-    last: m.ti >= 0 ? m.ti : s.last, used: s.used + (m.ti >= 0 ? 1 : 0), amb: s.amb, pend: s.pend, hits: s.hits, misses: s.misses, skipM: false };
+    last: m.ti >= 0 ? m.ti : s.last, used: s.used + (m.ti >= 0 ? 1 : 0), amb: s.amb, pend: s.pend, hits: s.hits, misses: s.misses, skipM: false, probe: s.probe || 0, insRun: s.insRun || 0, insPaid: s.insPaid || 0 };
   if (r.pend) {
     var p = r.pend;
     if (placement(fen) === p.want && p.sides.indexOf(fen.split(' ')[1]) >= 0) { r = hit(r, p.d, p.at); r.cost -= p.refund; }
