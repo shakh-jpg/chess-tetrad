@@ -123,6 +123,11 @@ h2, h3 { margin: 0; font-family: var(--f-text); font-weight: 600; text-wrap: bal
   .lv-lbl { display: none; }
 }
 .board-row { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 10px; width: min(100%, calc(100dvh - 300px)); min-width: min(100%, 280px); margin-inline: auto; }
+@media (min-width: 900px) {
+  #pane-board:has(#banner:not(:empty)) .board-row { width: min(100%, calc(100dvh - 380px)); }
+  #app:has(> .ban:not([hidden])) .board-row { width: min(100%, calc(100dvh - 360px)); }
+  #app:has(> .ban:not([hidden])) #pane-board:has(#banner:not(:empty)) .board-row { width: min(100%, calc(100dvh - 440px)); }
+}
 .evalbar { position: relative; background: #17212B; border-radius: 3px; overflow: hidden; }
 .evalbar i { position: absolute; left: 0; right: 0; bottom: 0; height: 50%; background: #F4F7FA; transition: height .35s; }
 .evalbar.flip i { bottom: auto; top: 0; }
