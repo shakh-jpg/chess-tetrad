@@ -145,14 +145,17 @@ export function bookStream(pages, diagrams) {
 }
 
 /**
- * A result that ends a variation, not the game: printed in regular type (the book's main line is
- * bold) or closed by a «)» right after it. @param {Tok[]} cls @param {number} i
+ * A result that ends a variation, not the game: closed by a «)» right after it, or printed in
+ * regular type (the book's main line is bold) with the game's moves going on right after it (a
+ * move number other than «1.»; a game that ends goes on with the author's words or a new game).
+ * @param {Tok[]} cls @param {number} i
  */
 function innerResult(cls, i) {
-  if (cls[i].flag === 'v') return true;
-  for (var j = i + 1; j < cls.length && j <= i + 2; j++) {
-    if (cls[j].kind === 'close') return true;
-    if (cls[j].kind !== 'mark' && cls[j].kind !== 'ann') break;
+  for (var j = i + 1; j < cls.length && j <= i + 3; j++) {
+    var c = cls[j];
+    if (c.kind === 'close') return true;
+    if (c.kind === 'num') return cls[i].flag === 'v' && numOf(c) !== 1;
+    if (c.kind !== 'mark' && c.kind !== 'ann') break;
   }
   return false;
 }
@@ -615,8 +618,6 @@ function checkpoint(states, cls, at) {
     if (s.dead) return s;
     if (placement(s.fen) === want && hs.indexOf(s.fen.split(' ')[1]) >= 0) return hit(s, d, at);
     if (before(s)) return hit(s, d, at, s.n - 1);
-    // a reading skipping a variation without brackets: the diagram shows the variation's position
-    if (s.vm) return s;
     // the miss costs at once, the same for every reading; a hit in the next moves pays it back
     var cost = v ? P.missVar : P.miss;
     return Object.assign({}, s, { cost: s.cost + cost, diff: undefined, pend: { d: d, at: at, want: want, sides: hs, left: P.pend, v: v, refund: cost } });
@@ -626,13 +627,15 @@ function checkpoint(states, cls, at) {
   // the restart: from the cheapest reading so far (not from plies made up on trial)
   var calm = out.filter(function (s) { return !s.probe; });
   var best = (calm.length ? calm : out).reduce(function (a, b) { return a.cost - P.usedBonus * a.used <= b.cost - P.usedBonus * b.used ? a : b; });
-  if (best.vm) return out;
+  // (the cheapest reading skips a variation without brackets: the diagram is likely the
+  // variation's, a restart there costs as one in a variation)
+  var rv = v || !!best.vm;
   sides.forEach(function (sd) {
     var fen = withSide(d.fen, sd);
     if (out.some(function (s) { return s.fen.split(' ').slice(0, 2).join(' ') === fen.split(' ').slice(0, 2).join(' ') && !s.pend; })) return;
     var base = best.pend ? Object.assign({}, best, { pend: null }) : best;
     /** @type {Mv} */ var brk = { san: '', ti: at, how: 'break', brk: d, fen: fen };
-    var r = { fen: fen, cost: base.cost - (best.pend ? best.pend.refund : 0) + (v ? P.resyncVar : P.resync), tail: { m: brk, prev: base.tail, n: base.n + 1 }, n: base.n + 1, mn: 0,
+    var r = { fen: fen, cost: base.cost - (best.pend ? best.pend.refund : 0) + (rv ? P.resyncVar : P.resync), tail: { m: brk, prev: base.tail, n: base.n + 1 }, n: base.n + 1, mn: 0,
       repairs: 0, repBase: base.n + 1, last: at, used: base.used, amb: base.amb, pend: null, hits: base.hits.concat([{ d: d, at: at, n: base.n + 1 }]), misses: base.misses };
     out.push(r);
   });

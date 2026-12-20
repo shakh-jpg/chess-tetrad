@@ -87,6 +87,17 @@ describe('game assembly: a game kept together when the OCR misreads type, result
     expect(gs[0].lines.length).toBe(1);
   });
 
+  it('a result in regular type followed by words and a new «1.» still ends the game', function () {
+    var other = 'd4 d5 c4 e6 Nc3 Nf6 Bg5 Be7 e3 O-O Nf3 h6'.split(' ');
+    var text = 'ⓗ ⓜ ' + moves(0, 10) + ' ⓓ0 ⓥ 6.O-O ⓡ слова после партии ⓜ 1.d4 d5 2.c4 e6 3.Nc3 Nf6 4.Bg5 Be7 5.e3 O-O 6.Nf3 h6 ⓓ1';
+    var R = [diag(0, GAME, 10), diag(1, other, 12)];
+    var gs = readBookGames([{ page: 0, text: text }], R);
+    expect(gs.length).toBe(2);
+    var g = gs.find(function (x) { return x.members.indexOf('0:1') >= 0; });
+    expect(g.start).toBe('start');
+    expect(g.found).toBe(1);
+  });
+
   it('a result closed by «)» ends a variation, not the game (no type marks)', function () {
     var text = 'ⓗ ' + moves(0, 5) + ' (3.Bb5 a6 4.Ba4 1-0) 3...Bc5 4.c3 Nf6 ⓓ0 ' + moves(8, 14) + ' ⓓ1';
     var R = [diag(0, GAME, 8), diag(1, GAME, 14)];
