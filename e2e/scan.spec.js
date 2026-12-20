@@ -154,3 +154,49 @@ test('scanned PDF: diagram found, reviewed, corrected and added to the book', as
   await expect(page.locator('#sr-count')).toContainText('подтверждено: 1');
   expect(errors).toEqual([]);
 });
+
+// a PDF WITH a text layer whose positions are diagram pictures (a book of puzzles: page numbers and
+// «1. ?» are text): the text import finds nothing, and «Распознать диаграммы» opens the scan
+function textAndImagePdf(gray, w, h, pages) {
+  const img = zlib.deflateSync(gray), pw = (w * 72 / DPI).toFixed(2), ph = (h * 72 / DPI).toFixed(2);
+  const objs = [], pageIds = [];
+  objs.push(null, null); // 1 catalog, 2 pages: filled below
+  objs.push(Buffer.concat([Buffer.from('<< /Type /XObject /Subtype /Image /Width ' + w + ' /Height ' + h + ' /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ' + img.length + ' >>\nstream\n'), img, Buffer.from('\nendstream')])); // 3
+  objs.push(Buffer.from('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')); // 4
+  for (let p = 0; p < pages; p++) {
+    const content = Buffer.from('q ' + pw + ' 0 0 ' + ph + ' 0 0 cm /Im0 Do Q BT /F1 10 Tf 60 30 Td (' + (p + 1) + '   1. ?   1. ... ?   Test 3) Tj ET');
+    objs.push(Buffer.concat([Buffer.from('<< /Length ' + content.length + ' >>\nstream\n'), content, Buffer.from('\nendstream')]));
+    const cid = objs.length;
+    objs.push(Buffer.from('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pw + ' ' + ph + '] /Resources << /XObject << /Im0 3 0 R >> /Font << /F1 4 0 R >> >> /Contents ' + cid + ' 0 R >>'));
+    pageIds.push(objs.length);
+  }
+  objs[0] = Buffer.from('<< /Type /Catalog /Pages 2 0 R >>');
+  objs[1] = Buffer.from('<< /Type /Pages /Kids [' + pageIds.map((i) => i + ' 0 R').join(' ') + '] /Count ' + pages + ' >>');
+  const parts = [Buffer.from('%PDF-1.4\n')], offsets = [];
+  let pos = parts[0].length;
+  objs.forEach((o, i) => {
+    const b = Buffer.concat([Buffer.from((i + 1) + ' 0 obj\n'), o, Buffer.from('\nendobj\n')]);
+    offsets.push(pos); parts.push(b); pos += b.length;
+  });
+  const xref = 'xref\n0 ' + (objs.length + 1) + '\n0000000000 65535 f \n' + offsets.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+  parts.push(Buffer.from(xref + 'trailer\n<< /Size ' + (objs.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + pos + '\n%%EOF\n'));
+  return Buffer.concat(parts);
+}
+
+test('PDF with text but diagram pictures: «Распознать диаграммы» opens the scan', async ({ page }) => {
+  const errors = await openApp(page);
+  const { gray, w, h } = await syntheticPage(page);
+  const pdf = textAndImagePdf(gray, w, h, 8);
+
+  await tap(page, '#btn-import');
+  await page.locator('#imp-file').setInputFiles({ name: 'Задачник с текстом.pdf', mimeType: 'application/pdf', buffer: pdf });
+  // not a scan (every page has text): no «Распознать скан», but the hint and «Распознать диаграммы»
+  await expect(page.locator('#imp-scan2')).toBeVisible();
+  await expect(page.locator('#imp-scan')).toHaveCount(0);
+  await expect(page.locator('#imp-scan-hint')).toContainText('Для книги из 8 страниц найдено мало');
+  await page.locator('#imp-scan2').click();
+  await page.locator('#sc-from').fill('1'); await page.locator('#sc-to').fill('1');
+  await page.locator('#sc-go').click();
+  await expect(page.locator('.modal .status.good')).toContainText('найдено: 1', { timeout: 120000 });
+  expect(errors).toEqual([]);
+});

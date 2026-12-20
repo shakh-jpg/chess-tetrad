@@ -7,6 +7,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- Book import, PDF with text but positions as diagram pictures (a book of puzzles: page numbers and «1. ?»
+  are text): the import offers «Распознать диаграммы», which opens the scan for that PDF, and says when it
+  found little for a book of that size. Before, such a PDF counted as a text book and its diagrams were
+  never looked at.
 - Scanned books, lost half-moves: when the OCR dropped one or two half-moves of a game, the reading makes
   them up by the rules where the next word does not read (or the move number shows the gap) and the words
   after it read again, steered toward the next diagram. A made-up move is always «под вопросом»; it is kept

@@ -59,7 +59,7 @@ export function createImportDialog(ctx) {
       '<label class="drop" id="drop"><input id="imp-file" class="vh-input" type="file" multiple accept=".pdf,.djvu,.djv,.epub,.docx,.fb2,.txt,.pgn,.html,.htm,.md">' +
       '<strong>Перетащите файл сюда или нажмите для выбора</strong><span>PDF, EPUB, DOCX, FB2, TXT, PGN. Партии ищутся по записи ходов, задачи — по позиции в виде FEN.</span></label>' +
       '<details class="paste"' + (paste ? ' open' : '') + '><summary>Или вставьте текст</summary><textarea id="imp-text" rows="7" placeholder="1. e4 e5 2. Кf3 Кc6 …" spellcheck="false" aria-label="Текст партии, PGN или FEN"></textarea><button class="btn" id="imp-go-text">Разобрать текст</button></details>' +
-      '<p class="hint-note">Сканы (PDF без текстового слоя и DjVu) можно распознать: после выбора файла появится кнопка «Распознать скан». Отдельную диаграмму можно перевести: «Добавить → По фото диаграммы».</p>' +
+      '<p class="hint-note">Сканы (PDF без текстового слоя и DjVu) можно распознать: после выбора файла появится кнопка «Распознать скан». У PDF с текстом, где позиции напечатаны диаграммами, — кнопка «Распознать диаграммы». Отдельную диаграмму можно перевести: «Добавить → По фото диаграммы».</p>' +
       '<p class="hint-note rights-note">Загружайте только книги, которыми вы вправе пользоваться. Файл читается только на этом устройстве и никуда не отправляется.</p>' +
       '<div class="modal-act"><button class="btn" data-close>Закрыть</button></div>' +
       '</div>', 'wide');
@@ -123,25 +123,32 @@ export function createImportDialog(ctx) {
       $('#imp-scan', m.el).addEventListener('click', function () { m.close(); ctx.openScan(sf); });
       return;
     }
+    // a PDF with a text layer can still hold its positions as diagram pictures (a book of puzzles:
+    // page numbers and «1. ?» are text, the positions are images): offer the scan for it too
+    var pdfKeys = Object.keys(info.files || {}), scanPdf = ctx.openScan && pdfKeys.length === 1 ? info.files[pdfKeys[0]] : null;
+    var scanBtn = scanPdf ? '<button class="btn" id="imp-scan2">Распознать диаграммы</button>' : '';
+    var fewFound = !!scanPdf && info.pages >= 8 && items.length < info.pages / 4;
+    var scanHint = fewFound ? '<p class="hint-note" id="imp-scan-hint">Для книги из ' + info.pages + ' страниц найдено мало. Если позиции в книге напечатаны диаграммами, нажмите «Распознать диаграммы»: приложение найдёт их на страницах и распознает позиции. Это делается на этом устройстве, файл никуда не отправляется.</p>' : '';
+    var wireScan = function () { var b = $('#imp-scan2', m.el); if (b) b.addEventListener('click', function () { m.close(); ctx.openScan(scanPdf); }); };
     if (!items.length) {
-      body.innerHTML = '<p class="status bad">Партии и задачи не найдены.</p>' +
+      body.innerHTML = '<p class="status bad">Партии и задачи не найдены.</p>' + scanHint +
         '<ul class="help"><li>Для PDF проверьте, что текст выделяется мышью. У сканов текста нет' + (info.pages ? ' (страниц без текста: ' + info.empty + ' из ' + info.pages + ')' : '') + '.</li>' +
         '<li>Фигурки в книге могут быть шрифтом, который превращается в непонятные знаки. Тогда скопируйте текст в другой редактор и замените знаки на буквы или вставьте текст вручную.</li>' +
         '<li>Ходы должны идти с номерами: «1. e4 e5 2. Кf3». Позиции задач нужны в виде FEN или через кнопку «Диаграмма».</li></ul>' +
-        '<div class="modal-act"><button class="btn" data-close>Закрыть</button></div>';
-      $('[data-close]', m.el).addEventListener('click', m.close); return;
+        '<div class="modal-act"><button class="btn" data-close>Закрыть</button>' + scanBtn + '</div>';
+      $('[data-close]', m.el).addEventListener('click', m.close); wireScan(); return;
     }
     body.innerHTML = '<label class="fld">Название книги<input id="rv-name" type="text" value="' + esc(name) + '"></label>' +
       '<p class="status good">Найдено: партий ' + games + ', задач ' + puz + (bad ? '. С ошибками разбора: ' + bad + ' (отмечены, их можно поправить)' : '') + '.' +
       (info.diagrams ? ' Позиции прочитаны с диаграмм книги: ' + info.diagrams + '.' : '') +
-      (info.empty && !info.diagrams ? ' Страниц без текста: ' + info.empty + ' из ' + info.pages + '.' : '') + '</p>' +
+      (info.empty && !info.diagrams ? ' Страниц без текста: ' + info.empty + ' из ' + info.pages + '.' : '') + '</p>' + scanHint +
       '<div class="rv-list" id="rv-list">' + items.map(function (it, i) {
         return '<div class="rv-row' + (it.err ? ' bad' : '') + '" data-i="' + i + '"><input type="checkbox" checked aria-label="Добавить"><span class="tag ' + itemType(it) + '">' + (itemType(it) === 'puzzle' ? 'З' : 'П') + '</span>' +
           '<input class="rv-title" type="text" value="' + esc(it.title) + '"><span class="rv-meta">' + (Number(it.plies) || 0) + ' п/х' + (it.err ? ' · ошибка у «' + esc(it.err.token) + '»' : '') + '</span>' +
           '<button class="icon-btn" data-rvedit="' + i + '" title="Править ходы">✎</button></div>';
       }).join('') + '</div>' +
-      '<div class="modal-act"><button class="btn" data-close>Отмена</button><button class="btn primary" id="rv-add">Добавить в библиотеку</button></div>';
-    $('[data-close]', m.el).addEventListener('click', m.close);
+      '<div class="modal-act"><button class="btn" data-close>Отмена</button>' + scanBtn + '<button class="btn primary" id="rv-add">Добавить в библиотеку</button></div>';
+    $('[data-close]', m.el).addEventListener('click', m.close); wireScan();
     $('#rv-list', m.el).addEventListener('click', function (e) {
       var b = e.target.closest('[data-rvedit]'); if (!b) return;
       var i = parseInt(b.getAttribute('data-rvedit'), 10), it = items[i];
