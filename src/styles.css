@@ -182,6 +182,7 @@ svg.bd.shake { animation: shake .3s; }
 .toast.warn { background: var(--warn); color: var(--warn-ink); }
 .toast.bad { background: var(--bad); color: var(--bad-ink); }
 .toast.has-act { display: flex; align-items: center; gap: 12px; pointer-events: auto; }
+body:has(.modal-back) .toast { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); top: auto; }
 .toast:not(.show) { pointer-events: none; }
 .toast-act { flex: none; background: transparent; color: inherit; border-color: currentColor; min-height: 40px; }
 
@@ -607,11 +608,7 @@ a.btn { text-decoration: none; color: inherit; }
   /* the card stays in view while the list scrolls */
   .st-cardcol { position: sticky; top: 0; max-height: calc(100dvh - 90px); overflow: auto; }
 }
-@media (max-width: 767px) {
-  /* on a phone the toast is on top: it must not cover the recording buttons or the bottom bar */
-  .toast { top: calc(10px + env(safe-area-inset-top, 0px)); bottom: auto; transform: translate(-50%, -20px); }
-  .toast.show { transform: translate(-50%, 0); }
-}
+/* on phones the toast sits above the bottom bar (line 598) so it never covers page/modal headings */
 .stage-head p, .hint-note, .page-lead { text-wrap: pretty; }
 .explain p { text-wrap: pretty; }
 
