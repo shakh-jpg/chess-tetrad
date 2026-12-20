@@ -167,6 +167,11 @@ function startsGame(cls, i) {
   }
   return false;
 }
+/** Does a part reach move P.minGameNum (outside parentheses)? @param {Tok[]} cls @param {number} lo @param {number} hi */
+function longPart(cls, lo, hi) {
+  for (var i = lo; i < hi; i++) if (cls[i].kind === 'num' && cls[i].depth === 0 && numOf(cls[i]) >= P.minGameNum && numOf(cls[i]) < 200) return true;
+  return false;
+}
 /** @param {Tok} c */
 function numOf(c) { var m = /^(\d+)/.exec(c.t); return m ? +m[1] : 0; }
 
@@ -922,8 +927,10 @@ export function gameStart(cls, lo, hi) {
   // in a book with game headers a game from move 1 begins at its header; a «1.» in a part without
   // one is an example in the author's text (except the first part: its header may be on a page
   // before the scanned ones)
-  // (a part right after the result of a game is not without one: a game without a header follows)
-  var bare = lo > 0 && cls[lo].kind !== 'head' && cls[lo - 1].kind !== 'result' && hasHeads(cls);
+  // (a part right after the result of a game, long enough to be a game, is not without one: a game
+  // without a header follows; a short example of an opening is still no game)
+  var afterResult = lo > 0 && cls[lo - 1].kind === 'result' && longPart(cls, lo, hi);
+  var bare = lo > 0 && cls[lo].kind !== 'head' && !afterResult && hasHeads(cls);
   for (i = lo; i < hi && !bare; i++) {
     var c = cls[i];
     if (c.kind !== 'num' || numOf(c) !== 1 || c.dots || c.depth > 0 || c.flag === 'v' || !startsGame(cls, i)) continue;
@@ -941,7 +948,7 @@ export function gameStart(cls, lo, hi) {
   }
   // the game text begins with «1.» in regular type (misread, or the book prints the opening so):
   // the first move number of a part after a header or a result, before any diagram
-  if (!bare && (lo === 0 || cls[lo].kind === 'head' || cls[lo - 1].kind === 'result')) {
+  if (!bare && (cls[lo].kind === 'head' || afterResult)) {
     for (i = lo; i < hi; i++) {
       var v = cls[i];
       if (v.kind === 'diag' && chainable(v.diag)) break;
