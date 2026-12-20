@@ -15,6 +15,15 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   are text): the import offers «Распознать диаграммы», which opens the scan for that PDF, and says when it
   found little for a book of that size. Before, such a PDF counted as a text book and its diagrams were
   never looked at.
+- Scanned books, game assembly: a game holds together when the OCR misreads type, results and numbers. A game
+  whose opening the OCR marked regular type starts from move 1 (after a header or a result), and after the result
+  of a game a game from «1.» without a header starts there too. A result in regular type or closed by «)» ends a
+  variation, not the game. Main-line moves marked regular type are read when their move numbers go on with the
+  game, and a diagram after regular type that the reading reaches confirms it (missing it costs nothing). A
+  variation printed without brackets (regular type whose number goes back) is skipped as a variation and its
+  diagram no longer restarts the game. A diagram without □/■ is met with either side to move. «15…h6» and
+  «a613.» are split into number and move. Moves read from regular type stay «под вопросом» unless a diagram
+  confirms them.
 - Scanned books, lost half-moves: when the OCR dropped one or two half-moves of a game, the reading makes
   them up by the rules where the next word does not read (or the move number shows the gap) and the words
   after it read again, steered toward the next diagram. A made-up move is always «под вопросом»; it is kept
