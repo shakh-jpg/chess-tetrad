@@ -408,6 +408,9 @@ input.mono { letter-spacing: .04em; }
   .sr-main { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .sr-img img { max-height: 15vh; }
   .sr-board { max-width: min(100%, 250px); }
+  .sr .prow { flex-wrap: wrap; }
+  .sr .pal { min-width: 44px; min-height: 44px; }
+  .sr .pal.erase { flex: 1 0 100%; }
 }
 .sr-moves { color: var(--ink); font-size: 14px; line-height: 1.6; }
 .sr-moves mark { background: color-mix(in srgb, var(--warn) 30%, transparent); color: inherit; border-radius: 3px; padding: 0 2px; }
@@ -591,7 +594,12 @@ a.btn { text-decoration: none; color: inherit; }
 
 /* phone and touch: tap targets ≥44px, fields 16px (iOS Safari zooms smaller ones) */
 @media (max-width: 899px), (pointer: coarse) {
-  .btn, .tab, .chip, .controls select, .fld select { min-height: 44px; }
+  .btn, .tab, .chip, .controls select, .fld select, .sr-filter select, .sr-link select { min-height: 44px; }
+  .chip, #sr-prev, #sr-next { min-width: 44px; }
+  .btn.link { min-height: 44px; min-width: 44px; padding: 8px 4px; }
+  #q { min-height: 44px; min-width: 180px; }
+  .mv { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 6px 8px; }
+  .seg label { min-height: 44px; min-width: 44px; padding: 0 4px; }
   .icon-btn { min-width: 44px; min-height: 44px; }
   .chk { min-height: 44px; }
   .book-main, .it-main { min-height: 44px; }
