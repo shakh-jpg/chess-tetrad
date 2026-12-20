@@ -56,6 +56,15 @@ describe('game assembly: a game kept together when the OCR misreads type, result
     expect(gs[0].found).toBe(2);
   });
 
+  it('… also after the result of the game before and some words (no header)', function () {
+    P.debug = true;
+    var text = 'ⓜ 1.d4 d5 ⓡ слова между партиями ⓥ ' + moves(0, 6) + ' ⓜ ' + moves(6, 10) + ' ⓓ0 ' + moves(10, 16) + ' ⓓ1';
+    var R = [diag(0, GAME, 10), diag(1, GAME, 16)];
+    var g = readBookGames([{ page: 0, text: text }], R).find(function (x) { return x.members.indexOf('0:0') >= 0; });
+    expect(g.start).toBe('start');
+    expect(mainSans(g)).toEqual(GAME.slice(0, 16));
+  });
+
   it('after the result of a game, a game from «1.» without a header starts there (in a book with headers)', function () {
     var other = 'd4 d5 c4 e6 Nc3 Nf6'.split(' ');
     var text = 'ⓗ ⓜ 1.d4 d5 2.c4 e6 3.Nc3 Nf6 ⓓ0 ⓡ ' + 'ⓜ ' + moves(0, 10) + ' ⓓ1 ' + moves(10, 14) + ' ⓓ2';
@@ -83,6 +92,7 @@ describe('game assembly: a game kept together when the OCR misreads type, result
     var R = [diag(0, GAME, 8), diag(1, GAME, 14)];
     var gs = readBookGames([{ page: 0, text: text }], R);
     expect(gs.length).toBe(1);
+    expect(gs[0].start).toBe('start');
     expect(gs[0].found).toBe(2);
   });
 
@@ -105,6 +115,33 @@ describe('game assembly: a game kept together when the OCR misreads type, result
     expect(g.lines.length).toBe(1);
     expect(mainSans(g)).toEqual(GAME.slice(0, 18));
     expect(g.found).toBe(2);
+  });
+
+  it('a move named right before a diagram that shows the position before it does not break the game', function () {
+    P.debug = true;
+    // «… 5.d3 (5...d6 lost) 6.O-O [diagram of the position before it] 6...O-O 7.Re1 …»
+    var text = 'ⓗ ⓜ ' + moves(0, 9) + ' 6.O-O ⓥ и ⓓ0 ⓜ ' + moves(11, 16) + ' ⓓ1';
+    var R = [diag(0, GAME, 10), diag(1, GAME, 16)];
+    var g = readBookGames([{ page: 0, text: text }], R)[0];
+    expect(g.lines.length).toBe(1);
+    expect(mainSans(g)).toEqual(GAME.slice(0, 16));
+    expect(g.found).toBe(2);
+  });
+
+  it('a variation without brackets whose last move is misread as bold: that move is not taken for the main line', function () {
+    P.debug = true;
+    // a variation replacing 5.d3, its moves made up by a fixed rule from the legal moves
+    var vr = GAME.slice(0, 8), c = new Chess(fenAfter(GAME, 8));
+    for (var k = 0; k < 6; k++) { var ms = c.moves(); var m = ms[(k * 9 + 2) % ms.length]; c.move(m); vr.push(m); }
+    var vw = [];
+    for (var i = 8; i < vr.length; i++) vw.push((i % 2 === 0 ? (Math.floor(i / 2) + 1) + '.' : '') + vr[i]);
+    var last = vw.pop();
+    var text = 'ⓗ ⓜ ' + moves(0, 9) + ' ⓥ ' + vw.join(' ') + ' ⓜ ' + last + ' ⓓ0 ⓜ ' + moves(9, 16) + ' ⓓ1 ' + moves(16, 20) + ' ⓓ2';
+    var R = [diag(0, vr, vr.length), diag(1, GAME, 16), diag(2, GAME, 20)];
+    var g = readBookGames([{ page: 0, text: text }], R)[0];
+    expect(g.lines.length).toBe(1);
+    expect(mainSans(g)).toEqual(GAME.slice(0, 20));
+    expect(g.found).toBe(3);
   });
 
   it('a variation printed without brackets (its number goes back) is skipped; its diagram does not restart the game', function () {

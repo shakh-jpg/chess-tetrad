@@ -284,14 +284,14 @@ function inVariation(cls, at) {
 /**
  * @typedef {{ fen: string, cost: number, tail: Chain|null, n: number, mn: number, repairs: number, repBase: number,
  *   last: number, used: number, amb: Object<number, boolean>|null, pend: any, hits: any[], misses: any[], diff?: number, skipM?: boolean,
- *   probe?: number, insRun?: number, insPaid?: number, dead?: boolean, vc?: boolean, vx?: boolean, vm?: boolean, vmAt?: number }} State
+ *   probe?: number, insRun?: number, insPaid?: number, dead?: boolean, vc?: boolean, vx?: boolean, vm?: boolean, vmAt?: number, pfen?: string }} State
  *   probe: words still to read before the plies made up last are trusted (0: nothing on trial);
  *   insRun: plies made up and still on trial; insPaid: their cost since the last diagram reached;
  *   dead: a reading whose made-up plies failed their trial;
  *   vc: the last word read was a regular-type word on with the reading's move numbers;
  *   vx: the last word read was a regular-type word that was not;
  *   vm: the reading skips a variation printed without brackets (its words cost little to skip),
- *   since word vmAt
+ *   since word vmAt; pfen: the position before the last move
  */
 
 var lostBoard = new Chess();
@@ -446,17 +446,18 @@ export function readMain(cls, from, hi, starts, num, opts) {
     var readFrom = function (b, first, canRepair) {
       var bt = b.fen.split(' ')[1];
       // a variation the OCR lost the brackets of: regular type whose move number goes back from the
-      // reading's; it lasts until a main-type word that is not far from the reading's numbers (at
-      // most P.parenMax words, as a «(» without its «)»), and its words are skipped as cheaply as
-      // words in brackets
+      // reading's; it lasts until a main-type word with a number not far from the reading's (at
+      // most P.parenMax words, as a «(» without its «)»); its regular-type words (and a main-type
+      // one far off by number) are skipped as cheaply as words in brackets, a main-type word without
+      // a number at the usual price (it may be the variation's last move, its type misread)
       var vm = !!b.vm && t - (b.vmAt || 0) <= P.parenMax, vmAt = b.vmAt || 0;
       var np = b.mn ? 2 * (b.mn - 1) + (bt === 'b' ? 1 : 0) : -1, far = !!c.num && np >= 0 && Math.abs(wordPly - np) > 2;
       if (!paren && np >= 0) {
         if (c.flag === 'v') { if (!vm && c.num && wordPly < np) { vm = true; vmAt = t; } }
-        else if (c.flag === 'm' && vm && !far) vm = false;
+        else if (c.flag === 'm' && vm && c.num && !far) vm = false;
       }
       // made-up plies are there for this word: not skipped right after them, nor a main-line word on trial
-      if (first && !(b.probe && mainWord && !vm)) keep(Object.assign({}, b, { cost: b.cost + (vm ? P.parenSkip * (c.kind === 'junk' ? P.junkSkip : 1) : skip), diff: undefined, vm: vm, vmAt: vmAt, skipM: b.skipM || (c.kind === 'move' && !paren && c.flag !== 'v' && !vm) }));
+      if (first && !(b.probe && mainWord && !vm)) keep(Object.assign({}, b, { cost: b.cost + (vm && (c.flag === 'v' || far) ? P.parenSkip * (c.kind === 'junk' ? P.junkSkip : 1) : skip), diff: undefined, vm: vm, vmAt: vmAt, skipM: b.skipM || (c.kind === 'move' && !paren && c.flag !== 'v' && !vm) }));
       var cands = c.kind === 'move' ? candidates(b.fen, c.vars, 1) : [];
       cands.forEach(function (cd, ci) {
         var fi2 = play(b.fen, cd.san);
@@ -583,6 +584,14 @@ function checkpoint(states, cls, at) {
   var d = /** @type {Diagram} */ (cls[at].diag);
   if (!chainable(d) || !states.length) return states;
   var want = placement(d.fen), sides = sidesAt(cls, at), hs = hitSides(cls, at), v = inVariation(cls, at);
+  // the reading was in the diagram's position before its last move, read from the sentence right
+  // before the diagram («…after 6.Nc2 there is nothing special [diagram] 6.Nc2»)
+  /** @param {State} s */
+  var before = function (s) {
+    if (!s.pfen || s.last >= at || at - s.last > 8 || placement(s.pfen) !== want || hs.indexOf(s.pfen.split(' ')[1]) < 0) return false;
+    for (var j = s.last + 1; j < at; j++) if (cls[j].kind === 'move' || cls[j].kind === 'junk' || cls[j].kind === 'num') return false;
+    return !!s.tail && s.tail.m.ti === s.last;
+  };
   // a diagram after regular type may show a variation's position (read after the main line) or a
   // main-line position whose moves the OCR read as regular type: the readings in it (or reaching
   // it within P.pend moves) gain, the others pay nothing, no reading restarts there
@@ -592,6 +601,7 @@ function checkpoint(states, cls, at) {
       if (s.pend) s = resolveMiss(s);
       if (s.dead) return s;
       if (placement(s.fen) === want && hs.indexOf(s.fen.split(' ')[1]) >= 0) { var h = hit(s, d, at); h.cost -= P.hitVar; return h; }
+      if (before(s)) { var hb = hit(s, d, at, s.n - 1); hb.cost -= P.hitVar; return hb; }
       return Object.assign({}, s, { pend: { d: d, at: at, want: want, sides: hs, left: P.pend, v: true, refund: P.hitVar, soft: true } });
     });
   }
@@ -599,6 +609,7 @@ function checkpoint(states, cls, at) {
     if (s.pend) s = resolveMiss(s);
     if (s.dead) return s;
     if (placement(s.fen) === want && hs.indexOf(s.fen.split(' ')[1]) >= 0) return hit(s, d, at);
+    if (before(s)) return hit(s, d, at, s.n - 1);
     // a reading skipping a variation without brackets: the diagram shows the variation's position
     if (s.vm) return s;
     // the miss costs at once, the same for every reading; a hit in the next moves pays it back
@@ -624,9 +635,9 @@ function checkpoint(states, cls, at) {
 }
 
 /** @param {State} s @param {Diagram} d @param {number} at */
-function hit(s, d, at) {
+function hit(s, d, at, n) {
   // the diagram confirms the plies made up on the way: their cost is paid back
-  return Object.assign({}, s, { pend: null, hits: s.hits.concat([{ d: d, at: at, n: s.n }]), repairs: 0, repBase: s.n, probe: 0, insRun: 0,
+  return Object.assign({}, s, { pend: null, hits: s.hits.concat([{ d: d, at: at, n: n === undefined ? s.n : n }]), repairs: 0, repBase: s.n, probe: 0, insRun: 0,
     cost: s.cost - P.insRefund * (s.insPaid || 0), insPaid: 0, diff: undefined });
 }
 
@@ -649,7 +660,7 @@ function advance(s, m, fen, mover, cost, c) {
   if (mn && mover === 'b') mn++;
   /** @type {State} */
   var r = { fen: fen, cost: s.cost + cost, tail: { m: m, prev: s.tail, n: s.n + 1 }, n: s.n + 1, mn: mn, repairs: s.repairs, repBase: s.repBase,
-    last: m.ti >= 0 ? m.ti : s.last, used: s.used + (m.ti >= 0 ? 1 : 0), amb: s.amb, pend: s.pend, hits: s.hits, misses: s.misses, skipM: false, probe: s.probe || 0, insRun: s.insRun || 0, insPaid: s.insPaid || 0 };
+    last: m.ti >= 0 ? m.ti : s.last, used: s.used + (m.ti >= 0 ? 1 : 0), amb: s.amb, pend: s.pend, hits: s.hits, misses: s.misses, skipM: false, probe: s.probe || 0, insRun: s.insRun || 0, insPaid: s.insPaid || 0, pfen: s.fen };
   if (r.pend) {
     var p = r.pend;
     if (placement(fen) === p.want && p.sides.indexOf(fen.split(' ')[1]) >= 0) { r = hit(r, p.d, p.at); r.cost -= p.refund; }
