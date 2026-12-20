@@ -2,7 +2,8 @@
  * Precaches the whole app (shell, Stockfish, pdf.js, fonts, icons) so it works offline.
  * Lookups use ignoreVary: hosts send Vary (Origin, Accept-Encoding) that would make
  * precached entries miss for module/CORS-mode requests (seen with pdf.js chunks offline).
- * Strategy: cache-first for precached files; navigations get the cached index.html;
+ * Strategy: cache-first for precached files; navigations to the app get the cached index.html,
+ * to another page of the site (rules.html) that page;
  * other same-origin GET requests are cached at runtime. Nothing cross-origin is cached. */
 var VERSION = '__VERSION__';
 var PRECACHE = 'tetrad-precache-' + VERSION;
@@ -48,8 +49,15 @@ self.addEventListener('fetch', function (event) {
   var url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (req.mode === 'navigate') {
-    event.respondWith(caches.match('./index.html', { cacheName: PRECACHE, ignoreVary: true }).then(function (r) {
-      return r || fetch(req);
+    var scope = new URL(self.registration.scope).pathname;
+    var app = function () {
+      return caches.match('./index.html', { cacheName: PRECACHE, ignoreVary: true }).then(function (r) { return r || fetch(req); });
+    };
+    // the app itself (scope root, index.html) gets the cached shell; another page of the site
+    // (rules.html) is that page: from the cache or the network, the app only when offline without it
+    if (url.pathname === scope || url.pathname === scope + 'index.html') { event.respondWith(app()); return; }
+    event.respondWith(caches.match(req, { ignoreSearch: true, ignoreVary: true }).then(function (hit) {
+      return hit || fetch(req).catch(app);
     }));
     return;
   }

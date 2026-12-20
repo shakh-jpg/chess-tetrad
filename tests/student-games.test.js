@@ -226,8 +226,8 @@ describe('«Задания» and the library', () => {
     const list = [{ id: 'p', type: 'puzzle', title: 'Задача 1', plies: 1 }, { id: 'q', type: 'game', title: 'Партия', plies: 8, shared: true }];
     const h = itemsHTML(list, null, '', { now: NOW });
     expect(h).toContain('Задача · новая');
-    expect(h).not.toContain('1 п/х');
-    expect(h).toContain('8 п/х');
+    expect(h).not.toContain('п/х');
+    expect(h).toContain('4 хода');
     expect(h).toContain('видит тренер');
     expect(itemsHTML(list, null, '', { noDelete: true })).not.toContain('data-delitem');
     expect(booksHTML([{ id: 'm', name: 'Мои партии', items: [] }], null, null, { sharedName: 'Мои партии' })).toContain('видит тренер');

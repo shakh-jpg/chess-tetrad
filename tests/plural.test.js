@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { plural, countLabel, pliesLabel } from '../src/ui/plural.js';
+import { plural, countLabel, pliesLabel, movesLabel } from '../src/ui/plural.js';
 
 describe('Russian plural forms', () => {
   it('labels plies correctly (was always "полуходов")', () => {
@@ -21,5 +21,16 @@ describe('Russian plural forms', () => {
     expect(countLabel(0, 'задача', 'задачи', 'задач')).toBe('0 задач');
     expect(countLabel(3, 'запись', 'записи', 'записей')).toBe('3 записи');
     expect(plural(1, 'a', 'b', 'c')).toBe('a');
+  });
+});
+
+describe('movesLabel (moves, not half-moves: decision of 20.12)', () => {
+  it('counts a move as White + Black, the last half-move alone too', () => {
+    expect(movesLabel(45)).toBe('23 хода');
+    expect(movesLabel(13)).toBe('7 ходов');
+    expect(movesLabel(8)).toBe('4 хода');
+    expect(movesLabel(1)).toBe('1 ход');
+    expect(movesLabel(42)).toBe('21 ход');
+    expect(movesLabel(0)).toBe('0 ходов');
   });
 });

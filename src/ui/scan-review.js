@@ -641,7 +641,7 @@ export function openScanReview(o) {
     var res = syncBook([r]);
     keepReference(r);
     saveSoon();
-    if (res) toast((res.added ? 'Добавлено' : 'Обновлено') + ' в книге «' + res.name + '».');
+    if (res) toast((res.added ? 'Добавлено в книгу «' : 'Обновлено в книге «') + res.name + '».');
     advance(r.id);
     await learnNow(false);
   }

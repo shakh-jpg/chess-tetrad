@@ -7,6 +7,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- Rules page: with the service worker in control, «Правила и данные» (rules.html) opened the app; the worker
+  gave index.html to every navigation. Now only the app itself gets the cached shell (QA SCRUM-31 #1).
+- Library, import review and the game header count moves, not half-moves: «23 хода» instead of «45 п/х»
+  (decision of the user). Typo in the scan toast: «Добавлено в книгу».
 - Book import, PDF with text but positions as diagram pictures (a book of puzzles: page numbers and «1. ?»
   are text): the import offers «Распознать диаграммы», which opens the scan for that PDF, and says when it
   found little for a book of that size. Before, such a PDF counted as a text book and its diagrams were

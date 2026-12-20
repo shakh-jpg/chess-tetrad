@@ -4,6 +4,7 @@
 // ids and names via esc(), the item type is reduced to 'puzzle' | 'game', counts to numbers.
 import { esc } from './util.js';
 import { puzzleStatus } from './tasks.js';
+import { movesLabel } from './plural.js';
 
 export function itemType(it) { return it && it.type === 'puzzle' ? 'puzzle' : 'game'; }
 function num(v) { var n = Number(v); return isFinite(n) && n > 0 ? Math.floor(n) : 0; }
@@ -47,7 +48,7 @@ export function itemsHTML(list, currentId, q, opts) {
     return head + '<div class="item' + (on ? ' on' : '') + '" data-item="' + id + '">' +
       '<span class="tag ' + type + '">' + (type === 'puzzle' ? 'З' : 'П') + '</span>' +
       '<button class="it-main" data-open="' + id + '"><span class="it-title">' + esc(it.title) + '</span>' +
-      '<span class="it-meta">' + (type === 'puzzle' ? 'Задача · ' + puzzleStatus(it, now) : Array.isArray(it.keys) && it.keys.length > 1 ? 'Позиций из книги: ' + num(it.keys.length) : num(it.plies) + ' п/х') + (it.err ? ' · <b class="warn">ошибка разбора</b>' : '') +
+      '<span class="it-meta">' + (type === 'puzzle' ? 'Задача · ' + puzzleStatus(it, now) : Array.isArray(it.keys) && it.keys.length > 1 ? 'Позиций из книги: ' + num(it.keys.length) : movesLabel(it.plies)) + (it.err ? ' · <b class="warn">ошибка разбора</b>' : '') +
       (it.shared ? ' · <span class="bk-tag">видит тренер</span>' : '') + '</span></button>' +
       (noEdit ? '' : '<button class="icon-btn" data-edit="' + id + '" title="Править текст ходов" aria-label="Править">✎</button>') +
       (noDelete ? '' : '<button class="icon-btn" data-delitem="' + id + '" title="Удалить" aria-label="Удалить «' + esc(it.title) + '»">×</button>') + '</div>';

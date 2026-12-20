@@ -38,7 +38,7 @@ test('paste PGN: the game appears in the library', async ({ page }) => {
   await page.locator('#rv-add').click();
   const item = page.locator('#items .item', { hasText: 'Тестов — Проверкин' });
   await expect(item).toBeVisible();
-  await expect(item).toContainText('8 п/х');
+  await expect(item).toContainText('4 хода');
   await item.locator('.it-main').click();
   await expect(page.locator('#moves .cm')).toHaveText('Испанская');
   expect(errors).toEqual([]);
@@ -75,12 +75,23 @@ test('engine: the evaluation bar is neutral when off and shows White\'s edge at 
 });
 
 // internal audit 2026-11-26 (design review #21): a puzzle's header has no «1 полуход»; a game keeps it
-test('a puzzle header says «Задача» without half-moves; a game header keeps them', async ({ page }) => {
+test('a puzzle header says «Задача» without a move count; a game header shows moves, not half-moves', async ({ page }) => {
   const errors = await openApp(page);
   await openItem(page, 'Задача 2');
   await expect(page.locator('#itemsub')).toContainText('Задача');
   await expect(page.locator('#itemsub')).not.toContainText('полуход');
   await openItem(page, 'Легаль');
-  await expect(page.locator('#itemsub')).toContainText('13 полуходов');
+  await expect(page.locator('#itemsub')).toContainText('7 ходов');
+  await expect(page.locator('#itemsub')).not.toContainText('полуход');
   expect(errors).toEqual([]);
+});
+
+// QA SCRUM-31 #1: with the service worker in control, «Правила и данные» (rules.html) opened the app
+// instead of the rules page; the worker gave index.html to every navigation
+test('rules.html opens the rules page also when the service worker controls the page', async ({ page }) => {
+  await openApp(page);
+  await page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 30000 });
+  await page.goto('./rules.html');
+  await expect(page.locator('h1')).toContainText('Правила и данные');
+  await expect(page.locator('#items')).toHaveCount(0);
 });

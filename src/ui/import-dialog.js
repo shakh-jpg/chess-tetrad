@@ -9,7 +9,7 @@ import { Store } from '../storage/store.js';
 import { fileToText } from '../pdf-import/files.js';
 import { savePageImages, pagesByFile } from '../pdf-import/page-images.js';
 import { fileFingerprint } from '../scan/source.js';
-import { countLabel } from './plural.js';
+import { countLabel, movesLabel } from './plural.js';
 import { itemType } from './library.js';
 import { nav } from './shell.js';
 
@@ -144,7 +144,7 @@ export function createImportDialog(ctx) {
       (info.empty && !info.diagrams ? ' Страниц без текста: ' + info.empty + ' из ' + info.pages + '.' : '') + '</p>' + scanHint +
       '<div class="rv-list" id="rv-list">' + items.map(function (it, i) {
         return '<div class="rv-row' + (it.err ? ' bad' : '') + '" data-i="' + i + '"><input type="checkbox" checked aria-label="Добавить"><span class="tag ' + itemType(it) + '">' + (itemType(it) === 'puzzle' ? 'З' : 'П') + '</span>' +
-          '<input class="rv-title" type="text" value="' + esc(it.title) + '"><span class="rv-meta">' + (Number(it.plies) || 0) + ' п/х' + (it.err ? ' · ошибка у «' + esc(it.err.token) + '»' : '') + '</span>' +
+          '<input class="rv-title" type="text" value="' + esc(it.title) + '"><span class="rv-meta">' + movesLabel(it.plies) + (it.err ? ' · ошибка у «' + esc(it.err.token) + '»' : '') + '</span>' +
           '<button class="icon-btn" data-rvedit="' + i + '" title="Править ходы">✎</button></div>';
       }).join('') + '</div>' +
       '<div class="modal-act"><button class="btn" data-close>Отмена</button>' + scanBtn + '<button class="btn primary" id="rv-add">Добавить в библиотеку</button></div>';
@@ -159,7 +159,7 @@ export function createImportDialog(ctx) {
         if (!tmpModal.parentNode) {
           obs.disconnect(); Object.assign(it, { title: fake.title, type: fake.type, startFen: fake.startFen, text: fake.text, plies: fake.plies, err: fake.err || null });
           var row = $('[data-i="' + i + '"]', m.el);
-          if (row) { $('.rv-title', row).value = it.title; $('.rv-meta', row).textContent = it.plies + ' п/х'; row.classList.remove('bad'); }
+          if (row) { $('.rv-title', row).value = it.title; $('.rv-meta', row).textContent = movesLabel(it.plies); row.classList.remove('bad'); }
         }
       });
       obs.observe($('#modal-root'), { childList: true });

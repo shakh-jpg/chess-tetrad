@@ -15,3 +15,7 @@ export function countLabel(n, one, few, many) {
 }
 
 export function pliesLabel(n) { return countLabel(n, 'полуход', 'полухода', 'полуходов'); }
+
+// moves, not half-moves (decision of the user 20.12: «23 хода», half-moves are hard to read):
+// 45 half-moves -> "23 хода" (a move = White's half-move and Black's answer, the last may be alone)
+export function movesLabel(plies) { var n = Math.ceil((Number(plies) || 0) / 2); return countLabel(n, 'ход', 'хода', 'ходов'); }

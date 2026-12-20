@@ -31,7 +31,7 @@ import { keyCount, keyPage, keyLabel, keyBarHTML, clampKey, lineOf, lineSource, 
 import { pathNode } from '../core/key-lines.js';
 import { ensureBook } from './record.js';
 import { resultLabel } from './record.js';
-import { pliesLabel, plural, countLabel } from './plural.js';
+import { movesLabel, plural, countLabel } from './plural.js';
 import { booksHTML, itemsHTML, filterItems } from './library.js';
 import { movesHTML } from './moves-view.js';
 import { solutionLocked, isRemoteBook } from '../sync/model.js';
@@ -370,7 +370,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
     $('#itemtitle').textContent = it ? it.title : 'Выберите партию или задачу';
     var sub = '';
     if (it) {
-      sub = (it.type === 'puzzle' ? 'Задача' : 'Партия') + (it.note ? ' · ' + it.note : '') + (it.plies && it.type !== 'puzzle' ? ' · ' + pliesLabel(it.plies) : '') /* a puzzle: no half-moves (children do not read them; design review #21) */ + (it.result && it.result !== '*' ? ' · ' + resultLabel(it.result) : '') + (it.section && !keyCount(it) ? ' · ' + it.section : (S.book ? ' · ' + S.book.name : '')); // a game of book diagrams: the page goes with the position
+      sub = (it.type === 'puzzle' ? 'Задача' : 'Партия') + (it.note ? ' · ' + it.note : '') + (it.plies && it.type !== 'puzzle' ? ' · ' + movesLabel(it.plies) : '') /* a puzzle: no half-moves (children do not read them; design review #21) */ + (it.result && it.result !== '*' ? ' · ' + resultLabel(it.result) : '') + (it.section && !keyCount(it) ? ' · ' + it.section : (S.book ? ' · ' + S.book.name : '')); // a game of book diagrams: the page goes with the position
     } else sub = 'Загрузите книгу или откройте пример слева';
     if (it && keyCount(it)) sub += ' · ' + keyLabel(it, S.keyIdx || 0);
     $('#itemsub').textContent = sub;
