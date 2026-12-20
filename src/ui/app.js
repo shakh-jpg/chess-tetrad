@@ -382,15 +382,15 @@ import { savePageImages } from '../pdf-import/page-images.js';
       // a student in the online lesson: the coach leads the puzzle, no buttons here (live/live.js)
       var lv = S.mode === 'solve' && S.solve;
       if (lv && S.solve.done) html = '<div class="ban good"><strong>' + esc(S.solve.msg || 'Задача решена.') + '</strong><span>Следующую задачу откроет тренер.</span></div>';
-      else if (lv) html = '<div class="ban"><strong>' + (S.root.fen.split(' ')[1] === 'w' ? 'Белые' : 'Чёрные') + ' начинают.</strong><span>' + esc(S.solve.msg || 'Найдите лучший ход.') + (S.solve.wrong ? ' Ошибок: ' + S.solve.wrong + '.' : '') + ' Задачу ведёт тренер.</span></div>';
+      else if (lv) html = '<div class="ban' + (S.solve.msg === 'Не тот ход. Попробуйте ещё раз.' ? ' bad' : '') + '"><strong>' + (S.root.fen.split(' ')[1] === 'w' ? 'Белые' : 'Чёрные') + ' начинают.</strong><span>' + esc(S.solve.msg || 'Найдите лучший ход.') + (S.solve.wrong ? ' Ошибок: ' + S.solve.wrong + '.' : '') + ' Задачу ведёт тренер.</span></div>';
       else html = '<div class="ban"><strong>Задача на уроке.</strong><span>Решать её начнёт тренер.</span></div>';
     } else if (it && S.mode === 'solve' && S.solve) {
       var sv = S.solve, side = S.root.fen.split(' ')[1] === 'w' ? 'Белые' : 'Чёрные';
       if (sv.done) {
         html = '<div class="ban good"><strong>' + esc(sv.msg || 'Готово') + '</strong><span>Можно разобрать позицию с движком или перейти дальше.</span><div class="ban-act"><button class="btn" data-act="resetsolve">Ещё раз</button><button class="btn" data-act="analyse">Анализ</button><button class="btn primary" data-act="nextpuzzle">Следующая задача</button></div></div>';
       } else {
-        var locked = solutionLocked(S.book, it);
-        html = '<div class="ban"><strong>' + side + ' начинают.</strong><span>' + esc(sv.msg || 'Найдите лучший ход.') + (sv.wrong ? ' Ошибок: ' + sv.wrong + '.' : '') + (locked ? ' Разбор и движок откроются, когда задача будет решена.' : '') + '</span><div class="ban-act"><button class="btn" data-act="hint">Подсказка</button>' +
+        var locked = solutionLocked(S.book, it), wrongNow = sv.msg === 'Не тот ход. Попробуйте ещё раз.';
+        html = '<div class="ban' + (wrongNow ? ' bad' : '') + '"><strong>' + side + ' начинают.</strong><span>' + esc(sv.msg || 'Найдите лучший ход.') + (sv.wrong ? ' Ошибок: ' + sv.wrong + '.' : '') + (locked ? ' Разбор и движок откроются, когда задача будет решена.' : '') + '</span><div class="ban-act"><button class="btn" data-act="hint">Подсказка</button>' +
           (locked ? '<button class="btn" data-act="skip">Пропустить</button>' : '<button class="btn" data-act="solution">Показать решение</button><button class="btn" data-act="analyse">Свободный анализ</button>') + '</div></div>';
       }
     } else if (it && it.type === 'puzzle') {
