@@ -52,7 +52,7 @@ export function createScanDialog(ctx) {
         (done ? '<p class="status warn">Уже обработано: ' + countLabel(done, 'страница', 'страницы', 'страниц') + ', найдено: ' + state.results.length + '.' +
           (state.results.length ? ' <button class="btn" id="sc-review">Проверить найденное</button>' : '') + '</p>' : '') +
         (noText.length ? '<p class="status warn" id="sc-notext">Текст не прочитан: ' + countLabel(noText.length, 'страница', 'страницы', 'страниц') + ' (' + pagesShort(noText) + '), поэтому ходов партий там нет. ' + textButton() + '</p>' : '') +
-        '<div class="row2"><label class="fld">С страницы<input id="sc-from" type="number" min="1" max="' + source.pages + '" value="1"></label>' +
+        '<div class="row2 sc-range"><label class="fld">С страницы<input id="sc-from" type="number" min="1" max="' + source.pages + '" value="1"></label>' +
         '<label class="fld">По страницу<input id="sc-to" type="number" min="1" max="' + source.pages + '" value="' + source.pages + '"></label></div>' +
         '<div class="modal-act">' + (done ? '<button class="btn" id="sc-reset">Начать заново</button>' : '') +
         '<button class="btn" data-close>Закрыть</button><button class="btn primary" id="sc-go">' + (done ? 'Продолжить' : 'Начать') + '</button></div>';

@@ -197,6 +197,7 @@ svg.bd.shake { animation: shake .3s; }
 .mono { font-family: var(--f-mono); }
 input.mono { letter-spacing: .04em; }
 .row2 { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 10px; }
+.row2.sc-range { grid-template-columns: repeat(2, minmax(0, 160px)); }
 .status { padding: 8px 10px; border-radius: 6px; font-size: 13px; background: var(--panel2); margin: 0; }
 .status:empty { display: none; }
 .status.good { background: var(--good-soft); color: var(--good); } .status.bad { background: var(--bad-soft); color: var(--bad); } .status.warn { background: var(--warn-soft); color: var(--warn); }
@@ -250,6 +251,7 @@ input.mono { letter-spacing: .04em; }
   .board-row { width: 100%; }
   .ed-grid { grid-template-columns: minmax(0, 1fr); }
   .row2 { grid-template-columns: minmax(0, 1fr); }
+  .row2.sc-range { grid-template-columns: repeat(2, minmax(0, 160px)); }
   .rv-row { grid-template-columns: auto auto minmax(0, 1fr) auto; } .rv-meta { display: none; }
   .moves { max-height: none; }
   .brand { font-size: 18px; }
@@ -468,7 +470,8 @@ a.btn { text-decoration: none; color: inherit; }
 .page-lead { margin: -6px 0 0; font-size: 15px; }
 
 /* Добавить */
-.add-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.add-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 599px) { .add-grid { grid-template-columns: minmax(0, 1fr); } }
 .add-card { display: flex; gap: 14px; align-items: flex-start; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); text-align: left; min-height: 96px; }
 .add-card:hover { border-color: var(--accent); }
 .add-n { flex: none; width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
@@ -622,16 +625,16 @@ a.btn { text-decoration: none; color: inherit; }
 .pl-seg { gap: 6px; }
 .pl-seg .btn { min-width: 44px; min-height: 40px; }
 .pl-field { display: flex; flex-direction: column; gap: 2px; }
-.pl-field select, .pl-field input { min-height: 40px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); max-width: 100%; }
+.pl-field select, .pl-field input { min-height: 40px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); width: 100%; max-width: 360px; }
 .pl-level-name { color: var(--ink); }
 .pl-invites, .pl-halls { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .pl-inv { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 10px; border-radius: 8px; background: var(--panel2); }
 .pl-pick { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .pl-invite, .pl-live { background: var(--good-soft); }
 
-.gm { display: grid; grid-template-columns: minmax(0, min(78vh, 620px)) minmax(260px, 360px); gap: 18px; align-items: start; justify-content: center; }
+.gm { display: grid; grid-template-columns: minmax(0, min(74vh, 620px)) minmax(260px, 360px); gap: 18px; align-items: start; justify-content: center; }
 .gm-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.gm-wrap { width: 100%; max-width: calc(100dvh - 190px); min-width: 260px; margin: 0 auto; }
+.gm-wrap { width: 100%; max-width: calc(100dvh - 200px); min-width: 260px; margin: 0 auto; }
 .pb-board { width: 100%; height: 100%; }
 .pb-board.drawing { cursor: crosshair; }
 .gm-player { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 2px; }
@@ -690,6 +693,8 @@ a.btn { text-decoration: none; color: inherit; }
 }
 .gm-none { grid-column: 1 / -1; margin: 0; }
 #play-body[data-screen="hallsetup"] { max-width: 820px; }
+#app:not([data-role="coach"]) #play-body[data-screen="home"] { max-width: 560px; }
+#play-body[data-screen="game"], #play-body[data-screen="watch"] { padding-bottom: 4px; }
 #play-body > .btn, .play-card > .btn { align-self: flex-start; min-height: 44px; }
 :root[data-theme="dark"] .gm-dot.b { border-color: var(--muted); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .gm-dot.b { border-color: var(--muted); } }
