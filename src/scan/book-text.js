@@ -43,7 +43,7 @@ export var P = {
   // diagram is reached) without a main-line word skipped; insStates readings tried per word, at most
   // insKeep made-up sequences per reading; a diagram reached pays back insRefund of their cost
   insProbe: 3, insStates: 3, insKeep: 6, insMargin: 6, insRefund: 1,
-  doubtWindow: 8, minGameNum: 6, varBeam: 6, msPerGame: 8000, debug: false,
+  doubtWindow: 8, bareVar: 2, minGameNum: 6, varBeam: 6, msPerGame: 8000, debug: false,
   // a bare «1.» (no header) cuts a game also in a book with game headers
   bareCut: false
 };
@@ -1099,6 +1099,16 @@ function buildGame(cls, lo, hi, lines, kind, main, verified, used, id) {
       var nb = n !== r && !/** @type {any} */ (n).ver && (bad || (!n.sure && (!n.main || why === 'ins' || why === 'sub' || why === 'amb' || why === 'odd')));
       n.kids.forEach(function (k) { down(k, nb); });
     })(r, false);
+  });
+  // a bare move or two named in the comments («with the threat 8...Be6») easily lands at the wrong
+  // place of the game: a variation that short is «под вопросом» unless a diagram stands in it
+  roots.forEach(function (r) {
+    walk(r, function (n) {
+      if (n === r || n.main || (n.parent && n.parent !== r && !n.parent.main)) return;
+      /** @type {TNode[]} */ var branch = [];
+      walk(n, function (x) { branch.push(x); });
+      if (branch.length <= P.bareVar && !branch.some(function (x) { return /** @type {any} */ (x).ver; })) branch.forEach(function (x) { if (x.sure) { x.sure = false; /** @type {any} */ (x).why = 'bare'; } });
+    });
   });
   var mainCount = 0, varMoves = 0, unsure = 0;
   /** @type {{ line: number, path: string[] }[]} */ var doubt = [];

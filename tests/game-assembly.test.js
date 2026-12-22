@@ -56,6 +56,17 @@ describe('game assembly: a game kept together when the OCR misreads type, result
     expect(gs[0].found).toBe(2);
   });
 
+  it('a bare move or two named in the comments is «?»; a longer variation keeps its marks', function () {
+    var R = [diag(0, GAME, 10), diag(1, GAME, 16)];
+    var read = function (v) { return readBookGames([{ page: 0, text: 'ⓜ ' + moves(0, 10) + ' ⓓ0 ⓜ ' + moves(10, 13) + ' ⓥ ' + v + ' ⓜ ' + '7...a6 ' + moves(14, 16) + ' ⓓ1' }], R)[0]; };
+    var short = read('(7...Bg4)');
+    expect(short.vars).toBe(1);
+    expect(short.doubt.map(function (d) { return d.path[d.path.length - 1]; })).toEqual(['Bg4']);
+    var long = read('(7...Bg4 8.h3 Bh5 9.Nbd2)');
+    expect(long.vars).toBe(4);
+    expect(long.doubt).toEqual([]);
+  });
+
   it('… also after the result of the game before and some words (no header)', function () {
     P.debug = true;
     var text = 'ⓜ 1.d4 d5 ⓡ слова между партиями ⓥ ' + moves(0, 6) + ' ⓜ ' + moves(6, 10) + ' ⓓ0 ' + moves(10, 16) + ' ⓓ1';
