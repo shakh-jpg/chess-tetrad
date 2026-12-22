@@ -7,6 +7,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- Scanned books, reading of moves: a move the first OCR pass garbled at the edge of a line («Ehel» for «♖hc1»)
+  is read again with its stretch instead of being lost; bold type is measured on letters and digits only (thin
+  figurines made bold lines look regular), and a stretch far from prose is compared with the prose of the page;
+  a stray figurine before another one or before a move number is dropped.
 - Rules page: with the service worker in control, «Правила и данные» (rules.html) opened the app; the worker
   gave index.html to every navigation. Now only the app itself gets the cached shell (QA SCRUM-31 #1).
 - Library, import review and the game header count moves, not half-moves: «23 хода» instead of «45 п/х»

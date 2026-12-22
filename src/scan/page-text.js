@@ -11,7 +11,7 @@
 //  6. results («1-0», «½-½») and game headers («Ласкер — Тарраш», «Partie 5») become marks.
 // Out: the marked text (moves in reading order, ⓓk diagrams, ⓜ/ⓥ, ⓡ results, ⓗ headers).
 import { prepare, columns, rotatePoint, regionOf } from './prep.js';
-import { moveSpans, boldSpans, MAIN, VAR } from './moves.js';
+import { moveSpans, wideSpans, boldSpans, tidyFigurines, MAIN, VAR } from './moves.js';
 import { DIAG } from './segment.js';
 import { RESULT, HEAD, isResult } from './book-text.js';
 
@@ -273,8 +273,8 @@ export async function readPageText(img, boards, io) {
   }
   var ordered = readingLines(words, cols);
   var alphabet = detectAlphabet(ordered, io.alphabet);
-  var spans = moveSpans(ordered), parts = [];
-  var bold = spans.length ? boldSpans(clean, ordered, spans) : null;
+  var spans = layer ? moveSpans(ordered) : wideSpans(ordered), parts = [];
+  var bold = spans.length ? boldSpans(clean, ordered, spans, !layer) : null;
   var scale = Math.max(1, 400 / (io.dpi || 300));
   for (var k = 0; k < spans.length; k++) {
     var s = spans[k], txt;
@@ -283,6 +283,7 @@ export async function readPageText(img, boards, io) {
     else {
       var pad = 6, x0 = Math.max(0, s.x0 - pad), y0 = Math.max(0, s.y0 - pad);
       txt = (await io.pass2(clean, { x: x0, y: y0, w: Math.min(clean.width - x0, s.x1 - s.x0 + 2 * pad), h: Math.min(clean.height - y0, s.y1 - s.y0 + 2 * pad) }, scale, alphabet)).trim();
+      txt = tidyFigurines(txt);
     }
     parts.push((bold ? (bold[k] ? MAIN : VAR) : '') + ' ' + txt);
   }

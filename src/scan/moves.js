@@ -363,20 +363,120 @@ export function moveSpans(words) {
   var spans = [], cur = null, gap = 0, prev = null;
   // one word is enough when it is a numbered move («16...♗f5?»)
   function close() { if (cur && (cur.n >= 2 || cur.numbered)) spans.push(cur); cur = null; gap = 0; }
-  words.forEach(function (w) {
-    var h = w.y1 - w.y0;
-    var newLine = !prev || w.x0 < prev.x0 || Math.abs((w.y0 + w.y1) / 2 - (prev.y0 + prev.y1) / 2) > h * 0.7;
-    if (newLine) close();
+  words.forEach(function (w, i) {
+    if (!prev || newLine(prev, w)) close();
     prev = w;
     if (movey(w.text)) {
-      if (!cur) cur = { x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1, n: 0 };
+      if (!cur) cur = { x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1, n: 0, a: i, b: i };
       cur.x0 = Math.min(cur.x0, w.x0); cur.y0 = Math.min(cur.y0, w.y0); cur.x1 = Math.max(cur.x1, w.x1); cur.y1 = Math.max(cur.y1, w.y1);
-      cur.n++; gap = 0;
+      cur.n++; cur.b = i; gap = 0;
       if (/^\d+\.+\S/.test(w.text)) cur.numbered = true;
     } else if (cur && ++gap > 1) close();
   });
   close();
   return spans;
+}
+
+// Latin letters that look like Russian ones: a word made only of them may be a Russian word («НО»)
+var LOOKALIKE = /^[ABCEHKMOPTXYacekmopxyu]+$/;
+
+/**
+ * Could the word be a move the first pass garbled («Ehel» for «♖hc1», «616», «Was» for «♕a5»)?
+ * Never a word of prose. cyr: the page is in Russian, so a short Latin word is not prose.
+ * @param {{ text: string, conf?: number }} w @param {boolean} cyr
+ */
+export function garbled(w, cyr) {
+  var t = w.text, conf = w.conf === undefined ? 100 : w.conf, letters = t.replace(/[^A-Za-zА-Яа-яЁёÀ-ÿ]/g, '');
+  if (isResultLike(t) || letters.length > 5 || t.length > 8) return false;
+  if (/^[«(„"]?[А-Яа-яЁёÀ-ÿ]{4,}[»)“".,:;!?-]*$/.test(t) || /^[—–-]+$/.test(t)) return false;
+  if (/^\d+\D?$/.test(t)) return conf < 60 || t.length < 3;
+  if (conf < 60 || (conf < 75 && t.length <= 3)) return true;
+  if (/[0-9#$@&%£¢©®\\]/.test(t) && /[^\d.,()-]/.test(t)) return !/^\d+-/.test(t);
+  return cyr && /^[A-Za-z]{2,5}[+#!?.,;)]*$/.test(t) && !LOOKALIKE.test(letters);
+}
+/** @param {string} t */
+function isResultLike(t) { return /^(1-0|0-1|1:0|0:1|½-½|1\/2-1\/2)[.,;]?$/.test(t); }
+
+/**
+ * moveSpans made wide enough for the second pass: the garbled words right before and after a
+ * stretch on its line belong to it (the first pass loses a move at the edge of a line most often),
+ * and a line of one or two garbled words is a stretch of its own.
+ * @param {{ text: string, conf?: number, x0: number, y0: number, x1: number, y1: number }[]} words in reading order
+ * @returns {{ x0: number, y0: number, x1: number, y1: number, n: number, numbered?: boolean }[]}
+ */
+export function wideSpans(words) {
+  var spans = /** @type {any[]} */ (moveSpans(words)), ru = 0, la = 0;
+  words.forEach(function (w) { if (/^[А-Яа-яЁё]{4,}/.test(w.text)) ru++; else if (/^[A-Za-z]{4,}/.test(w.text)) la++; });
+  var cyr = ru > la * 2, owner = words.map(function () { return -1; });
+  spans.forEach(function (s, k) { for (var i = s.a; i <= s.b; i++) owner[i] = k; });
+  /** @param {any} s @param {any} w */
+  function grow(s, w) { s.x0 = Math.min(s.x0, w.x0); s.y0 = Math.min(s.y0, w.y0); s.x1 = Math.max(s.x1, w.x1); s.y1 = Math.max(s.y1, w.y1); }
+  for (var i = 0; i < words.length;) {
+    var j = i + 1;
+    while (j < words.length && !newLine(words[j - 1], words[j])) j++;
+    var own = -1;
+    for (var k = i; k < j; k++) {
+      if (owner[k] >= 0) own = owner[k];
+      else if (own >= 0) { if (garbled(words[k], cyr)) { owner[k] = own; grow(spans[own], words[k]); } else own = -1; }
+    }
+    own = -1;
+    for (k = j - 1; k >= i; k--) {
+      if (owner[k] >= 0) own = owner[k];
+      else if (own >= 0) { if (garbled(words[k], cyr)) { owner[k] = own; grow(spans[own], words[k]); } else own = -1; }
+    }
+    // a whole line of garbled words (a page number is not one)
+    if (j - i <= 2 && words.slice(i, j).every(function (w, q) { return owner[i + q] < 0 && garbled(w, cyr) && !/^\d+\D?$/.test(w.text); })) {
+      var s = { x0: words[i].x0, y0: words[i].y0, x1: words[i].x1, y1: words[i].y1, n: j - i, a: i, b: j - 1 };
+      grow(s, words[j - 1]); spans.push(s);
+    }
+    i = j;
+  }
+  return spans.sort(function (p, q) { return p.a - q.a; });
+}
+
+/**
+ * The second pass now and then puts a figurine where there is none: before another figurine
+ * («♘♗xd2») or before a move number («♘14.a3»). Neither exists in a move record: only the
+ * figurine next to the square is kept. @param {string} t
+ */
+export function tidyFigurines(t) {
+  return t.replace(/[♔♕♖♗♘]+(?=[♔♕♖♗♘])/g, '').replace(/[♔♕♖♗♘]+(?=\d{1,2}\s*[.…])/g, '');
+}
+
+/** Does w start a new line after prev (words in reading order)? @param {any} prev @param {any} w */
+function newLine(prev, w) { return w.x0 < prev.x0 || Math.abs((w.y0 + w.y1) / 2 - (prev.y0 + prev.y1) / 2) > (w.y1 - w.y0) * 0.7; }
+
+/**
+ * Stroke thickness of the letters and digits of a box, figurines left out: they are drawn in thin
+ * lines whatever the type is, so a bold stretch with many of them looked regular.
+ * @param {{ width: number, height?: number, gray: ArrayLike<number> }} g @param {{ x0: number, y0: number, x1: number, y1: number }} b
+ */
+export function letterStroke(g, b) {
+  var x0 = Math.max(0, Math.floor(b.x0)), y0 = Math.max(0, Math.floor(b.y0)), W = Math.min(g.width, Math.ceil(b.x1)) - x0, H = Math.ceil(b.y1) - y0;
+  if (W <= 0 || H <= 0) return 0;
+  var seen = new Uint8Array(W * H), cs = [], st = [];
+  for (var i = 0; i < W * H; i++) {
+    if (seen[i] || !(g.gray[(y0 + Math.floor(i / W)) * g.width + x0 + i % W] < 128)) continue;
+    var n = 0, l = W, r = 0, t = H, d = 0, runs = 0;
+    seen[i] = 1; st.push(i);
+    while (st.length) {
+      var q = /** @type {number} */ (st.pop()), x = q % W, y = Math.floor(q / W);
+      n++; if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > d) d = y;
+      // a run starts where the pixel to the left is not ink
+      if (!x || !(g.gray[(y0 + y) * g.width + x0 + x - 1] < 128)) runs++;
+      for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+        var xx = x + dx, yy = y + dy, k = yy * W + xx;
+        if (xx < 0 || yy < 0 || xx >= W || yy >= H || seen[k] || !(g.gray[(y0 + yy) * g.width + x0 + xx] < 128)) continue;
+        seen[k] = 1; st.push(k);
+      }
+    }
+    if (d - t >= 8) cs.push({ w: r - l + 1, h: d - t + 1, n: n, runs: runs });
+  }
+  if (!cs.length) return 0;
+  var hs = cs.map(function (c) { return c.h; }).sort(function (a, c) { return a - c; }), hh = hs[Math.floor(0.8 * (hs.length - 1))], ink = 0, all = 0;
+  // letters: about one height, not wider than high, and at most two strokes across (a figurine has more)
+  cs.forEach(function (c) { if (c.h > 0.55 * hh && c.h < 1.3 * hh && c.w > 0.3 * c.h && c.w < 1.05 * c.h && c.runs < 2.1 * c.h) { ink += c.n; all += c.runs; } });
+  return all ? ink / all : 0;
 }
 
 /** Mean length of horizontal runs of dark pixels in a box: stroke thickness, higher for bold type. @param {{ width: number, gray: ArrayLike<number> }} g @param {{ x0: number, y0: number, x1: number, y1: number }} b */
@@ -407,18 +507,22 @@ export function inkDensity(g, b) {
  * @param {{ width: number, gray: ArrayLike<number> }} g
  * @param {{ text: string, x0: number, y0: number, x1: number, y1: number }[]} words
  * @param {{ x0: number, y0: number, x1: number, y1: number }[]} spans
+ * @param {boolean} [letters] measure the letters only, figurines left out (letterStroke); the older reading of a page keeps the older measure
  * @returns {boolean[]|null}
  */
-export function boldSpans(g, words, spans) {
+export function boldSpans(g, words, spans, letters) {
+  var stroke = letters ? letterStroke : strokeWidth, ratio = letters ? BOLD_LETTERS : BOLD_RATIO;
   var prose = words.filter(function (w) { return /[А-Яа-яёA-Za-zäöüß]{4}/.test(w.text) && !/\d/.test(w.text); })
-    .map(function (w) { return { w: w, s: strokeWidth(g, w) }; });
+    .map(function (w) { return { w: w, s: stroke(g, w) }; });
   if (prose.length < 10 || !spans.length) return null;
   // stroke of the prose near the stretch (same column, close above or below): scans differ by place
   var flags = spans.map(function (sp) {
     var near = prose.filter(function (p) { return p.w.x0 < sp.x1 + 40 && p.w.x1 > sp.x0 - 40 && Math.abs(p.w.y0 - sp.y0) < 300; })
       .map(function (p) { return p.s; }).sort(function (a, b) { return a - b; });
+    // too little prose around: with the letters measure the page's prose will do
+    if (near.length < 4 && letters) near = prose.map(function (p) { return p.s; }).sort(function (a, b) { return a - b; });
     if (near.length < 4) return null;
-    return strokeWidth(g, sp) > near[near.length >> 1] * BOLD_RATIO;
+    return stroke(g, sp) > near[near.length >> 1] * ratio;
   });
   var known = flags.filter(function (f) { return f !== null; });
   // contrast must exist on the page: some move stretches bold, some not
@@ -426,6 +530,7 @@ export function boldSpans(g, words, spans) {
   return flags.map(function (f) { return f === null ? true : f; });
 }
 export var BOLD_RATIO = 1.12;
+export var BOLD_LETTERS = 1.08;
 
 /**
  * Moves for all diagrams of a page at once. A stretch of text belongs to one diagram only: when
