@@ -29,6 +29,16 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   now it stays until the coach answers. The refusal to merge survives a reading that found no game there.
 
 ### Changed
+- Scanned books are read several times faster (E1-7), with the same result. On a computer three pages are read at
+  once, each with its own OCR workers (one page on phones, tablets and small computers); results stay in page order.
+  Most of the time went not to OCR but to the search for the moves after a diagram: SAN no longer generates all legal
+  moves again for every move, and a run of moves already read on the page is not read again. Pictures go to Tesseract
+  as raw pixels (PGM) instead of PNG, and a page is decoded once for both resolutions.
+- The scan says how much time is left («Осталось ≈ 25 мин») by the pace of the last pages.
+- A page of a scan that fails, hangs or breaks its OCR worker no longer stops the scan or turns the text off for the
+  whole book: the others are read, and the page is offered again. Closing the window drops only the pages in work.
+  The OCR workers are closed when the scan ends (they stayed until the window was closed) and after «Сверить связи».
+- A PDF scan goes on when its tab is hidden (pdf.js waited for animation frames, which stop there).
 - Scanned books, reading of moves: a move the first OCR pass garbled at the edge of a line («Ehel» for «♖hc1»)
   is read again with its stretch instead of being lost; bold type is measured on letters and digits only (thin
   figurines made bold lines look regular), and a stretch far from prose is compared with the prose of the page;

@@ -16,16 +16,19 @@ const DPI = 200, W = 1000, H = 1300;
 // white: Kg1 Rd1 f2 g2 h2, black: Kg8 Rd8 f7 g7 h7; the moves after the diagram are legal from it
 const MOVES = '1. h3 h6 2. Kh2 Kh7 3. g3 g6 4. Rxd8 Kg7';
 
-function imagePdf(gray) {
+// pages: the same picture on every page
+function imagePdf(gray, pages = 1) {
   const img = zlib.deflateSync(gray), pw = (W * 72 / DPI).toFixed(2), ph = (H * 72 / DPI).toFixed(2);
   const content = Buffer.from('q ' + pw + ' 0 0 ' + ph + ' 0 0 cm /Im0 Do Q');
+  const kids = ['3 0 R']; for (let i = 1; i < pages; i++) kids.push((5 + i) + ' 0 R');
   const objs = [
     Buffer.from('<< /Type /Catalog /Pages 2 0 R >>'),
-    Buffer.from('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'),
+    Buffer.from('<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + pages + ' >>'),
     Buffer.from('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pw + ' ' + ph + '] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>'),
     Buffer.concat([Buffer.from('<< /Type /XObject /Subtype /Image /Width ' + W + ' /Height ' + H + ' /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ' + img.length + ' >>\nstream\n'), img, Buffer.from('\nendstream')]),
     Buffer.concat([Buffer.from('<< /Length ' + content.length + ' >>\nstream\n'), content, Buffer.from('\nendstream')])
   ];
+  for (let i = 1; i < pages; i++) objs.push(objs[2]);
   const parts = [Buffer.from('%PDF-1.4\n')], offsets = [];
   let pos = parts[0].length;
   objs.forEach((o, i) => {
@@ -38,7 +41,7 @@ function imagePdf(gray) {
 }
 
 // a heading line, the diagram (hatched dark squares, chess glyphs, □ marker) and the moves below
-async function syntheticPage(page) {
+async function syntheticPage(page, pages) {
   const b64 = await page.evaluate(async (moves) => {
     await document.fonts.load('48px "Noto Sans Symbols 2"', '♚♔');
     const cv = document.createElement('canvas'); cv.width = 1000; cv.height = 1300;
@@ -78,7 +81,7 @@ async function syntheticPage(page) {
     }
     return btoa(s);
   }, MOVES);
-  return imagePdf(Buffer.from(b64, 'base64'));
+  return imagePdf(Buffer.from(b64, 'base64'), pages);
 }
 
 async function openScan(page, name, pdf) {
@@ -123,6 +126,63 @@ test('a scan reads the moves after the diagram without any click', async ({ page
   await expect(page.locator('.modal .status.good')).toContainText('найдено: 1');
   await expect(page.locator('#sc-notext')).toHaveCount(0);
   expect(readSome(await movesShown(page))).toBeGreaterThanOrEqual(6);
+  expect(errors).toEqual([]);
+});
+
+// what the scan keeps on the device
+async function keptScan(page) {
+  return page.evaluate(() => new Promise((ok) => {
+    const rq = indexedDB.open('shakhmatnaya-tetrad-scan');
+    rq.onsuccess = () => {
+      const g = rq.result.transaction('books').objectStore('books').getAll();
+      g.onsuccess = () => {
+        const job = g.result.find((r) => r.id.startsWith('job:')).state;
+        rq.result.close();
+        ok({ done: job.done.slice().sort((x, y) => x - y), pages: job.results.map((r) => r.page), ids: job.results.map((r) => r.id), texts: g.result.filter((r) => r.id.startsWith('txt:') && job.done.includes(+r.id.split(':').pop())).length });
+      };
+    };
+  }));
+}
+
+// clicks as soon as the first pages are read (on the page itself: small pages go by quickly)
+async function clickAfterFirstPage(page, sel) {
+  await page.evaluate((s) => new Promise((ok) => {
+    const t = setInterval(() => {
+      const el = document.querySelector('#sc-txt');
+      if (el && /Прочитано страниц: \d/.test(el.textContent)) { clearInterval(t); document.querySelector(s).click(); ok(); }
+    }, 5);
+  }), sel);
+}
+
+test('several pages: stopped, then closed in the middle, then continued — every page once, in order', async ({ page }) => {
+  test.setTimeout(300000);
+  const N = 14, all = Array.from({ length: N }, (_, i) => i);
+  const errors = await openApp(page);
+  const pdf = await syntheticPage(page, N), name = 'Синтетический скан на 14 страниц.pdf';
+  await openScan(page, name, pdf);
+  await page.locator('#sc-go').click();
+  await expect(page.locator('#sc-eta')).toHaveText('Оцениваю время…');
+  // «Остановить»: the pages being read are finished
+  await clickAfterFirstPage(page, '#sc-stop');
+  await expect(page.locator('.modal .status').first()).toContainText('Остановлено.', { timeout: 100000 });
+  await expect(page.locator('#sc-notext')).toHaveCount(0);
+  const a = await keptScan(page);
+  expect(a.done.length).toBeGreaterThanOrEqual(1); expect(a.done.length).toBeLessThan(N);
+  expect(a.pages).toEqual(a.done); expect(a.texts).toBe(a.done.length);
+  // closed in the middle: what was read is kept, the pages in work are read again
+  await page.locator('#sc-more').click();
+  await page.locator('#sc-go').click();
+  await clickAfterFirstPage(page, '.modal .modal-x');
+  await page.waitForTimeout(1500);
+  const b = await keptScan(page);
+  expect(b.done.length).toBeGreaterThan(a.done.length); expect(b.pages).toEqual(b.done);
+  await openScan(page, name, pdf);
+  await expect(page.locator('#sc-body')).toContainText('Уже обработано: ' + b.done.length);
+  await page.locator('#sc-go').click();
+  await expect(page.locator('.modal .status.good')).toContainText('Готово.', { timeout: 200000 });
+  const c = await keptScan(page);
+  expect(c.pages).toEqual(all); expect(new Set(c.ids).size).toBe(N);
+  expect(c.done).toEqual(c.pages); expect(c.texts).toBe(N);
   expect(errors).toEqual([]);
 });
 
