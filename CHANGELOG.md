@@ -16,7 +16,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A group's page, part 2 (E12-2): «Назначить набор» for the whole group (one set in the cloud, students can be unticked,
   the same set is never assigned to a student twice, after a lost connection it says who has it and the retry sends the
   rest); the tab «Задания» with the sets of the present students and the progress of each; «Начать урок» with the group
-  ticked. A student added later gets only the next sets. More than 30 students for a lesson is said at once. No new SQL.
+  ticked. A student added later gets only the next sets. More than 30 students for a lesson is said at once. The common
+  «Начать онлайн-урок» is hidden on such a page. No new SQL.
 
 ### Fixed
 - A wrong move in a puzzle is easy to see: the banner turns red. On a laptop the puzzle board and its buttons fit

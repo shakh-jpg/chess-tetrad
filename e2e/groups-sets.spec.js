@@ -235,3 +235,16 @@ test('screenshots', async ({ page }) => {
     }
   }
 });
+
+test('a group\'s page has one lesson button; «Все ученики» and an empty group keep the common one', async ({ page }) => {
+  const { body, clean } = await start(page);
+  const common = page.locator('#btn-live');
+  await expect(body.locator('#gp-lesson')).toBeVisible();
+  await expect(common).toBeHidden();
+  await page.evaluate(() => { location.hash = '#/students/all'; });
+  await expect(common).toBeVisible();
+  await page.evaluate(() => { location.hash = '#/students/g-b'; });
+  await expect(body.locator('#gp-lesson')).toBeDisabled();
+  await expect(common).toBeVisible();
+  clean();
+});

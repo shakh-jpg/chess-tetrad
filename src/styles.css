@@ -540,6 +540,8 @@ a.btn { text-decoration: none; color: inherit; }
 /* Ученики */
 .live-start { min-height: 56px; background: var(--good); color: var(--good-ink); border-color: var(--good); font-weight: 600; font-size: 16px; white-space: normal; }
 .live-start.on { background: var(--panel); color: var(--bad); border-color: var(--bad); }
+/* a group's page has its own «Начать урок»; «Закончить урок» (.on) stays, and an empty group keeps the common button */
+#sec-students:has(#gp-lesson:not(:disabled)) .live-start:not(.on) { display: none; }
 .st-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
 .st-listcol, .st-cardcol { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .st-cardcol { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
