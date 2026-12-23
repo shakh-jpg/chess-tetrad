@@ -104,7 +104,27 @@ export async function fakeCloud(page, role, opts) {
     let members = (opts && opts.members) || [];
     ((opts && opts.moreStudents) || []).forEach((nick, i) => students.push({ id: 'm' + i, nick, bound_at: iso(now - 9 * DAY), last_seen_at: iso(now - i * DAY), has_password: true, consent_at: iso(now - 9 * DAY) }));
     const step = (name, ...a) => { if (window.__cloudFail === name) throw new TypeError('Failed to fetch'); log.push([name, ...a]); };
+    // «Назначить набор» of a group, as in sync/api.js: one set, nobody twice. window.__cloudFail:
+    // 'assignSet' — nothing arrives; 'assignSet:half' — the connection is lost after the first student;
+    // 'assignSet:answer' — everything arrives, the answer is lost
     const groupsApi = groups ? {
+      assignSet: async (coachId, set, sids, plan) => {
+        step('assignSet', set.title, set.rows.length, sids, !!set.allowSolution);
+        const twin = sets.find((s) => s.title === set.title && s.source === set.source && !!s.allow_solution === !!set.allowSolution && items.filter((i) => i.set_id === s.id).length === set.rows.length);
+        if (!plan.setId) plan.setId = twin ? twin.id : 'new' + sets.length;
+        if (!sets.some((s) => s.id === plan.setId)) {
+          sets.push({ id: plan.setId, title: set.title, source: set.source, created_at: iso(now), allow_solution: !!set.allowSolution });
+          set.rows.forEach((r, i) => items.push(Object.assign({ id: plan.setId + '-' + i, set_id: plan.setId }, r)));
+        }
+        const have = assignments.filter((a) => a.set_id === plan.setId).map((a) => a.student_id);
+        for (const sid of sids.filter((x) => !have.includes(x))) {
+          assignments.push({ set_id: plan.setId, student_id: sid });
+          if (window.__cloudFail === 'assignSet:half') throw new TypeError('Failed to fetch');
+        }
+        if (window.__cloudFail === 'assignSet:answer') throw new TypeError('Failed to fetch');
+        return { setId: plan.setId, already: sids.filter((x) => have.includes(x)) };
+      },
+      setStudents: async (id) => { step('setStudents', id); return assignments.filter((a) => a.set_id === id).map((a) => a.student_id); },
       createGroup: async (name) => { step('createGroup', name); const g = { id: 'n' + (groups.length + 1), name }; groups.push(g); return Object.assign({}, g); },
       renameGroup: async (id, name) => { step('renameGroup', id, name); const g = groups.find((x) => x.id === id); if (g) g.name = name; return !!g; },
       deleteGroup: async (id) => { step('deleteGroup', id); groups.splice(groups.findIndex((x) => x.id === id), 1); members = members.filter((m) => m.group_id !== id); return null; },

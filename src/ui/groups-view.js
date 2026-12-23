@@ -9,7 +9,7 @@
 import { esc } from './util.js';
 import { countLabel } from './plural.js';
 import { pct } from '../coach/stats.js';
-import { tile } from './coach-view.js';
+import { tile, progressBar } from './coach-view.js';
 import { groupsOn, sortedGroups, memberIds, groupsOfStudent } from './groups.js';
 /** @typedef {import('./groups.js').Data} Data */
 
@@ -67,21 +67,60 @@ export function groupCardsHTML(data, st, opts) {
 }
 
 /**
- * A group's page. The parts below the numbers are in .gp-body: tabs («Задания», «Лидеры», later) go before it.
+ * «Задания» of a group: the sets of its present students, the newest first; a press opens the students.
+ * @param {Data & {sets?: any[]}} data @param {{students: any[]}} st coachStats of the students of the group only
+ */
+export function groupSetsHTML(data, st) {
+  var n = st.students.length;
+  var html = groupSets(data, st).map(function (set) {
+    return '<details class="gp-set" data-set="' + esc(set.id) + '"><summary><span class="gp-set-t">' + esc(set.title) + '</span>' +
+      '<span class="hint-note">у ' + set.rows.length + ' из ' + n + ' · решено ' + set.solved + ' из ' + set.total + '</span>' + progressBar(set.solved, set.failed, set.total) + '</summary>' +
+      '<ul class="gp-set-who">' + st.students.map(function (s) {
+        var r = set.rows.filter(function (/** @type {any} */ x) { return x.student === s.id; })[0];
+        return '<li><span class="gp-set-n">' + esc(s.nick) + '</span>' + (r
+          ? progressBar(r.row.solved, r.row.failed, r.row.total) + '<span class="hint-note">решено ' + r.row.solved + ' из ' + r.row.total + (r.row.failed ? ' · не решено ' + r.row.failed : '') + '</span>'
+          : '<span class="hint-note">не назначен</span>') + '</li>';
+      }).join('') + '</ul></details>';
+  }).join('');
+  return (html || '<p class="empty-note">Этой группе ещё ничего не назначено.</p>') +
+    '<p class="hint-note">Новый участник получит только те наборы, которые вы назначите после его добавления.</p>';
+}
+/** @param {{sets?: any[]}} data @param {{students: any[]}} st @returns {any[]} */
+export function groupSets(data, st) {
+  return (data.sets || []).map(function (set) {
+    var out = { id: set.id, title: set.title, at: Date.parse(set.created_at) || 0, solved: 0, failed: 0, total: 0, rows: /** @type {any[]} */ ([]) };
+    st.students.forEach(function (s) {
+      var row = s.sets.filter(function (/** @type {any} */ x) { return x.id === set.id; })[0];
+      if (!row) return;
+      out.rows.push({ student: s.id, row: row });
+      out.solved += row.solved; out.failed += row.failed; out.total += row.total;
+    });
+    return out;
+  }).filter(function (s) { return s.rows.length > 0; }).sort(function (a, b) { return b.at - a.at; });
+}
+
+/**
+ * A group's page: the numbers, the tabs «Ученики | Задания» («Лидеры» later) and .gp-body under them.
+ * «Индивидуально» has no tabs and nothing for everybody at once: its students study apart.
  * @param {string} page @param {string} name @param {{students: number, activeWeek: number, due: number, solved: number, total: number}} g
- * @param {string} rowsHTML the students @param {{offline: boolean, noAttempts: boolean}} opts
+ * @param {string} rowsHTML the students @param {{offline: boolean, noAttempts: boolean, tab?: string, sets?: number, setsHTML?: string}} opts tab: 'sets' | ''
  */
 export function groupPageHTML(page, name, g, rowsHTML, opts) {
-  var off = opts.offline ? ' disabled' : '', solo = page === SOLO;
+  var off = opts.offline ? ' disabled' : '', solo = page === SOLO, sets = !solo && opts.tab === 'sets';
+  var all = opts.offline || !g.students ? ' disabled' : ''; // what is done for everybody
+  /** @param {string} id @param {string} text */
+  function tab(id, text) { var on = sets === (id === 'sets'); return '<button type="button" class="btn' + (on ? ' on' : '') + '" data-tab="' + id + '" aria-pressed="' + on + '">' + text + '</button>'; }
   return '<div class="cv-head gp-head"><h4>' + esc(name) + '</h4>' + (solo ? '' :
-    '<div class="seg wrap cv-acts"><button type="button" class="btn" id="gp-rename"' + off + '>Переименовать</button></div>') + '</div>' +
+    '<div class="seg wrap cv-acts"><button type="button" class="btn primary" id="gp-assign"' + all + '>Назначить набор</button><button type="button" class="btn" id="gp-lesson"' + all + '>Начать урок</button><button type="button" class="btn" id="gp-rename"' + off + '>Переименовать</button></div>') + '</div>' +
+    (!solo && !g.students ? '<p class="hint-note gp-why">В группе пока никого нет. Добавьте учеников, и можно будет назначить набор и начать урок.</p>' : '') +
     '<div class="cv-tiles gp-tiles">' + tile(g.students, countLabel(g.students, 'ученик', 'ученика', 'учеников').replace(/^\d+ /, '')) +
     tile(opts.noAttempts ? '—' : g.activeWeek, 'занимались за неделю') + tile(g.due, 'пора повторить', g.due ? 'due' : '') +
     tile(pct(g.solved, g.total) + '%', 'решено (' + g.solved + ' из ' + g.total + ')', 'gp-wide') + '</div>' +
-    '<div class="gp-body">' + (solo ? '<p class="hint-note">Ученики, которые не входят ни в одну группу. Добавить в группу можно в карточке ученика.</p>' : '') +
+    (solo ? '' : '<div class="gr-switch gp-tabs" role="group" aria-label="Что показать">' + tab('', 'Ученики') + tab('sets', 'Задания' + (opts.sets ? ' · ' + opts.sets : '')) + '</div>') +
+    '<div class="gp-body">' + (sets ? opts.setsHTML || '' : (solo ? '<p class="hint-note">Ученики, которые не входят ни в одну группу. Добавить в группу можно в карточке ученика.</p>' : '') +
     (rowsHTML ? '<div class="acc-list">' + rowsHTML + '</div>' : '<p class="empty-note">В группе пока никого нет.</p>') +
     (solo ? '' : '<button type="button" class="btn add-dashed" id="gp-add"' + off + '>+ Добавить учеников</button>' +
-      (rowsHTML ? '<p class="hint-note">Убрать ученика из группы можно там же: снимите галочку.</p>' : '')) + '</div>' +
+      (rowsHTML ? '<p class="hint-note">Убрать ученика из группы можно там же: снимите галочку. Уже назначенные наборы у него останутся.</p>' : ''))) + '</div>' +
     (solo ? '' : '<div class="cv-foot"><button type="button" class="btn danger" id="gp-del"' + off + '>Удалить группу</button></div>');
 }
 

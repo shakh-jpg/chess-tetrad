@@ -10,6 +10,7 @@ import { ensureBook, newGameItem, LESSONS_BOOK, RECORD_BOOK } from '../ui/record
 import { createLessonSession } from './session.js';
 import { cleanText } from './protocol.js';
 import { cloudBackend, testBackend, lessonsMissing } from './backend.js';
+import { countLabel } from '../ui/plural.js';
 import { createTally, scoreLine, lessonSection } from './tally.js';
 
 var OWN_BOOKS = [LESSONS_BOOK, RECORD_BOOK, 'Мои позиции'];
@@ -18,6 +19,10 @@ var ATT_KEY = 'st.lesson.att'; // a student: lesson puzzles already sent to the 
 var MINE_KEY = 'st.lesson.me'; // a student: the own counter of the lesson (kept on this device only)
 var POLL_MS = 45000;
 var NOT_ENABLED = 'Онлайн-урок ещё не включён в облаке. Нужно обновление облака (инструкция «Обновление: онлайн-урок»).';
+
+// Hook for «Ученики» (a group's page): liveHooks.start(studentIds, groupName) opens the start window with them ticked
+export var liveHooks = { start: null };
+var MAX_STUDENTS = 30; // the same limit is in the database (start_lesson)
 
 export function createLive(ctx) {
   var S = ctx.S, toast = ctx.toast, openModal = ctx.openModal;
@@ -174,18 +179,32 @@ export function createLive(ctx) {
     ctx.renderAll(); bar();
     if (ctx.showBoard) ctx.showBoard(); // the lesson is led on the board («Тетрадь»)
   }
-  function openStart() {
-    var m = openModal('<h3>Онлайн-урок</h3><div id="lv-body"><p class="hint-note">Загружаю учеников…</p></div>' +
-      '<div class="modal-act"><button class="btn" data-close>Отмена</button><button class="btn primary" id="lv-go" disabled>Начать урок</button></div>');
+  // only: {ids, name} of a group: its students are ticked and come first (the coach can change the list)
+  function openStart(only) {
+    var m = openModal('<h3>Онлайн-урок' + (only ? ': ' + esc(only.name) : '') + '</h3><div id="lv-body"><p class="hint-note">Загружаю учеников…</p></div>' +
+      '<div class="modal-act lv-dlg"><button class="btn" data-close>Отмена</button><button class="btn primary" id="lv-go" disabled>Начать урок</button></div>');
     var body = m.el.querySelector('#lv-body'), go = m.el.querySelector('#lv-go');
     backend.listStudents().then(function (list) {
       list = list || [];
       if (!list.length) { body.innerHTML = '<p class="status warn">Учеников пока нет. Добавьте их в разделе «Ученики» → «+ Добавить ученика».</p>'; return; }
+      var inGroup = function (s) { return !!only && only.ids.indexOf(s.id) >= 0; };
+      if (only) list = list.filter(inGroup).concat(list.filter(function (s) { return !inGroup(s); }));
       body.innerHTML = '<p class="hint-note">Кого позвать на урок? Им придёт приглашение в приложении. Ученики увидят вашу доску: ходы, варианты, стрелки и ваши комментарии. Текст книг не отправляется.</p>' +
         '<div class="lv-pick">' + list.map(function (s) {
-          return '<label class="chk"><input type="checkbox" data-s="' + esc(s.id) + '"' + (s.bound_at !== null ? ' checked' : '') + '> ' + esc(s.nick) + (s.bound_at ? '' : ' <span class="hint-note">(ещё не вошёл)</span>') + '</label>';
-        }).join('') + '</div><p id="lv-st" class="status"></p>';
-      go.disabled = false;
+          var on = only ? inGroup(s) : s.bound_at !== null;
+          return '<label class="chk"><input type="checkbox" data-s="' + esc(s.id) + '"' + (on ? ' checked' : '') + '> ' + esc(s.nick) + (s.bound_at ? '' : ' <span class="hint-note">(ещё не вошёл)</span>') + '</label>';
+        }).join('') + '</div><p id="lv-st" class="status" role="status"></p>';
+      // the limit of a lesson: said at once, not after «Начать урок»
+      var st = body.querySelector('#lv-st'), over = false;
+      var check = function () {
+        var n = Array.prototype.filter.call(body.querySelectorAll('[data-s]'), function (c) { return c.checked; }).length;
+        var was = over; over = n > MAX_STUDENTS;
+        go.disabled = over;
+        if (over) { st.className = 'status warn'; st.textContent = 'Отмечено ' + countLabel(n, 'ученик', 'ученика', 'учеников') + ', а на один урок можно позвать не больше ' + MAX_STUDENTS + '. Снимите лишние галочки: ' + (n - MAX_STUDENTS) + '.'; }
+        else if (was) { st.className = 'status'; st.textContent = ''; }
+      };
+      body.querySelector('.lv-pick').addEventListener('change', check);
+      check();
     }).catch(function (e) { body.innerHTML = '<p class="status bad">' + esc(lessonsMissing(e) ? NOT_ENABLED : 'Нет связи с облаком. Проверьте интернет.') + '</p>'; });
     go.addEventListener('click', async function () {
       var ids = Array.prototype.filter.call(body.querySelectorAll('[data-s]'), function (c) { return c.checked; }).map(function (c) { return c.getAttribute('data-s'); });
@@ -417,6 +436,11 @@ export function createLive(ctx) {
       }
     }
   }
+  function startFor(ids, name) {
+    if (role() !== 'coach') { toast('Урок ещё загружается. Попробуйте через несколько секунд.'); return; }
+    if (coachIn()) { toast('Урок уже идёт. Закончите его, потом начните новый.'); return; }
+    openStart({ ids: ids, name: name });
+  }
   function toggleLesson() {
     if (role() !== 'coach') return;
     if (coachIn()) { closeCurrent(true); session.end(); } else openStart();
@@ -438,6 +462,7 @@ export function createLive(ctx) {
     inited = true;
     $('#livebar').addEventListener('click', onBarClick);
     $('#btn-live').addEventListener('click', toggleLesson);
+    liveHooks.start = startFor;
     var t = window.__tetradLiveTest;
     if (t && typeof t === 'object' && t.bus) { t.poll = poll; setBackend(testBackend(t)); }
     document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') poll(); });

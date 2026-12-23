@@ -77,7 +77,7 @@ test('phone: the first group, two students at once, its page, rename, remove a s
   // delete: a question, then only the group is gone
   await body.locator('.gr-card').first().click();
   await body.locator('#gp-del').click();
-  await expect(modal).toContainText('Ученики, их наборы и прогресс останутся. Удалится только сама группа.');
+  await expect(modal).toContainText('Удалится только сама группа. Ученики и их прогресс останутся, уже назначенные наборы не отзываются.');
   await modal.getByRole('button', { name: 'Отмена' }).click();
   await expect(body.locator('#gp-del')).toBeVisible();
   await body.locator('#gp-del').click();
@@ -95,7 +95,7 @@ test('phone: a student without a group is in «Индивидуально» and 
   await expect(page.locator('#sec-title')).toHaveText('Индивидуально');
   await expect(body.locator('#st-card .acc-row')).toHaveCount(1);
   await expect(body.locator('#st-card .acc-row')).toContainText('Ерлан');
-  await expect(body.locator('#gp-rename, #gp-del, #gp-add')).toHaveCount(0); // it is not a group in the cloud
+  await expect(body.locator('#gp-rename, #gp-del, #gp-add, #gp-assign, #gp-lesson, .gp-tabs')).toHaveCount(0); // it is not a group in the cloud
   await page.locator('#sec-back').click();
 
   await body.locator('.gr-switch a', { hasText: 'Все ученики · 3' }).click();
@@ -211,7 +211,7 @@ test('offline: the groups of the last visit are shown, nothing can be changed', 
   await expect(body.locator('.gr-card')).toHaveCount(3);
   await expect(body.locator('#gr-new')).toBeDisabled();
   await body.locator('.gr-card').first().click();
-  for (const b of ['#gp-rename', '#gp-add', '#gp-del']) await expect(body.locator(b)).toBeDisabled();
+  for (const b of ['#gp-assign', '#gp-lesson', '#gp-rename', '#gp-add', '#gp-del']) await expect(body.locator(b)).toBeDisabled();
   await body.locator('#st-card .acc-row').first().click();
   await expect(body.locator('#cv-gr')).toBeDisabled();
   clean();

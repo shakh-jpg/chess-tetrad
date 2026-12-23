@@ -23,9 +23,10 @@ import { ensureBook } from './record.js';
 import { setCloudCopy } from './data-dialog.js';
 import { nav } from './shell.js';
 import { playHooks } from '../play/play.js';
+import { liveHooks } from '../live/live.js';
 
 import { createGroupsUI, groupsOn, sortedGroups, groupsEmptyHTML, groupError } from './groups.js';
-import { ALL, SOLO, SOLO_NAME, hasGroups, pageStudents, pageGroup, studentTag, switchHTML, groupCardsHTML, groupPageHTML, studentGroupsHTML, studyModeHTML, bindStudyMode } from './groups-view.js';
+import { ALL, SOLO, SOLO_NAME, hasGroups, pageStudents, pageGroup, studentTag, switchHTML, groupCardsHTML, groupPageHTML, groupSets, groupSetsHTML, studentGroupsHTML, studyModeHTML, bindStudyMode } from './groups-view.js';
 import { STUDENT_GAMES_BOOK, studentDataBooks } from '../coach/local-data.js';
 import { attachPreview } from './preview.js';
 import { pendingInvite, clearInvite, openCoachesDialog, readInviteHash } from './coach-invites.js';
@@ -617,14 +618,34 @@ export function initAccount(ctx) {
     if (create) create.addEventListener('click', function () { groupsUI.edit(null, { done: function (id) { nav.go('students', 'g-' + id); } }); });
   }
 
+  var groupTab = { page: '', tab: '' }; // the open tab of the group's page
   function drawGroupPage(el, page, routeId) {
     var data = lastGot.data, group = pageGroup(data, page), ids = pageStudents(data, page), name = group ? group.name : SOLO_NAME;
     var st = coachStats(Object.assign({}, data, { students: data.students.filter(function (s) { return ids.indexOf(s.id) >= 0; }) }), Date.now());
-    el.innerHTML = groupPageHTML(page, name, st.group, studentRows(st, null, null, false), { offline: lastGot.offline, noAttempts: (data.missing || []).indexOf('attempts') >= 0 });
+    if (groupTab.page !== page) groupTab = { page: page, tab: '' };
+    el.innerHTML = groupPageHTML(page, name, st.group, studentRows(st, null, null, false), { offline: lastGot.offline, noAttempts: (data.missing || []).indexOf('attempts') >= 0,
+      tab: groupTab.tab, sets: groupSets(data, st).length, setsHTML: groupSetsHTML(data, st) });
     if (routeId) nav.setTitle(name);
     if (!group) return;
+    el.querySelectorAll('[data-tab]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        groupTab.tab = b.getAttribute('data-tab');
+        drawGroupPage(el, page, routeId);
+        el.querySelector('[data-tab="' + groupTab.tab + '"]').focus({ preventScroll: true });
+      });
+    });
+    // a window over the page: the page may be drawn again under it
+    el.querySelector('#gp-assign').addEventListener('click', function () {
+      var m = ctx.openModal('<h3>Назначить набор: ' + esc(name) + '</h3><div id="gp-panel"></div>', 'gr-modal as-modal');
+      var panel = m.el.querySelector('#gp-panel');
+      m.onclose = function () { if (panel._pv) panel._pv.destroy(); };
+      renderAssign(panel, data, { group: { name: name, ids: ids }, changed: reload }, function () { m.close(); groupTab.tab = 'sets'; reload(); });
+      var c = panel.querySelector('#as-cancel'); if (c) c.addEventListener('click', function () { m.close(); });
+    });
+    el.querySelector('#gp-lesson').addEventListener('click', function () { if (liveHooks.start) liveHooks.start(ids, name); });
     el.querySelector('#gp-rename').addEventListener('click', function () { groupsUI.edit(group.id, { only: 'name' }); });
-    el.querySelector('#gp-add').addEventListener('click', function () { groupsUI.edit(group.id, { only: 'students' }); });
+    var add = el.querySelector('#gp-add'); // not in «Задания»
+    if (add) add.addEventListener('click', function () { groupsUI.edit(group.id, { only: 'students' }); });
     el.querySelector('#gp-del').addEventListener('click', function () { groupsUI.remove(group.id); });
   }
 
@@ -790,9 +811,11 @@ export function initAccount(ctx) {
 
   // «Назначить набор»: from the book open in «Тетрадь»; opts.only = the student whose card it is
   // (nobody is ticked by default otherwise: a set must not go to the wrong students)
+  // opts.group: {name, ids}: only the students of this group, all ticked; opts.changed: a part was saved before an error
   // opts.book: a temporary book to assign from (a topic of «Темы»), opts.title: the set's name
   function renderAssign(panel, data, opts, done) {
     var book = (opts && opts.book) || ctx.S.book;
+    var group = (opts && opts.group) || null, who = data.students.filter(function (s) { return !group || group.ids.indexOf(s.id) >= 0; });
     if (!book || isRemoteBook(book)) { panel.innerHTML = '<p class="status warn">Сначала откройте в «Тетради» свою книгу, из которой нужно взять задачи.</p>'; return; }
     panel.innerHTML = '<div class="acc-card"><h4>Набор из книги «' + esc(book.name) + '»</h4>' +
       '<label class="fld">Название набора<input id="as-title" type="text" maxlength="120" value="' + esc((opts && opts.title) || book.name) + '"></label>' +
@@ -805,14 +828,23 @@ export function initAccount(ctx) {
         return '<div class="pv-row" data-pv="' + i + '"><label class="chk"><input type="checkbox" data-i="' + i + '"> <span class="acc-num">' + (i + 1) + '.</span> ' + esc(it.title) + '</label>' +
           '<button type="button" class="pv-eye" data-eye="' + i + '" aria-label="Показать позицию № ' + (i + 1) + '" title="Показать позицию" aria-describedby="pv-pop"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7S18.5 19 12 19 1.5 12 1.5 12z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="3.2" fill="currentColor"/></svg></button></div>';
       }).join('') + '</div>' +
-      '<p class="hint-note">Кому:</p><div class="seg wrap">' + data.students.map(function (s) {
-        return '<label class="chk"><input type="checkbox" data-s="' + esc(s.id) + '"' + (opts && opts.only === s.id ? ' checked' : '') + '> ' + esc(s.nick) + '</label>';
+      (group ? '<p class="as-who">Кому: <b id="as-who"></b></p>' : '<p class="hint-note">Кому:</p>') + '<div class="' + (group ? 'gr-pick' : 'seg wrap') + '">' + who.map(function (s) {
+        return '<label class="chk' + (group ? ' gr-row' : '') + '"><input type="checkbox" data-s="' + esc(s.id) + '"' + (group || (opts && opts.only === s.id) ? ' checked' : '') + '> <span>' + esc(s.nick) + '</span></label>';
       }).join('') + '</div>' +
       '<label class="chk"><input type="checkbox" id="as-cm"> Отправить мои комментарии к ходам</label>' +
       '<label class="chk"><input type="checkbox" id="as-sol"> Разрешить показ решения</label>' +
       '<p class="hint-note">Без этой галочки ученик не видит решение и не может включить движок, пока не решит задачу сам; вместо «Показать решение» у него кнопка «Пропустить» (задача попадёт в «не решено»).</p>' +
       '<p class="hint-note">Отправляются позиции, ходы и варианты. Комментарии — только если это ваш собственный текст, не текст книги. Источник («' + esc(book.name) + '») подставится сам.</p>' +
-      '<div class="seg wrap"><button class="btn primary" id="as-go">Назначить</button><button class="btn" id="as-cancel">Отмена</button></div><p id="as-st" class="status"></p></div>';
+      '<div class="seg wrap"><button class="btn primary" id="as-go">Назначить</button><button class="btn" id="as-cancel">Отмена</button></div><p id="as-st" class="status" role="status"></p></div>';
+    var sent = { key: '', plan: {} }; // a group: the set of the last press, so that a retry goes on with it
+    if (group) {
+      var countWho = function () {
+        var n = panel.querySelectorAll('[data-s]:checked').length;
+        panel.querySelector('#as-who').textContent = group.name + ' · ' + (n === who.length ? countLabel(n, 'ученик', 'ученика', 'учеников') : n + ' из ' + countLabel(who.length, 'ученика', 'учеников', 'учеников'));
+      };
+      panel.querySelector('.gr-pick').addEventListener('change', countWho);
+      countWho();
+    }
     var boxes = Array.prototype.slice.call(panel.querySelectorAll('[data-i]'));
     function recount() {
       var n = boxes.filter(function (c) { return c.checked; }).length;
@@ -849,12 +881,48 @@ export function initAccount(ctx) {
       status(st, '', 'Отправляю…');
       try {
         var sess = await api.session();
+        if (group) {
+          var key = JSON.stringify(set);
+          if (sent.key !== key) sent = { key: key, plan: {} };
+          ctx.toast(await assignToGroup(sess.user.id, set, sids, sent.plan));
+          if (done) done();
+          return;
+        }
         await api.createSetAndAssign(sess.user.id, set, sids);
         ctx.toast('Назначено: ' + countLabel(items.length, 'запись', 'записи', 'записей') + ' · ' + countLabel(sids.length, 'ученик', 'ученика', 'учеников'));
         panel._pv.destroy();
         if (done) done();
-      } catch (e) { go.disabled = false; status(st, 'bad', /allow_solution/.test(String(e && e.message)) ? 'Показ решения ещё не включён в облаке (нужно обновление, см. инструкцию). Снимите галочку «Разрешить показ решения» или обновите облако.' : errMsg(e)); }
+      } catch (e) { go.disabled = false; if (e && e.partText) { status(st, 'bad', e.partText); st.scrollIntoView({ block: 'nearest' }); if (e.known && opts.changed) opts.changed(); return; } status(st, 'bad', /allow_solution/.test(String(e && e.message)) ? 'Показ решения ещё не включён в облаке (нужно обновление, см. инструкцию). Снимите галочку «Разрешить показ решения» или обновите облако.' : errMsg(e)); }
     });
+  }
+
+  // One set for the ticked students of a group. Returns the text of the toast. After an error asks the
+  // cloud who has the set (the answer may be lost, not the request) and throws {partText, known}.
+  async function assignToGroup(coachId, set, sids, plan) {
+    var n = countLabel(set.rows.length, 'запись', 'записи', 'записей');
+    function label(k) { return countLabel(k, 'ученик', 'ученика', 'учеников'); }
+    try {
+      var had = (await api.assignSet(coachId, set, sids, plan)).already.length;
+      if (had === sids.length) return 'Этот набор уже есть у всех отмеченных. Второй раз он не назначен.';
+      return 'Назначено: ' + n + ' · ' + label(sids.length - had) + (had ? '. Уже был: ' + label(had) + '.' : '');
+    } catch (e) {
+      if (/allow_solution/.test(String(e && e.message))) throw e;
+      var have = null;
+      if (plan.setId) { try { have = await api.setStudents(plan.setId); } catch (e2) { /* still no connection */ } } else have = [];
+      var why = groupError(e, errMsg);
+      // a student or the group was deleted on another device: pressing again will not help
+      var again = why === errMsg(e);
+      if (!have) throw { partText: why + ' Не удалось проверить, кому набор уже назначен. Когда связь появится, нажмите «Назначить» ещё раз: набор получат только те, у кого его нет.' };
+      var got = sids.filter(function (id) { return have.indexOf(id) >= 0; }), left = sids.filter(function (id) { return have.indexOf(id) < 0; });
+      if (!left.length) return 'Назначено: ' + n + ' · ' + label(sids.length);
+      throw { known: got.length > 0, partText: why + (got.length
+        ? ' Набор уже есть: ' + nicks(got) + '. Ещё не назначен: ' + nicks(left) + '.' + (again ? ' Нажмите «Назначить» ещё раз: набор получат только они.' : '')
+        : ' Набор пока никому не назначен.' + (again ? ' Нажмите «Назначить» ещё раз.' : '')) };
+    }
+  }
+  function nicks(ids) {
+    var all = (lastGot && lastGot.data.students) || [];
+    return ids.map(function (id) { return (all.filter(function (s) { return s.id === id; })[0] || {}).nick || 'ученик'; }).join(', ');
   }
 
   // ---------------------------------------------------------------- cloud copy («Профиль → Данные»)

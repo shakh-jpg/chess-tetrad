@@ -97,6 +97,32 @@ describe.each([
     await expect(rpc(null, 'whoami', {})).rejects.toThrow(/permission denied/);
   });
 
+  // «Назначить набор» for a group (api.assignSet): the app chooses the ids and skips the rows that arrived
+  it('a set for the group: the same requests twice give one set; another coach and a new member get nothing', async () => {
+    const set = uuid(900), item = uuid(901);
+    const send = async (user, ids) => {
+      await as(user, "insert into public.sets (id, coach_id, title, source, allow_solution) values ($1, $2, 'Вилки', 'Книга', true) on conflict (id) do nothing", [set, user.sub]);
+      await as(user, "insert into public.set_items (id, set_id, position, kind, title, start_fen, movetext) values ($1, $2, 0, 'puzzle', 'З', $3, '1. Rd8#') on conflict (id) do nothing", [item, set, FEN]);
+      await as(user, 'insert into public.assignments (set_id, student_id) select $1, unnest($2::uuid[]) on conflict (set_id, student_id) do nothing', [set, '{' + ids.join(',') + '}']);
+    };
+    await send(U.A, [X.s1]);
+    await send(U.A, [X.s1, X.s2]);
+    const have = async () => (await rows(U.A, 'select student_id from public.assignments where set_id = $1 order by 1', [set])).map((r) => r.student_id);
+    expect(await have()).toEqual([X.s1, X.s2].sort());
+    expect(await count('public.sets where id = $1', [set])).toBe(1);
+    expect(await count('public.set_items where set_id = $1', [set])).toBe(1);
+    await expect(send(U.B, [X.sb])).rejects.toThrow(/row-level security/);
+    await expect(as(U.A, 'insert into public.assignments (set_id, student_id) values ($1, $2) on conflict (set_id, student_id) do nothing', [set, X.sb])).rejects.toThrow(/row-level security/);
+    // joining the group later brings no old sets; leaving it takes nothing away
+    const s3 = await student(U.A, null, 'Дана'), g = await group(U.A, 'Набор');
+    await addTo(U.A, g, [X.s1, s3]);
+    await as(U.A, 'delete from public.group_members where group_id = $1 and student_id = $2', [g, X.s1]);
+    await as(U.A, 'delete from public.groups where id = $1', [g]);
+    expect(await have()).toEqual([X.s1, X.s2].sort());
+    await as(U.A, 'delete from public.students where id = $1', [s3]);
+    await as(U.A, 'delete from public.sets where id = $1', [set]);
+  });
+
   it('the coach: create, rename, several groups per student, remove, add twice', async () => {
     const g = await group(U.A, 'Вторая');
     await addTo(U.A, g, [X.s1]);

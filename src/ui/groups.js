@@ -85,13 +85,13 @@ export function groupDialogHTML(data, group, checked, only) {
     (only === 'name' ? '' : (students.length
       ? (group ? '' : '<b>Кто в группе</b>') + checksHTML(students.map(function (s) { return { id: s.id, label: s.nick }; }), checked)
       : '<p class="hint-note">Учеников пока нет. Группу можно создать сейчас, а учеников добавить потом.</p>') +
-    '<p class="hint-note">Один ученик может быть в нескольких группах. Ученики групп не видят.</p>') + actHTML('Сохранить');
+    '<p class="hint-note">Один ученик может быть в нескольких группах. Ученики групп не видят.' + (group ? ' Если убрать ученика, уже назначенные ему наборы останутся.' : '') + '</p>') + actHTML('Сохранить');
 }
 
 /** @param {Data} data @param {string} nick @param {string[]} checked group ids */
 export function studentDialogHTML(data, nick, checked) {
   return '<h3>Группы: ' + esc(nick) + '</h3><div class="gr-host">' + studentChecksHTML(data, checked) + '</div>' +
-    '<button type="button" class="btn gr-more">+ Новая группа</button>' + actHTML('Готово');
+    '<button type="button" class="btn gr-more">+ Новая группа</button>' + (checked.length ? '<p class="hint-note">Если убрать ученика из группы, уже назначенные ему наборы останутся.</p>' : '') + actHTML('Готово');
 }
 /** @param {Data} data @param {string[]} checked */
 function studentChecksHTML(data, checked) {
@@ -101,7 +101,7 @@ function studentChecksHTML(data, checked) {
 
 /** @param {Group} group */
 export function deleteDialogHTML(group) {
-  return '<h3>Удалить группу «' + esc(group.name) + '»?</h3><p>Ученики, их наборы и прогресс останутся. Удалится только сама группа.</p>' + actHTML('Удалить группу', 'danger-fill');
+  return '<h3>Удалить группу «' + esc(group.name) + '»?</h3><p>Удалится только сама группа. Ученики и их прогресс останутся, уже назначенные наборы не отзываются.</p>' + actHTML('Удалить группу', 'danger-fill');
 }
 
 /**

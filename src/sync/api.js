@@ -2,6 +2,7 @@
 // All calls go through Row Level Security; nothing here needs a privileged key.
 import { normalizeCode } from './code.js';
 import { normEmail } from './auth-landing.js';
+import { newUuid } from './model.js';
 
 function unwrap(res) {
   if (res && res.error) { var e = new Error(res.error.message || String(res.error)); e.code = res.error.code; throw e; }
@@ -50,6 +51,33 @@ export function createApi(client, opts) {
   async function withCaptcha(o) { if (captcha) o.captchaToken = await captcha(); return o; }
   async function anonSignIn() { return client.auth.signInAnonymously(captcha ? { options: await withCaptcha({}) } : undefined); }
   async function rpc(fn, args) { return unwrap(await client.rpc(fn, args || {})); }
+  // the row of a new set
+  function setRow(coachId, set) {
+    var row = { coach_id: coachId, title: set.title, source: set.source };
+    // allow_solution comes with the 20261118 migration; it is sent only when the coach ticks it
+    if (set.allowSolution) row.allow_solution = true;
+    // topic (the name of a «Темы» topic) comes with the 20261203 migration: without it the set is created without the name
+    if (set.topic) row.topic = String(set.topic).slice(0, 120);
+    return row;
+  }
+  // The students who have a set.
+  async function setStudents(setId) {
+    return (unwrap(await fetchAll(function (a, b) { return client.from('assignments').select('student_id').eq('set_id', setId).order('student_id').range(a, b); })) || []).map(function (r) { return r.student_id; });
+  }
+  // The coach's set with the same name, source, setting and exactly the same records, or null.
+  async function findSameSet(coachId, set) {
+    // all columns: allow_solution may be missing in an older cloud
+    var sets = unwrap(await client.from('sets').select('*').eq('coach_id', coachId).eq('title', set.title).eq('source', set.source).order('created_at')) || [];
+    var line = function (r) { return JSON.stringify([r.position, r.kind, r.title, r.start_fen, r.movetext]); };
+    var want = set.rows.map(line).sort().join();
+    for (var i = 0; i < sets.length; i++) {
+      if (!!sets[i].allow_solution !== !!set.allowSolution) continue;
+      var id = sets[i].id;
+      var items = unwrap(await fetchAll(function (a, b) { return client.from('set_items').select('position, kind, title, start_fen, movetext').eq('set_id', id).order('id').range(a, b); })) || [];
+      if (items.map(line).sort().join() === want) return id;
+    }
+    return null;
+  }
   // The coach's groups of students (migration 20261223000001): {groups, members}, or null before it.
   // whoami() says whether the tables are there: a question to a missing table is a 404 in the console.
   async function fetchGroups() {
@@ -138,11 +166,7 @@ export function createApi(client, opts) {
 
     // set = { title, source, rows: [{position, kind, title, start_fen, movetext}] }
     createSetAndAssign: async function (coachId, set, studentIds) {
-      var row = { coach_id: coachId, title: set.title, source: set.source };
-      // allow_solution comes with the 20261118 migration; it is sent only when the coach ticks it
-      if (set.allowSolution) row.allow_solution = true;
-      // topic (the name of a «Темы» topic) comes with the 20261203 migration: without it the set is created without the name
-      if (set.topic) row.topic = String(set.topic).slice(0, 120);
+      var row = setRow(coachId, set);
       var res = await client.from('sets').insert(row).select('id').single();
       if (res.error && row.topic && /topic/.test(res.error.message || '')) { delete row.topic; res = await client.from('sets').insert(row).select('id').single(); }
       var created = unwrap(res);
@@ -151,6 +175,35 @@ export function createApi(client, opts) {
       if (studentIds.length) unwrap(await client.from('assignments').insert(studentIds.map(function (sid) { return { set_id: setId, student_id: sid }; })));
       return setId;
     },
+    // A set for a whole group: one set in the cloud, every student at most once. The caller keeps `plan`
+    // ({} at first) between presses of the button: after a lost connection the same call goes on with the
+    // same set (the ids are chosen here, rows that arrived are skipped). A set of this coach with the same
+    // name, source, setting and records is used again instead of a copy.
+    // Returns the students who had the set before: { setId, already: [ids] }
+    assignSet: async function (coachId, set, studentIds, plan) {
+      if (!plan.setId) {
+        var twin = await findSameSet(coachId, set);
+        plan.itemIds = twin ? [] : set.rows.map(function () { return newUuid(); });
+        plan.ready = !!twin;
+        plan.setId = twin || newUuid();
+      }
+      if (!plan.ready) {
+        var skip = { onConflict: 'id', ignoreDuplicates: true };
+        var row = Object.assign({ id: plan.setId }, setRow(coachId, set));
+        var res = await client.from('sets').upsert(row, skip);
+        if (res.error && row.topic && /topic/.test(res.error.message || '')) { delete row.topic; res = await client.from('sets').upsert(row, skip); }
+        unwrap(res);
+        unwrap(await client.from('set_items').upsert(set.rows.map(function (r, i) { return Object.assign({ id: plan.itemIds[i], set_id: plan.setId }, r); }), skip));
+        plan.ready = true;
+      }
+      var have = await setStudents(plan.setId);
+      var rest = studentIds.filter(function (id) { return have.indexOf(id) < 0; });
+      if (rest.length) {
+        unwrap(await client.from('assignments').upsert(rest.map(function (sid) { return { set_id: plan.setId, student_id: sid }; }), { onConflict: 'set_id,student_id', ignoreDuplicates: true }));
+      }
+      return { setId: plan.setId, already: studentIds.filter(function (id) { return have.indexOf(id) >= 0; }) };
+    },
+    setStudents: setStudents,
     // Everything the coach's screen needs. since: attempts newer than this (ms); default 5 weeks.
     // Tables of later migrations may be missing: then the field is empty and flagged.
     coachOverview: async function (since) {
