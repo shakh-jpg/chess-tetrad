@@ -17,6 +17,8 @@ export var SCAN_DPI = 200;
 export var TEXT_DPI = 300;
 // the text of this many pages in a row was not read: the reading is broken, not a page
 var TEXT_FAILS = 5;
+// The run started last owns the OCR workers: a closed run may end after the next one has started.
+var lastRun = 0;
 
 // ctx: { processPage(img, page, file, opts) -> Promise<results[]>, readText?(img, page, results, opts) -> Promise<boolean>, onResults(state, file) }
 export function createScanDialog(ctx) {
@@ -76,7 +78,7 @@ export function createScanDialog(ctx) {
     // onlyText: «Дочитать текст» (only the text of the done pages without it)
     async function runRange(from, to, onlyText) {
       var total = runPages(state, from, to, noText, onlyText).length, fail = null, textRead = 0, textFails = 0;
-      var atOnce = pagesAtOnce(), eta = createEta(atOnce);
+      var atOnce = pagesAtOnce(), eta = createEta(atOnce), me = ++lastRun;
       body.innerHTML = '<div class="progress"><div class="pbar"><i id="sc-fill"></i></div><p id="sc-txt">' +
         (total ? (onlyText ? 'Дочитываю текст: страница 1 из ' + total : 'Читаю страницу 1 из ' + total) + '…' : 'Готовлю страницы…') + '</p><p class="hint-note" id="sc-eta"></p></div>' +
         '<p class="status warn" id="sc-warn" hidden></p>' +
@@ -119,12 +121,12 @@ export function createScanDialog(ctx) {
           txt.textContent = (onlyText ? 'Дочитываю текст: прочитано страниц ' : 'Прочитано страниц: ') + p.index + ' из ' + total + ' (стр. ' + (p.page + 1) + ')' +
             (onlyText ? '' : ' · найдено: ' + p.found);
         }, onlyText);
-        job = null; ocrClose();
+        job = null; if (me === lastRun) ocrClose();
         if (closed) return;
         await refreshNoText();
         renderDone(r.finished && !(onlyText && fail), fail, textRead, r.failed);
       } catch (e) {
-        job = null; ocrClose();
+        job = null; if (me === lastRun) ocrClose();
         if (closed) return;
         await refreshNoText();
         body.innerHTML = '<p class="status bad">Ошибка на странице: ' + esc(e.message || String(e)) + '. Обработанное сохранено — можно продолжить.</p>' +
