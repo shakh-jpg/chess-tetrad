@@ -123,7 +123,7 @@ describe('dialogs', () => {
   });
   it('deleting asks first and says that the students stay', async () => {
     ui.remove('g2');
-    expect($('p').textContent).toBe('Ученики, их наборы и прогресс останутся. Удалится только сама группа.');
+    expect($('p').textContent).toBe('Удалится только сама группа. Ученики и их прогресс останутся, уже назначенные наборы не отзываются.');
     $('.modal-act [data-close]').click();
     expect(calls).toEqual([]);
     ui.remove('g2');
