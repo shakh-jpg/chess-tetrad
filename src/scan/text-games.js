@@ -72,8 +72,8 @@ export function applyTextGames(results, games, textPages) {
     var refused = m.some(function (r) { return r.game === 'no'; });
     m.forEach(function (r) { if (accepted) r.game = g.id; else if (!refused) delete r.game; });
   });
-  // an answer about a game that is gone means nothing now
-  results.forEach(function (r) { if (r.game && r.game !== 'no' && r.game !== r.tg) delete r.game; if (r.game === 'no' && !r.tg) delete r.game; });
+  // a consent to a game that is gone means nothing now; a refusal stays with its diagrams
+  results.forEach(function (r) { if (r.game && r.game !== 'no' && r.game !== r.tg) delete r.game; });
 }
 
 /** Was the page text of any diagram read text first? @param {any[]} results */

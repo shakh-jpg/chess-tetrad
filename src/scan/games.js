@@ -7,7 +7,11 @@
 //   r.join undefined  not decided: the automatic check makes a suggestion
 // "Previous" = the previous diagram that can be part of a game (playable, not skipped, not a task
 // «?»): tasks, unplayable and skipped diagrams stay separate and do not break a game around them.
-// Only a group whose every link the coach confirmed becomes one 'game' item (scan/to-items.js).
+// Only a merged group becomes one 'game' item (scan/to-items.js): one the coach confirmed, or
+// one merged without asking (23.12, autoMerge below):
+//   r.auto   the key of the group (autoKey) on each of its diagrams, when every diagram of the group
+//            is reached by moves read from the book. The coach's answers always win over it, and a
+//            group with diagrams saved earlier as separate records is still asked about.
 // Text first (scan/book-text.js, scan/text-games.js): where the page text was read, the games come
 // from the text — r.tg is the id of the game the diagram is in ('' none) and the game's first
 // diagram holds the reading (r.tgame). The coach accepts such a game («Объединить»: r.game = its
@@ -16,13 +20,15 @@
 // The better of the two readings per game (scan/best-of.js): r.rd === 'links' — this diagram's
 // game is read by the diagram links although its page text was read.
 import { reachable } from './same-game.js';
+import { linkOk } from './game-moves.js';
 
 /**
  * @typedef {{ id: string, page: number, index: number, fen: string, task?: boolean, valid?: boolean,
- *   status?: string, join?: string, game?: string }} Diagram
- * @typedef {{ id: string, members: Diagram[], merged: boolean, auto: boolean, text?: any }} Group
- *   id: the id of its first diagram (text games: the game's id); merged: every link confirmed;
- *   auto: some link is only suggested; text: the game read from the text (scan/book-text.js)
+ *   status?: string, join?: string, game?: string, auto?: string }} Diagram
+ * @typedef {{ id: string, members: Diagram[], merged: boolean, auto: boolean, byApp: boolean, text?: any }} Group
+ *   id: the id of its first diagram (text games: the game's id); merged: every link confirmed, or
+ *   merged without asking (byApp); auto: some link is only suggested; text: the game read from the
+ *   text (scan/book-text.js)
  */
 
 /** Can this diagram be a position of a game? @param {Diagram} r */
@@ -48,7 +54,7 @@ export function scanGroups(results) {
   function flush() {
     if (cur.length >= 2) {
       var tail = cur.slice(1);
-      out.push({ id: cur[0].id, members: cur, merged: tail.every(function (r) { return r.join === 'yes'; }), auto: tail.some(function (r) { return r.join !== 'yes'; }) });
+      out.push(group(cur[0].id, cur, tail.every(function (r) { return r.join === 'yes'; })));
     }
     cur = [];
   }
@@ -59,6 +65,16 @@ export function scanGroups(results) {
   });
   flush();
   return out.sort(function (a, b) { return byPlace(a.members[0], b.members[0]); });
+}
+
+/** What r.auto holds on every diagram of a group merged without asking. @param {string} id @param {Diagram[]} members */
+function autoKey(id, members) { return id + '~' + members.length; }
+/** @param {string} id @param {Diagram[]} members @param {boolean} byCoach @param {any} [text] @returns {Group} */
+function group(id, members, byCoach, text) {
+  var key = autoKey(id, members), byApp = !byCoach && members.every(function (r) { return r.auto === key; });
+  /** @type {Group} */ var g = { id: id, members: members, merged: byCoach || byApp, auto: !byCoach && !byApp, byApp: byApp };
+  if (text) g.text = text;
+  return g;
 }
 
 /** Is this diagram's game read by the diagram links? @param {any} r */
@@ -74,8 +90,7 @@ function textGroups(results) {
     var game = holder ? /** @type {any} */ (holder).tgame : null;
     if (!game || m.some(function (r) { return r.game === 'no'; })) return;
     if (m.length < 2 && !(game.start === 'start' && game.main > 0)) return;
-    var merged = m.every(function (r) { return r.game === id; });
-    out.push({ id: id, members: m, merged: merged, auto: !merged, text: game });
+    out.push(group(id, m, m.every(function (r) { return r.game === id; }), game));
   });
   return out;
 }
@@ -90,6 +105,99 @@ export function groupOf(groups, id) {
 export function previousOf(results, r) {
   var order = results.filter(chainable).slice().sort(byPlace), i = order.indexOf(r);
   return i > 0 ? order[i - 1] : null;
+}
+
+/**
+ * How many diagrams of a game read from the text its moves reach. A diagram where the reading had
+ * to start again is not reached, though the reading counts it as found (BookGame.found).
+ * @param {Group} g
+ */
+export function reachedByText(g) {
+  return g.members.filter(function (r, i) {
+    var k = g.text.keys[r.id];
+    return !!k && k.line === 0 && (k.path.length > 0 || (i === 0 && g.text.start !== 'start'));
+  }).length;
+}
+
+/**
+ * Did every diagram of the group meet the moves read from the book? Then nothing is left to ask.
+ * Moves «под вопросом» on the way are fine (they are marked «?»), a link with nothing but made-up
+ * moves is not: the book says nothing there. @param {Group} g
+ */
+export function allMet(g) {
+  var m = /** @type {any[]} */ (g.members);
+  if (g.text) {
+    var t = g.text;
+    return !t.timedOut && t.main > 0 && t.lines.length === 1 && reachedByText(g) === m.length &&
+      m.some(function (r) { return t.keys[r.id].path.length > 0; });
+  }
+  return m.length > 1 && m.every(function (r, i) {
+    return i === 0 || (linkOk(m[i - 1], r) && !r.seg.stale && r.seg.moves.some(function (/** @type {any} */ x) { return x.how !== 'ins' && x.how !== 'sub'; }));
+  });
+}
+
+/**
+ * Did the coach say these diagrams are not one game? A refusal stays on the diagrams whichever
+ * reading the game has now. A game with one diagram next to a cut may be what is left of a group
+ * he did not merge. @param {Group} g @param {Diagram[]} results
+ */
+function refused(g, results) {
+  if (g.members.some(function (r, i) { return r.game === 'no' || (i > 0 && r.join === 'no'); })) return true;
+  if (g.members.length > 1) return false;
+  var order = results.filter(chainable).slice().sort(byPlace), next = order[order.indexOf(g.members[0]) + 1];
+  return g.members[0].join === 'no' || (!!next && next.join === 'no');
+}
+
+/**
+ * Merges the games that need no question (23.12): every diagram met the moves (allMet), the coach
+ * did not refuse, and no diagram is in the book already as a record of its own (`saved`: a student
+ * may have progress on it). Computed again after every reading. Returns the groups merged now that
+ * were not before.
+ * @param {Diagram[]} results @param {Object<string, boolean>} [saved] diagram ids
+ * @returns {Group[]}
+ */
+export function autoMerge(results, saved) {
+  /** @type {Object<string, string|undefined>} */ var was = {};
+  results.forEach(function (r) { was[r.id] = r.auto; delete r.auto; });
+  return scanGroups(results).filter(function (g) {
+    if (g.merged || !allMet(g) || refused(g, results) || g.members.some(function (r) { return !!saved && saved[r.id]; })) return false;
+    var key = autoKey(g.id, g.members);
+    g.members.forEach(function (r) { r.auto = key; });
+    return g.members.some(function (r) { return was[r.id] !== key; });
+  });
+}
+
+/**
+ * A game merged without asking is as good as confirmed once a position of it is confirmed: the
+ * record is in the book then, a later reading must not take it apart. @param {Diagram[]} results
+ */
+export function settleMerged(results) {
+  scanGroups(results).forEach(function (g) { if (g.byApp && g.members.some(function (r) { return r.status === 'confirmed'; })) mergeGroup(g); });
+}
+
+/**
+ * The other reading of a game took over: diagrams that were together in a game the coach merged
+ * (or that is in the book) stay merged. @param {Group[]} before @param {Diagram[]} results
+ */
+export function carryMerged(before, results) {
+  scanGroups(results).forEach(function (g) {
+    if (g.merged || refused(g, results)) return;
+    if (before.some(function (b) { return b.merged && !b.byApp && g.members.every(function (r) { return b.members.indexOf(r) >= 0; }); })) mergeGroup(g);
+  });
+}
+
+/**
+ * Merged games of the book that a new reading alone took apart (the coach did not cut, refuse, skip
+ * or change them): the record stays in the book until the coach answers.
+ * @param {Group[]} before @param {Group[]} after
+ */
+export function keptGames(before, after) {
+  /** @type {Object<string, boolean>} */ var now = {};
+  after.forEach(function (g) { if (g.merged) g.members.forEach(function (r) { now[r.id] = true; }); });
+  return before.filter(function (g) {
+    return g.merged && g.members.some(function (r) { return r.status === 'confirmed'; }) &&
+      g.members.every(function (r, i) { return !now[r.id] && chainable(r) && r.game !== 'no' && (i === 0 || r.join !== 'no'); });
+  });
 }
 
 /** «Объединить»: all links of the group confirmed. @param {Group} g */
@@ -109,8 +217,14 @@ export function unrefuse(results, r) {
 }
 /** «Отделить отсюда»: r starts a new record. @param {Diagram} r */
 export function splitAt(r) { r.join = 'no'; }
-/** «Присоединить к предыдущей»: r continues the previous diagram's game (tasks and bad boards cannot). @param {Diagram} r */
-export function joinPrevious(r) { if (!chainable(r)) return false; r.join = 'yes'; return true; }
+/** «Присоединить к предыдущей»: r continues the previous diagram's game (tasks and bad boards cannot). @param {Diagram} r @param {Diagram|null} [prev] */
+export function joinPrevious(r, prev) {
+  if (!chainable(r)) return false;
+  r.join = 'yes';
+  // the newer answer: an earlier refusal of a game with these two is over
+  [r, prev].forEach(function (x) { if (x && x.game === 'no') delete x.game; });
+  return true;
+}
 
 /**
  * Ids of diagrams whose book record changes between two groupings (merged groups only: a mere

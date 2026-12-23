@@ -183,12 +183,13 @@ test('game read from the text first: variations, a diagram inside a variation, o
   await page.locator('#sc-review').click();
 
   const box = page.locator('#sr-game');
-  // the links win this game (as many diagrams confirmed, nothing «под вопросом»): take the text reading
-  await expect(box.locator('.sr-rd')).toContainText('Разборка по связям диаграмм', { timeout: 30000 });
-  await box.locator('[data-g=other]').click();
+  // as many diagrams confirmed by both readings: the text wins, the links have fewer sure moves
+  await expect(box.locator('.sr-rd')).toContainText('Разборка из текста книги', { timeout: 30000 });
+  await expect(box.locator('.sr-rd')).toContainText('Выбрана сама');
+  // the reading started again at the last diagram: not every diagram met the moves, so the coach is asked
   await expect(box).toContainText('Партия из текста книги: 4 диаграммы, стр. 1–3. Объединить?');
   await expect(box).toContainText('С первого хода');
-  await expect(box).toContainText('Диаграмм в ходах: 4 из 4');
+  await expect(box).toContainText('Диаграмм в ходах: 3 из 4');
   const links = box.locator('#sr-links');
   // the variation with its diagram is in the game; the reading restarted at the last diagram
   await expect(links.locator('.var')).toContainText('9.d4 Bg4');
@@ -203,8 +204,10 @@ test('game read from the text first: variations, a diagram inside a variation, o
   await expect(links.locator('.sr-tg')).toHaveCount(1);
   if (shots) await page.screenshot({ path: shots + '/9_text_first_review_fixed.png' });
 
-  await box.locator('[data-g=merge]').click();
+  // now every diagram meets the moves: the game is merged without the question
   await expect(box).toContainText('Одна партия: 4 диаграммы, стр. 1–3.');
+  await expect(box).toContainText('Диаграмм в ходах: 4 из 4');
+  await expect(box.locator('[data-g=merge]')).toHaveCount(0);
   for (let i = 0; i < 4; i++) {
     await page.locator('#sr-ok').click();
     await expect(page.locator('#sr-count')).toContainText('подтверждено: ' + (i + 1));
@@ -269,10 +272,11 @@ test('game read from the text first: review screen on a phone', async ({ page })
   await page.locator('#imp-scan').click();
   await page.locator('#sc-review').click();
   const box = page.locator('#sr-game');
-  // the links win this game (as many diagrams confirmed, nothing «под вопросом»): take the text reading
-  await expect(box.locator('.sr-rd')).toContainText('Разборка по связям диаграмм', { timeout: 30000 });
-  await box.locator('[data-g=other]').click();
-  await expect(box).toContainText('Партия из текста книги: 2 диаграммы, стр. 1–2');
+  // as many diagrams confirmed by both readings: the text wins, the links lose the end of the game;
+  // both diagrams met the moves, so there is no question
+  await expect(box.locator('.sr-rd')).toContainText('Разборка из текста книги', { timeout: 30000 });
+  await expect(box).toContainText('Одна партия: 2 диаграммы, стр. 1–2');
+  await expect(box.locator('[data-g=merge]')).toHaveCount(0);
   await expect(box.locator('#sr-links')).toContainText('4.Bxc6 dxc6 5.O-O f6');
   await expect(box.locator('#sr-links')).toContainText('10.Bc2 c5');
   if (shots) { await box.scrollIntoViewIfNeeded(); await page.screenshot({ path: shots + '/12_phone_375x812_text_first_review.png' }); }
@@ -312,8 +316,7 @@ test('game header: players, place and year reach the saved game, a reference in 
   await expect(box.locator('.sr-g-pl')).toHaveText('Ivan Sokol — Pyotr Gorn, Lindau 1931');
   await expect(box).toContainText('стр. 1–2');
   await expect(box).not.toContainText('Ilya Brod');
-  await box.locator('[data-g=merge]').click();
-  await expect(box).toContainText('Одна партия');
+  await expect(box).toContainText('Одна партия'); // both diagrams met: no question
   for (let i = 0; i < 2; i++) {
     await page.locator('#sr-ok').click();
     await expect(page.locator('#sr-count')).toContainText('подтверждено: ' + (i + 1));
@@ -357,7 +360,7 @@ test('best of two readings: the diagram links win, «Другая разборк
   const box = page.locator('#sr-game');
   await expect(box.locator('.sr-rd')).toContainText('Разборка по связям диаграмм', { timeout: 30000 });
   await expect(box.locator('.sr-rd')).toContainText('Выбрана сама');
-  await expect(box).toContainText('Похоже, это одна партия');
+  await expect(box).toContainText('Одна партия: 2 позиции, стр. 1–2.'); // its only link meets: no question
   await expect(box.locator('#sr-links')).toContainText('сходится с диаграммами 1 из 1');
   await expect(box.locator('[data-relink]')).toHaveCount(0); // all links meet: no hint
   if (shots) await page.screenshot({ path: shots + '/13_best_of_two_links.png' });
@@ -365,12 +368,11 @@ test('best of two readings: the diagram links win, «Другая разборк
   await box.locator('[data-g=other]').click();
   await expect(box.locator('.sr-rd')).toContainText('Разборка из текста книги');
   await expect(box.locator('.sr-rd')).toContainText('Это ваш выбор');
-  await expect(box).toContainText('Партия из текста книги');
+  await expect(box).toContainText('Партия из текста книги: 2 диаграммы, стр. 1–2. Объединить?'); // this one does not meet
   if (shots) await page.screenshot({ path: shots + '/14_best_of_two_text.png' });
 
   await box.locator('[data-g=other]').click();
   await expect(box.locator('.sr-rd')).toContainText('Разборка по связям диаграмм');
-  await box.locator('[data-g=merge]').click();
   await expect(box).toContainText('Одна партия: 2 позиции, стр. 1–2.');
   for (let i = 0; i < 2; i++) {
     await page.locator('#sr-ok').click();
@@ -432,5 +434,114 @@ test('«Сверить связи диаграмм» reads the pages again for t
   await page.locator('#sc-review').click();
   await expect(page.locator('#sr-body')).not.toHaveAttribute('data-reading', '1', { timeout: 30000 });
   await expect(btn).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+// 23.12: a game whose every diagram met the moves is merged without the question. The coach's
+// answers win, also when the scan is opened again; diagrams saved earlier as separate records are
+// asked about, and those records stay until he answers.
+const AU = 'r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4';
+const BU = 'r1bq1rk1/2p1bppp/p1np1n2/1p2p3/4P3/1BP2N2/PP1P1PPP/RNBQR1K1 w - - 1 9';
+const TEXTS = ['1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ⓓ0 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6', '8. c3 O-O ⓓ0 9. h3 Na5 10. Bc2 c5 1-0'];
+async function putScan(page, name, texts, results) {
+  const pdf = imagePdf(texts.map((_, i) => pageGray(i))), fp = name + '|' + pdf.length;
+  const state = { fingerprint: fp, name, pages: texts.length, done: texts.map((_, i) => i), updated: Date.now(), results };
+  await page.evaluate(([st, tx]) => new Promise((ok, bad) => {
+    const rq = indexedDB.open('shakhmatnaya-tetrad-scan', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('books', { keyPath: 'id' });
+    rq.onerror = () => bad(rq.error);
+    rq.onsuccess = () => {
+      const t = rq.result.transaction('books', 'readwrite'), s = t.objectStore('books');
+      s.put({ id: 'job:' + st.fingerprint, state: st });
+      tx.forEach((text, p) => (text ? s.put({ id: 'txt:' + st.fingerprint + ':' + p, text }) : s.delete('txt:' + st.fingerprint + ':' + p)));
+      t.oncomplete = () => { rq.result.close(); ok(); };
+    };
+  }), [state, texts]);
+  return { name, mimeType: 'application/pdf', buffer: pdf };
+}
+async function openReview(page, file) {
+  await tap(page, '#btn-import');
+  await page.locator('#imp-file').setInputFiles(file);
+  await page.locator('#imp-scan').click();
+  await page.locator('#sc-review').click();
+  await expect(page.locator('#sr-body')).not.toHaveAttribute('data-reading', '1', { timeout: 30000 });
+}
+
+test('a game whose diagrams all met the moves is merged by itself; the coach\'s refusal stays', async ({ page }) => {
+  const errors = await openApp(page);
+  const file = await putScan(page, 'Синтетическая книга, сама.pdf', TEXTS, [res(0, 0, AU), res(1, 0, BU)]);
+  await openReview(page, file);
+  const box = page.locator('#sr-game'), items = page.locator('#items .item');
+  await expect(box).toContainText('Одна партия: 2 диаграммы, стр. 1–2.');
+  await expect(box).toContainText('Собрана сама');
+  // one confirmed position is enough: one game record, no separate one
+  await page.locator('#sr-ok').click();
+  await expect(page.locator('#sr-count')).toContainText('подтверждено: 1');
+  await page.locator('.sr-act [data-close]').click();
+  await goSection(page, 'tetrad');
+  await expect(items).toHaveCount(1);
+  await expect(items).toContainText('Партия, стр. 1–2');
+  // opened again: still one game, saved once
+  await openReview(page, file);
+  await page.locator('#sr-filter').selectOption('all');
+  await expect(box).toContainText('Одна партия: 2 диаграммы');
+  // «Разъединить» wins over the automatic merging, also after the scan is opened again
+  await box.locator('[data-g=split]').click();
+  await expect(box).toContainText('Вы не стали объединять');
+  await page.locator('.sr-act [data-close]').click();
+  await expect(items).toHaveCount(1);
+  await expect(items).toContainText('Диаграмма');
+  await openReview(page, file);
+  await page.locator('#sr-filter').selectOption('all');
+  await expect(box).toContainText('Вы не стали объединять');
+  await page.locator('.sr-act [data-close]').click();
+  await expect(items).toContainText('Диаграмма');
+  expect(errors).toEqual([]);
+});
+
+test('diagrams saved earlier as separate records are not merged without the question', async ({ page }) => {
+  const errors = await openApp(page);
+  const name = 'Синтетическая книга, старая.pdf', items = page.locator('#items .item'), box = page.locator('#sr-game');
+  // the scan as an earlier version left it: both diagrams confirmed as separate records (no text yet)
+  let file = await putScan(page, name, ['', ''], [res(0, 0, AU), res(1, 0, BU)]);
+  await openReview(page, file);
+  for (let i = 0; i < 2; i++) { await page.locator('#sr-ok').click(); await expect(page.locator('#sr-count')).toContainText('подтверждено: ' + (i + 1)); }
+  await page.locator('.sr-act [data-close]').click();
+  await goSection(page, 'tetrad');
+  await expect(items).toHaveCount(2);
+  // now the text of the pages is there and every diagram meets the moves
+  file = await putScan(page, name, TEXTS, [res(0, 0, AU), res(1, 0, BU)].map((r) => ({ ...r, status: 'confirmed' })));
+  await openReview(page, file);
+  await expect(box).toContainText('Партия из текста книги: 2 диаграммы, стр. 1–2. Объединить?');
+  await page.locator('.sr-act [data-close]').click();
+  await expect(items).toHaveCount(2);
+  // the coach agrees: one game instead of the two records
+  await openReview(page, file);
+  await box.locator('[data-g=merge]').click();
+  await expect(box).toContainText('Одна партия');
+  await page.locator('.sr-act [data-close]').click();
+  await expect(items).toHaveCount(1);
+  await expect(items).toContainText('Партия, стр. 1–2');
+  expect(errors).toEqual([]);
+});
+
+// A game saved before the rule of the better reading changed: it keeps the reading it was saved with.
+test('a game already in the book keeps its reading when the scan is opened again', async ({ page }) => {
+  const errors = await openApp(page);
+  const old = [res(0, 0, AU), res(1, 0, BU)].map((r) => ({ ...r, status: 'confirmed', tg: 'g', rd: 'links' }));
+  old[1].join = 'yes';
+  const file = await putScan(page, 'Синтетическая книга, сохранённая.pdf', TEXTS, old);
+  await openReview(page, file);
+  const box = page.locator('#sr-game');
+  await expect(box.locator('.sr-rd')).toContainText('Разборка по связям диаграмм');
+  await expect(box).toContainText('Одна партия: 2 позиции');
+  // the coach can take the other one; the game stays merged
+  await box.locator('[data-g=other]').click();
+  await expect(box.locator('.sr-rd')).toContainText('Разборка из текста книги');
+  await expect(box).toContainText('Одна партия: 2 диаграммы');
+  await page.locator('.sr-act [data-close]').click();
+  await goSection(page, 'tetrad');
+  await expect(page.locator('#items .item')).toHaveCount(1);
+  await expect(page.locator('#items .item')).toContainText('Партия, стр. 1–2');
   expect(errors).toEqual([]);
 });

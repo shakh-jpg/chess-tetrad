@@ -6,6 +6,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- Scan review: a diagram where the reading of the text had to start again was counted as met («2 из 2»), so
+  «Сверить связи диаграмм» was not offered in that game.
+- Scan review: a game of the book that a new reading took apart was replaced with separate records without a word;
+  now it stays until the coach answers. The refusal to merge survives a reading that found no game there.
+
 ### Changed
 - Scanned books, reading of moves: a move the first OCR pass garbled at the edge of a line («Ehel» for «♖hc1»)
   is read again with its stretch instead of being lost; bold type is measured on letters and digits only (thin
@@ -15,6 +21,13 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   comment) are «?»: a whole short variation, or a short tail after its diagram.
 - Scanned books, the better of two readings: when both reach as many diagrams, the diagram links win only if they
   have no fewer sure moves (they end at the last diagram, so the end of the game was lost).
+- Scanned books: a game whose every diagram met the moves read from the book is merged without the question
+  «Объединить?»; it goes to the book once a position of it is confirmed. The question stays where a diagram was not
+  reached, where the group has no moves, and where the diagrams are in the book already as separate records.
+  «Не объединять», «Разъединить» and «Отделить отсюда» always win, also after the text is read again.
+- Scanned books: a game read by the diagram links marks its doubtful moves with «?» on the board, like a game read
+  from the text.
+- Scanned books: a figurine the OCR put before a Russian piece letter («♘Сg5») is dropped, the letter counts.
 - Rules page: with the service worker in control, «Правила и данные» (rules.html) opened the app; the worker
   gave index.html to every navigation. Now only the app itself gets the cached shell (QA SCRUM-31 #1).
 - Library, import review and the game header count moves, not half-moves: «23 хода» instead of «45 п/х»

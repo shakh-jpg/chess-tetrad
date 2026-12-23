@@ -1,7 +1,8 @@
 // @ts-check
 // Scan results -> library items. Each diagram becomes a 'puzzle' item with its position;
 // the page and diagram number go into the source note. Diagrams marked with "?" are tasks.
-// Diagrams the coach merged into one game (scan/games.js) become ONE 'game' item instead: its
+// Diagrams merged into one game (scan/games.js: by the coach, or by the app when every diagram met
+// the moves) become ONE 'game' item instead: its
 // key positions (item.keys) in book order, each with its page, so the book page panel follows
 // the position shown. With the moves read between them (scan/game-moves.js) it is one line of
 // moves with the diagrams as marked half-moves (core/key-lines.js).
@@ -105,15 +106,17 @@ export function gameItemFrom(g, source, fp) {
   var l0 = gl.lines['-1'], text = toMovetext(l0.fen, l0.sans.map(sanObj));
   var how = gl.links && gl.linked === gl.links ? (gl.lead ? 'Ходы партии с первого хода прочитаны из книги и сверены с диаграммами.' : 'Ходы между позициями прочитаны из книги и сверены с диаграммами.')
     : gl.linked ? 'Ходы сверены не между всеми позициями: ' + gl.linked + ' из ' + gl.links + '.' : 'Позиции из книги, ходы между ними не прочитаны.';
+  /** @type {{ line: number, path: string[] }[]} */ var marks = [];
+  Object.keys(gl.lines).forEach(function (/** @type {string} */ k) { var ln = gl.lines[k]; ln.doubt.forEach(function (i) { marks.push({ line: +k, path: ln.sans.slice(0, i + 1) }); }); });
   // moves that reach the diagram but could be read otherwise (or were made up by the rules)
   var doubt = 0, mm = /** @type {any[]} */ (m);
   for (var k = 1; k < mm.length; k++) if (gl.keys[k].line === -1 && mm[k].seg) doubt += mm[k].seg.unsure || 0;
   if (gl.lead && mm[0].lead) doubt += mm[0].lead.unsure || 0;
-  if (doubt) how += ' Ходов под вопросом: ' + doubt + ' (проверьте на экране проверки скана).';
+  if (doubt) how += ' Ходов под вопросом: ' + doubt + ' (отмечены «?», проверьте).';
   var it = {
     id: gameIdOf(first), type: 'game', title: gameTitle(m, tagsOf(m)), startFen: l0.fen, text: text, autoText: text,
     plies: l0.sans.length, result: '', err: null, warn: 0,
-    keys: keys,
+    keys: keys, doubt: marks,
     note: (unchecked ? 'Распознано автоматически, не всё проверено. ' : '') + how,
     unchecked: unchecked,
     section: 'Стр. ' + (first.page + 1), srcPage: first.page + 1, num: first.index + 1,

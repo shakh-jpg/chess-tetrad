@@ -201,43 +201,45 @@ export function clearFix(b) { if (b.seg) { delete b.seg.fix; b.seg.stale = true;
  * diagram starts a new line at that diagram (line = its index). Each line ends with the moves read
  * after its last diagram (the diagram's own reading, scan/moves.js), as long as they are legal.
  * @param {Member[]} m
- * @returns {{ lines: Object<string, { fen: string, sans: string[] }>, keys: { line: number, ply: number }[], linked: number, links: number, lead: boolean }}
+ * doubt: the indices of a line's moves that are «под вопросом» (made up by the rules, read inexactly).
+ * @returns {{ lines: Object<string, { fen: string, sans: string[], doubt: number[] }>, keys: { line: number, ply: number }[], linked: number, links: number, lead: boolean }}
  */
 export function gameLines(m) {
-  /** @type {Object<string, { fen: string, sans: string[] }>} */ var lines = {};
+  /** @type {Object<string, { fen: string, sans: string[], doubt: number[] }>} */ var lines = {};
   var keys = [], linked = 0;
+  /** @param {{ sans: string[], doubt: number[] }} line @param {any[]} moves */
+  function add(line, moves) { moves.forEach(function (x) { if (x.sure === false) line.doubt.push(line.sans.length); line.sans.push(x.san); }); }
   var lead = !!(m[0].lead && m[0].lead.ok && current(null, m[0], m[0].lead));
   var cur = '-1';
-  lines[cur] = lead ? { fen: START_FEN, sans: m[0].lead.moves.map(sanOf) } : { fen: numbered(m[0].fen, m[1] && m[1].seg && m[1].seg.num), sans: [] };
+  lines[cur] = { fen: lead ? START_FEN : numbered(m[0].fen, m[1] && m[1].seg && m[1].seg.num), sans: [], doubt: [] };
+  if (lead) add(lines[cur], m[0].lead.moves);
   keys.push({ line: -1, ply: lines[cur].sans.length });
   for (var k = 1; k < m.length; k++) {
     if (linkOk(m[k - 1], m[k])) {
-      lines[cur].sans = lines[cur].sans.concat(m[k].seg.moves.map(sanOf));
+      add(lines[cur], m[k].seg.moves);
       keys.push({ line: +cur, ply: lines[cur].sans.length });
       linked++;
     } else {
       tail(lines[cur], m[k - 1]);
       cur = String(k);
-      lines[cur] = { fen: numbered(m[k].fen, m[k + 1] && m[k + 1].seg && m[k + 1].seg.num), sans: [] };
+      lines[cur] = { fen: numbered(m[k].fen, m[k + 1] && m[k + 1].seg && m[k + 1].seg.num), sans: [], doubt: [] };
       keys.push({ line: k, ply: 0 });
     }
   }
   tail(lines[cur], m[m.length - 1]);
   return { lines: lines, keys: keys, linked: linked, links: m.length - 1, lead: lead };
 }
-/** @param {any} x */
-function sanOf(x) { return x.san; }
 /** A start position with the move number the text gave. @param {string} fen @param {number} [num] */
 function numbered(fen, num) { if (!num) return fen; var p = fen.split(' '); p[5] = String(num); return p.join(' '); }
 
-/** Appends the diagram's own moves (read after it) while they stay legal. @param {{ fen: string, sans: string[] }} line @param {Member} r */
+/** Appends the diagram's own moves (read after it) while they stay legal. @param {{ fen: string, sans: string[], doubt: number[] }} line @param {Member} r */
 function tail(line, r) {
   // the reading as a list, or as movetext («9. d4 Na5»)
-  var list = r.movesList && r.movesList.length ? r.movesList.map(sanOf)
-    : String(/** @type {any} */ (r).moves || '').split(/\s+/).filter(function (t) { return t && !/^\d+\.+$/.test(t); });
+  var list = r.movesList && r.movesList.length ? r.movesList
+    : String(/** @type {any} */ (r).moves || '').split(/\s+/).filter(function (t) { return t && !/^\d+\.+$/.test(t); }).map(function (t) { return { san: t, sure: true }; });
   if (!list.length) return;
   var c = new Chess(line.fen);
   for (var i = 0; i < line.sans.length; i++) if (!c.move(line.sans[i], { sloppy: true })) return;
   if (placement(c.fen()) !== placement(r.fen)) return;
-  for (var j = 0; j < list.length; j++) { var mv = c.move(list[j], { sloppy: true }); if (!mv) break; line.sans.push(mv.san); }
+  for (var j = 0; j < list.length; j++) { var mv = c.move(list[j].san, { sloppy: true }); if (!mv) break; if (!list[j].sure) line.doubt.push(line.sans.length); line.sans.push(mv.san); }
 }

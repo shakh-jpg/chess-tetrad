@@ -26,7 +26,7 @@ import { processScanPage, readScanPageText, onScanResults, setScanResultsHandler
 import { openScanReview } from './scan-review.js';
 import { saveJob, getImages, getPageText, getPageLayer, getLinksText, putLinksText } from '../scan/scan-store.js';
 import { openScanSource } from '../scan/source.js';
-import { scanBookName, scanUpdate, mergeScanItems } from '../scan/to-items.js';
+import { scanBookName, scanUpdate, mergeScanItems, puzzleIdOf } from '../scan/to-items.js';
 import { keyCount, keyPage, keyLabel, keyBarHTML, clampKey, lineOf, lineSource, storeLineText, keyAt, lineKeys, keyNode } from './key-positions.js';
 import { pathNode } from '../core/key-lines.js';
 import { ensureBook } from './record.js';
@@ -635,9 +635,14 @@ import { savePageImages } from '../pdf-import/page-images.js';
           }
         } finally { if (src.close) src.close(); }
       },
+      // is this diagram in the book as a record of its own?
+      savedAlone: function (r) {
+        var b = S.books.filter(function (x) { return x.name === name; })[0], id = puzzleIdOf(r);
+        return !!b && b.items.some(function (it) { return it.id === id; });
+      },
       addToBook: function (results) {
         var r = ensureBook(S.books, name, function () { return uid('b'); }, Date.now());
-        // diagrams the coach merged into one game become one 'game' record (scan/games.js)
+        // diagrams merged into one game become one 'game' record (scan/games.js)
         var up = scanUpdate(results, state.results, name, fp);
         var res = mergeScanItems(r.book, up.items, up.remove);
         Store.put(JSON.parse(JSON.stringify(r.book)));
