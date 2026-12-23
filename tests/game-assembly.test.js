@@ -56,7 +56,7 @@ describe('game assembly: a game kept together when the OCR misreads type, result
     expect(gs[0].found).toBe(2);
   });
 
-  it('a bare move or two named in the comments is «?»; a longer variation keeps its marks', function () {
+  it('a few bare moves named in the comments are «?»; a longer variation keeps its marks', function () {
     var R = [diag(0, GAME, 10), diag(1, GAME, 16)];
     var read = function (v) { return readBookGames([{ page: 0, text: 'ⓜ ' + moves(0, 10) + ' ⓓ0 ⓜ ' + moves(10, 13) + ' ⓥ ' + v + ' ⓜ ' + '7...a6 ' + moves(14, 16) + ' ⓓ1' }], R)[0]; };
     var short = read('(7...Bg4)');
@@ -65,6 +65,16 @@ describe('game assembly: a game kept together when the OCR misreads type, result
     var long = read('(7...Bg4 8.h3 Bh5 9.Nbd2)');
     expect(long.vars).toBe(4);
     expect(long.doubt).toEqual([]);
+    expect(read('(7...Bg4 8.h3 Bh5)').doubt.length).toBe(3);
+  });
+
+  it('moves named after the diagram of a variation are «?»; the diagram confirms only the moves up to it', function () {
+    var line = GAME.slice(0, 13).concat(['Bg4', 'h3', 'Bh5', 'Nbd2', 'g5']);
+    var text = 'ⓜ ' + moves(0, 10) + ' ⓓ0 ⓜ ' + moves(10, 13) + ' ⓥ (7...Bg4 8.h3 Bh5 ⓓ1 ⓥ 9.Nbd2 g5) ⓜ 7...a6 ' + moves(14, 16) + ' ⓓ2';
+    var R = [diag(0, GAME, 10), diag(1, line, 16), diag(2, GAME, 16)];
+    var g = readBookGames([{ page: 0, text: text }], R)[0];
+    expect(g.found).toBe(3);
+    expect(g.doubt.map(function (d) { return d.path[d.path.length - 1]; })).toEqual(['Nbd2', 'g5']);
   });
 
   it('… also after the result of the game before and some words (no header)', function () {
