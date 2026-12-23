@@ -166,7 +166,12 @@ export function createGroupsUI(ctx) {
     if (fresh && (data.groups || []).length >= GROUPS_MAX) { ctx.toast(groupError('too_many_groups', ctx.errMsg), 'warn'); return; }
     var m = ctx.openModal(groupDialogHTML(data, group, group ? memberIds(data, group.id) : o.checked || [], o.only), 'gr-modal');
     var name = m.el.querySelector('.gr-title'), btn = m.el.querySelector('.gr-save');
-    function label() { var n = picked(m).length; if (fresh) btn.textContent = 'Создать группу' + (n ? ' · ' + studentsLabel(n) : ''); }
+    // only when the text differs: leaving the name field is a «change» too, it comes between the press and the
+    // release of the button, and Safari drops the click if the text of the button is replaced in between
+    function label() {
+      var n = picked(m).length, text = 'Создать группу' + (n ? ' · ' + studentsLabel(n) : '');
+      if (fresh && btn.textContent !== text) btn.textContent = text;
+    }
     m.el.addEventListener('change', label);
     label();
     if (name) name.addEventListener('keydown', function (/** @type {KeyboardEvent} */ e) { if (e.key === 'Enter') btn.click(); });
