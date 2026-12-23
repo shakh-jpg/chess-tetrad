@@ -50,6 +50,15 @@ export function createApi(client, opts) {
   async function withCaptcha(o) { if (captcha) o.captchaToken = await captcha(); return o; }
   async function anonSignIn() { return client.auth.signInAnonymously(captcha ? { options: await withCaptcha({}) } : undefined); }
   async function rpc(fn, args) { return unwrap(await client.rpc(fn, args || {})); }
+  // The coach's groups of students (migration 20261223000001): {groups, members}, or null before it.
+  // whoami() says whether the tables are there: a question to a missing table is a 404 in the console.
+  async function fetchGroups() {
+    var me = await rpc('whoami');
+    if (!me || me.groups !== true) return null;
+    var r = await Promise.all([pageAll(client, 'groups', 'id, name, created_at', ['created_at', 'id']), pageAll(client, 'group_members', 'group_id, student_id', ['group_id', 'student_id'])]);
+    if (r.some(function (x) { return x.error && isMissing(x.error, 'group'); })) return null; // right after the SQL the API may not know the tables yet
+    return { groups: unwrap(r[0]) || [], members: unwrap(r[1]) || [] };
+  }
   async function session() { var r = await client.auth.getSession(); return (r && r.data && r.data.session) || null; }
 
   return {
@@ -155,7 +164,8 @@ export function createApi(client, opts) {
         page('progress', 'student_id, item_id, n, ok, clean, fail, box, res, due_at, last_at', ['student_id', 'item_id']),
         fetchAll(function (a, b) { return client.from('attempts').select('id, student_id, item_id, result, mistakes, hints, seconds, at').gte('at', sinceIso).order('at').order('id').range(a, b); }),
         // the students' games without the moves (they are read when the coach opens a game)
-        page('student_games', GAME_COLS + ', source, engine_level', ['created_at', 'id'])
+        page('student_games', GAME_COLS + ', source, engine_level', ['created_at', 'id']),
+        fetchGroups()
       ]);
       var missing = [];
       // older clouds: consent_at (20261122000002), has_password (20261116000001), allow_solution (20261118000001)
@@ -173,8 +183,19 @@ export function createApi(client, opts) {
       if (r[6].error && /source|engine_level/.test(r[6].error.message || '')) { missing.push('play'); r[6] = await page('student_games', GAME_COLS, ['created_at', 'id']); }
       if (r[6].error) { if (isMissing(r[6].error, 'student_games')) missing.push('games'); else unwrap(r[6]); }
       else games = r[6].data || [];
-      return { students: unwrap(r[0]), sets: unwrap(r[1]), assignments: unwrap(r[2]), items: unwrap(r[3]), progress: unwrap(r[4]), attempts: attempts, games: games, missing: missing };
+      return { students: unwrap(r[0]), sets: unwrap(r[1]), assignments: unwrap(r[2]), items: unwrap(r[3]), progress: unwrap(r[4]), attempts: attempts, games: games,
+        groups: r[7] ? r[7].groups : null, members: r[7] ? r[7].members : [], missing: missing };
     },
+    // ---- groups of students (migration 20261223000001). The owner is always the signed-in coach; the
+    // database refuses another coach's group or student.
+    createGroup: async function (name) { return unwrap(await client.from('groups').insert({ name: name }).select('id, name, created_at').single()); },
+    // false: there is no such group any more
+    renameGroup: async function (id, name) { return (unwrap(await client.from('groups').update({ name: name }).eq('id', id).select('id')) || []).length > 0; },
+    deleteGroup: async function (id) { return unwrap(await client.from('groups').delete().eq('id', id)); },
+    // rows: [{group_id, student_id}]; those already there (another device) are skipped
+    addGroupMembers: async function (rows) { return unwrap(await client.from('group_members').upsert(rows, { onConflict: 'group_id,student_id', ignoreDuplicates: true })); },
+    removeGroupMembers: async function (groupIds, studentIds) { return unwrap(await client.from('group_members').delete().in('group_id', groupIds).in('student_id', studentIds)); },
+
     // One student's game with the moves (RLS: the coach of this student, or the student).
     studentGame: async function (id) {
       var cols = 'id, student_id, start_fen, movetext, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at';
@@ -208,10 +229,12 @@ export function createApi(client, opts) {
         optional('student_games', 'id, student_id, start_fen, movetext, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at, source, engine_level',
           'id, student_id, start_fen, movetext, opponent, event, result, color, played_on, created_at, updated_at, reviewed_at', ['created_at', 'id']),
         // «Темы» (20261203): titles, notes and links (ids and names) only
-        optional('coach_topics', TOPIC_COLS, null, ['id'])
+        optional('coach_topics', TOPIC_COLS, null, ['id']),
+        fetchGroups()
       ]);
       var coach = unwrap(r[0]);
-      return { coach: (coach && coach[0]) || {}, students: r[1], sets: r[2], items: unwrap(r[3]), assignments: unwrap(r[4]), progress: unwrap(r[5]), attempts: r[6], lessons: r[7], games: r[8], topics: r[9] };
+      return { coach: (coach && coach[0]) || {}, students: r[1], sets: r[2], items: unwrap(r[3]), assignments: unwrap(r[4]), progress: unwrap(r[5]), attempts: r[6], lessons: r[7], games: r[8], topics: r[9],
+        groups: r[10] ? r[10].groups : [], members: r[10] ? r[10].members : [] };
     },
 
     // ---- student ----

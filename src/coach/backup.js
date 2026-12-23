@@ -17,6 +17,7 @@ var F = {
   attempt: ['id', 'student_id', 'item_id', 'result', 'mistakes', 'hints', 'seconds', 'at'],
   lesson: ['id', 'students', 'status', 'started_at', 'ended_at'],
   game: ['id', 'student_id', 'start_fen', 'movetext', 'opponent', 'event', 'result', 'color', 'played_on', 'created_at', 'updated_at', 'reviewed_at', 'source', 'engine_level'],
+  group: ['id', 'name', 'created_at', 'students'], // (20261223) students: ids
   // «Темы» (20261203): titles, notes, order and links (ids and titles); deleted ones as tombstones
   topic: ['id', 'level', 'section', 'position', 'title', 'note', 'tpl', 'links', 'deleted', 'changed_at']
 };
@@ -34,7 +35,7 @@ function pick(o, keys) {
 function list(a, keys) { return Array.isArray(a) ? a.filter(function (x) { return x && typeof x === 'object'; }).map(function (x) { return pick(x, keys); }) : []; }
 
 /**
- * raw: { coach: {display_name}, students, sets, items, assignments, progress, attempts, lessons, games, topics }
+ * raw: { coach: {display_name}, students, sets, items, assignments, progress, attempts, lessons, games, topics, groups, members }
  * @returns {Record<string, any>}
  */
 export function makeCloudBackup(raw, now) {
@@ -57,7 +58,10 @@ export function makeCloudBackup(raw, now) {
     attempts: list(raw.attempts, F.attempt),
     lessons: list(raw.lessons, F.lesson),
     games: list(raw.games, F.game),
-    topics: list(raw.topics, F.topic)
+    topics: list(raw.topics, F.topic),
+    groups: list(raw.groups, F.group).map(function (g) {
+      return Object.assign(g, { students: Array.isArray(g.students) ? g.students : list(raw.members, ['group_id', 'student_id']).filter(function (m) { return m.group_id === g.id; }).map(function (m) { return m.student_id; }) });
+    })
   };
 }
 
@@ -131,12 +135,15 @@ export function parseCloudBackup(text) {
         created_at: date(g && g.created_at), updated_at: date(g && g.updated_at), reviewed_at: date(g && g.reviewed_at),
         source: g && ['engine', 'coach', 'room'].indexOf(g.source) >= 0 ? g.source : 'otb', engine_level: g && g.source === 'engine' && g.engine_level != null ? num(g.engine_level, 1, 8) : null };
     }).filter(function (g) { return g.id && g.student_id; }),
-    topics: (Array.isArray(o.topics) ? o.topics : []).slice(0, 5000).map(topicRow).filter(Boolean)
+    topics: (Array.isArray(o.topics) ? o.topics : []).slice(0, 5000).map(topicRow).filter(Boolean),
+    groups: (Array.isArray(o.groups) ? o.groups : []).slice(0, 200).map(function (g) {
+      return { id: id(g && g.id), name: str(g && g.name, 40), created_at: date(g && g.created_at), students: Array.isArray(g && g.students) ? g.students.filter(id).slice(0, 100) : [] };
+    }).filter(function (g) { return g.id && g.name; })
   }, Date.parse(o.created) || Date.now());
   b.created = date(o.created) || b.created;
   var items = b.sets.reduce(function (n, s) { return n + s.items.length; }, 0);
   return { ok: true, backup: b, summary: { students: b.students.length, sets: b.sets.length, items: items, assignments: b.assignments.length, progress: b.progress.length, attempts: b.attempts.length, games: b.games.length,
-    topics: b.topics.filter(function (t) { return !t.deleted; }).length } };
+    topics: b.topics.filter(function (t) { return !t.deleted; }).length, groups: b.groups.length } };
 }
 
 /** The backup in the shape coach/stats.js expects (view mode). */

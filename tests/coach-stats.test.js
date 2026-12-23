@@ -182,6 +182,7 @@ describe('API: paging and older clouds', () => {
       attempts: { data: null, error: { message: "Could not find the table 'public.attempts' in the schema cache", code: 'PGRST205' } }
     };
     const client = {
+      rpc: async () => ({ data: { role: 'coach' }, error: null }),
       from: (name) => {
         const q = { ops: [] };
         const chain = new Proxy({}, { get(_, op) {

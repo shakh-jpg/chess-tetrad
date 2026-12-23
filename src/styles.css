@@ -557,6 +557,18 @@ a.btn { text-decoration: none; color: inherit; }
 .st-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .st-who .hint-note { margin: 0; }
 .st-chev { flex: none; color: var(--muted); }
+/* groups of students: dialogs and the empty state (ui/groups.js) */
+.gr-modal .btn, .gr-empty .btn { min-height: 44px; }
+.gr-modal h3, .gr-row span { min-width: 0; overflow-wrap: anywhere; }
+.gr-modal .hint-note, .gr-modal p { margin: 0; }
+.gr-pick { flex: none; max-height: 40vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.gr-row { display: flex; gap: 10px; min-height: 44px; padding: 6px 12px; font-size: 15px; cursor: pointer; }
+.gr-row + .gr-row { border-top: 1px solid var(--line); }
+.gr-row input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.gr-more { align-self: flex-start; }
+.btn.danger-fill { background: var(--bad); color: var(--bad-ink); border-color: var(--bad); }
+.gr-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 14px; border: 1px dashed var(--muted); border-radius: 12px; }
+.gr-empty .hint-note { margin: 0; }
 .add-dashed { min-height: 48px; border: 1px dashed var(--muted); background: transparent; white-space: normal; }
 .st-more { justify-content: flex-start; }
 .cv-acts { margin-left: auto; }

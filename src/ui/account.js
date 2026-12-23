@@ -774,7 +774,7 @@ export function initAccount(ctx) {
         var file = makeCloudBackup(await api.coachBackup(), Date.now());
         await ctx.saveFile('tetrad-cloud-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(file, null, 1), 'application/json');
         ctx.lsSet('st.cloudBackupAt', Date.now());
-        ctx.toast('Копия облака сохранена: учеников ' + file.students.length + ', наборов ' + file.sets.length + ', партий учеников ' + file.games.length + (file.topics.length ? ', тем ' + file.topics.filter(function (t) { return !t.deleted; }).length : '') + '. Храните файл в надёжном месте: в нём ники, прогресс и партии учеников.');
+        ctx.toast('Копия облака сохранена: учеников ' + file.students.length + ', наборов ' + file.sets.length + ', партий учеников ' + file.games.length + (file.topics.length ? ', тем ' + file.topics.filter(function (t) { return !t.deleted; }).length : '') + (file.groups.length ? ', групп ' + file.groups.length : '') + '. Храните файл в надёжном месте: в нём ники, прогресс и партии учеников.');
       } catch (e) { ctx.toast(errMsg(e), 'bad'); }
       finally { b.disabled = false; }
     });
@@ -809,7 +809,7 @@ export function initAccount(ctx) {
   function showCloudCopy(panel, r) {
     var b = r.backup, sm = r.summary, st = coachStats(backupToData(b), Date.now());
     panel.innerHTML = '<div class="acc-card cv-copy"><h4>Копия облака от ' + esc(new Date(b.created).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })) + '</h4>' +
-      '<p class="hint-note">Учеников: ' + sm.students + ', наборов: ' + sm.sets + ' (записей ' + sm.items + '), назначений: ' + sm.assignments + ', строк прогресса: ' + sm.progress + ', попыток: ' + sm.attempts + ', партий учеников: ' + sm.games + (sm.topics ? ', тем: ' + sm.topics : '') + '. Это просмотр: в облако ничего не записывается.</p>' +
+      '<p class="hint-note">Учеников: ' + sm.students + ', наборов: ' + sm.sets + ' (записей ' + sm.items + '), назначений: ' + sm.assignments + ', строк прогресса: ' + sm.progress + ', попыток: ' + sm.attempts + ', партий учеников: ' + sm.games + (sm.topics ? ', тем: ' + sm.topics : '') + (sm.groups ? ', групп: ' + sm.groups : '') + '. Это просмотр: в облако ничего не записывается.</p>' +
       groupHTML(st) +
       (st.students.length ? '<div class="acc-list">' + st.students.map(function (s) { return studentRowHTML(s); }).join('') + '</div>' : '') +
       '<div class="seg wrap"><button class="btn primary" id="cc-import"' + (sm.sets ? '' : ' disabled') + '>Добавить наборы в библиотеку</button><button class="btn" id="cc-close">Закрыть</button></div>' +

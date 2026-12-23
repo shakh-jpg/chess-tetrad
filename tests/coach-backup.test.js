@@ -38,7 +38,7 @@ describe('cloud copy', () => {
   it('round trip: download → open gives the same statistics', () => {
     const r = parseCloudBackup(JSON.stringify(makeCloudBackup(raw(), Date.UTC(2026, 10, 22))));
     expect(r.ok).toBe(true);
-    expect(r.summary).toEqual({ students: 1, sets: 1, items: 3, assignments: 1, progress: 1, attempts: 1, games: 0, topics: 0 });
+    expect(r.summary).toEqual({ students: 1, sets: 1, items: 3, assignments: 1, progress: 1, attempts: 1, games: 0, topics: 0, groups: 0 });
     const st = coachStats(backupToData(r.backup), Date.UTC(2026, 10, 22, 12));
     expect(st.students[0]).toMatchObject({ nick: 'Арман', total: 3, solved: 1, due: 1, hasPassword: true });
   });
@@ -82,6 +82,7 @@ describe('cloud copy', () => {
       lessons: { data: null, error: { message: "Could not find the table 'public.lessons' in the schema cache", code: 'PGRST205' } }
     };
     const client = {
+      rpc: async () => ({ data: { role: 'coach' }, error: null }),
       from: (name) => {
         const q = { ops: [] };
         const chain = new Proxy({}, { get(_, op) {
