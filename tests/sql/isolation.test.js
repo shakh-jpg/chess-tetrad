@@ -14,6 +14,7 @@ const ALL = ['20261114000001_init.sql', '20261116000001_student_password.sql', '
   '20261126000001_play.sql', '20261130000001_takeback.sql'];
 const NEW = MIG('20261203000001_topics_coaches.sql').replace("'ВПИШИТЕ_СВОЮ_ПОЧТУ'", "'admin@example.com'");
 const DEL = MIG('20261204000001_admin_delete_coach.sql');
+const LATER = [MIG('20261213000001_security.sql'), MIG('20261223000001_groups.sql')];
 
 const U = {
   A: { sub: '00000000-0000-4000-8000-0000000000a1', email: 'a@example.com' },
@@ -70,6 +71,7 @@ beforeAll(async () => {
   for (const f of ALL) await db.exec(MIG(f));
   await db.exec(NEW);
   await db.exec(DEL);
+  for (const sql of LATER) await db.exec(sql);
   for (const u of Object.values(U)) {
     await db.query('insert into auth.users (id, email, is_anonymous, email_confirmed_at) values ($1, $2, $3, $4)', [u.sub, u.email || null, !!u.is_anonymous, u.email ? new Date() : null]);
   }
@@ -94,6 +96,8 @@ beforeAll(async () => {
   X.hall = hall.hall_id; X.hallGame = hall.games[0].id;
   expect((await rpc(U.a1, 'play_move', { p_game: X.hallGame, p_ply: 0, p_uci: E4[0], p_san: E4[1], p_fen: E4[2], p_end: null })).ok).toBe(true);
   expect(await rpc(U.A, 'push_topics', { p_rows: JSON.stringify([{ id: 'tA', level: 'novice', section: 'tactics', title: 'Тема A', links: [], changed_at: 5 }]) })).toMatchObject({ saved: 1 });
+  X.group = (await rows(U.A, "insert into public.groups (name) values ('Группа A') returning id"))[0].id;
+  await as(U.A, 'insert into public.group_members (group_id, student_id) values ($1, $2)', [X.group, X.s1]);
 
   // coach B's own world (so «nothing» is not just an empty database)
   X.sb = await student(U.B, U.b1, 'Ерлан');
@@ -105,7 +109,7 @@ const OTHERS = [['coach B', 'B'], ['administrator', 'admin']];
 
 describe.each(OTHERS)('%s cannot read anything of coach A', (_, key) => {
   const who = () => U[key];
-  it('tables: students, sets, set_items, assignments, progress, attempts, student_games, lessons, coach_topics, coaches', async () => {
+  it('tables: students, sets, set_items, assignments, progress, attempts, student_games, lessons, coach_topics, groups, group_members, coaches', async () => {
     const mine = { B: true, admin: false }[key];
     const ids = (await rows(who(), 'select id from public.students')).map((r) => r.id);
     expect(ids).toEqual(mine ? [X.sb] : []);
@@ -116,7 +120,7 @@ describe.each(OTHERS)('%s cannot read anything of coach A', (_, key) => {
       expect(await rows(who(), `select * from public.${t} where student_id in ($1, $2)`, [X.s1, X.s2])).toEqual([]);
     }
     expect(await rows(who(), 'select * from public.lessons')).toEqual([]);
-    expect(await rows(who(), 'select * from public.coach_topics')).toEqual([]);
+    for (const t of ['coach_topics', 'groups', 'group_members']) expect(await rows(who(), `select * from public.${t}`)).toEqual([]);
     expect((await rows(who(), 'select user_id from public.coaches')).map((r) => r.user_id)).toEqual([who().sub]);
   });
   it('closed tables stay closed', async () => {
@@ -134,6 +138,9 @@ describe.each(OTHERS)('%s cannot read anything of coach A', (_, key) => {
     expect((await as(who(), 'delete from public.set_items where set_id = $1', [X.set])).affectedRows).toBe(0);
     expect((await as(who(), 'delete from public.assignments where set_id = $1', [X.set])).affectedRows).toBe(0);
     expect((await as(who(), 'delete from public.progress where student_id = $1', [X.s1])).affectedRows).toBe(0);
+    expect((await as(who(), 'delete from public.groups where id = $1', [X.group])).affectedRows).toBe(0);
+    expect((await as(who(), 'delete from public.group_members where group_id = $1', [X.group])).affectedRows).toBe(0);
+    await expect(as(who(), 'insert into public.group_members (group_id, student_id) values ($1, $2)', [X.group, X.sb])).rejects.toThrow(/row-level security/);
     await expect(as(who(), "insert into public.set_items (set_id, kind, start_fen) values ($1, 'puzzle', $2)", [X.set, FEN])).rejects.toThrow(/row-level security/);
     await expect(as(who(), 'insert into public.sets (coach_id, title) values ($1, $2)', [U.A.sub, 'x'])).rejects.toThrow(/row-level security/);
     // give a set to coach A's student: neither own set → A's student nor A's set → anyone
@@ -201,7 +208,7 @@ describe.each(OTHERS)('%s cannot read anything of coach A', (_, key) => {
 describe('the same checks are positive for coach A (the tests above are not empty by accident)', () => {
   it('coach A sees own students, data and channels', async () => {
     expect((await rows(U.A, 'select id from public.students order by created_at')).map((r) => r.id)).toEqual([X.s1, X.s2, X.sNo]);
-    for (const t of ['progress', 'attempts', 'student_games']) expect((await rows(U.A, `select * from public.${t}`)).length).toBeGreaterThan(0);
+    for (const t of ['progress', 'attempts', 'student_games', 'groups', 'group_members']) expect((await rows(U.A, `select * from public.${t}`)).length).toBeGreaterThan(0);
     expect(await rpc(U.A, 'play_get', { p_game: X.hallGame })).not.toBe(null);
     expect(await canWrite(U.A, 'lesson:' + X.lesson + ':c', 'broadcast')).toBe(true);
     expect(await canRead(U.A, 'play:' + X.hallGame, 'broadcast')).toBe(true);
@@ -217,7 +224,7 @@ describe('students of one coach against the other coach', () => {
     for (const t of ['progress', 'attempts', 'student_games']) {
       expect(await rows(U.b1, `select * from public.${t} where student_id = $1`, [X.s1])).toEqual([]);
     }
-    expect(await rows(U.b1, 'select * from public.coach_topics')).toEqual([]);
+    for (const t of ['coach_topics', 'groups', 'group_members']) expect(await rows(U.b1, `select * from public.${t}`)).toEqual([]);
     expect(await canRead(U.b1, 'lesson:' + X.lesson + ':c', 'broadcast')).toBe(false);
     expect(await canWrite(U.b1, 'lesson:' + X.lesson + ':s', 'presence')).toBe(false);
     expect(await canRead(U.b1, 'play:' + X.hallGame, 'broadcast')).toBe(false);
@@ -276,6 +283,7 @@ describe('what the API roles may call at all', () => {
       where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity`);
     expect(r.rows).toEqual([]);
   });
+  // groups (20261223000001) add no callable function: the coach works with the tables under RLS
   it('authenticated: the known list (a new function must be added here on purpose)', async () => {
     const r = await db.query(`select distinct p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute') order by 1`);
