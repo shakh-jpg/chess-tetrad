@@ -49,11 +49,12 @@ export function recogFontReady() {
 /**
  * Moves for a position from the page text (see scan/moves.js readMoves). Without a □/■ marker
  * the side to move is unknown: both are tried, and the side whose moves read better is returned.
+ * toks: tokenize(text) when the caller has it (the runs read on it are kept, scan/moves.js).
  */
-export function movesFor(fen, text, sideKnown) {
-  var sides = sideKnown === false ? ['w', 'b'] : [fen.split(' ')[1]], best = null;
+export function movesFor(fen, text, sideKnown, toks) {
+  var sides = sideKnown === false ? ['w', 'b'] : [fen.split(' ')[1]], best = null, list = toks || tokenize(text || '');
   sides.forEach(function (s) {
-    var f = fen.replace(/ [wb] /, ' ' + s + ' '), run = readMoves(f, tokenize(text || ''));
+    var f = fen.replace(/ [wb] /, ' ' + s + ' '), run = readMoves(f, list);
     if (!best || run.sure > best.run.sure) best = { run: run, fen: f };
   });
   var r = best.run;
@@ -72,13 +73,14 @@ export function movesFor(fen, text, sideKnown) {
 export async function processScanPage(img, page, file, opts) {
   // the diagrams in reading order (columns): the order of a game's positions (scan/games.js)
   var boards = readingOrder(findBoards(img), img.width);
-  if (boards.length) await recogFontReady();
   var prof = profileName(file), samples = { old: Samples.list(prof), nn: Samples.nnList(prof) };
   var ocr = null;
   if (opts && opts.ocr && (boards.length || opts.onText)) {
     ocr = await pageText(img, boards, page, opts);
     if (!boards.length) return [];
   }
+  // (after the text: pages ask for their text in page order, scan/ocr.js)
+  if (boards.length) await recogFontReady();
   var out = [];
   for (var k = 0; k < boards.length; k++) {
     var b = boards[k], mk = readMarker(img, b);
@@ -106,9 +108,6 @@ export async function processScanPage(img, page, file, opts) {
   return out;
 }
 
-// A page may take this long to read; then the text is left for later (the diagrams are kept).
-export var PAGE_TEXT_WAIT = 240000;
-
 /**
  * The page text with OCR (or the PDF text layer), stored through opts.onText. When the text cannot
  * be read (the OCR files did not load: offline on the first scan, a failed download; a page that
@@ -116,18 +115,12 @@ export var PAGE_TEXT_WAIT = 240000;
  * text and «Дочитать текст» reads it later. @returns {Promise<any>} null without text
  */
 async function pageText(img, boards, page, opts) {
-  var timer = null, ocr;
-  try {
-    ocr = await Promise.race([
-      ocrPage(img, boards, opts.text || null),
-      new Promise(function (_, fail) { timer = setTimeout(function () { fail(new Error('page text: too slow')); }, PAGE_TEXT_WAIT); })
-    ]);
-  } catch (e) {
-    clearTimeout(timer);
+  var ocr;
+  try { ocr = await ocrPage(img, boards, opts.text || null); }
+  catch (e) {
     if (opts.onTextFail) await opts.onTextFail(e);
     return null;
   }
-  clearTimeout(timer);
   if (opts.onText) await opts.onText(page, ocr.marked, ocr.layer);
   // the older reading of the page for the diagram links (scan/best-of.js)
   if (opts.onLinksText) await opts.onLinksText(page, (await ocrPageLinks(img, boards)).marked);
@@ -138,8 +131,9 @@ async function pageText(img, boards, page, opts) {
 // Without a □/■ marker the side to move comes from the moves (movesFor tries both).
 // keep: results that stay as they are (a board the coach confirmed, moves already there or removed)
 function pageMoves(out, text, keep) {
-  var fens = out.map(function (r) { return !r.valid ? null : keep && keep(r) ? r.fen : r.sideKnown ? r.fen : movesFor(r.fen, r.text, false).fen; });
-  readPageMoves(fens, tokenize(text)).forEach(function (run, k) {
+  var toks = tokenize(text);
+  var fens = out.map(function (r) { return !r.valid ? null : keep && keep(r) ? r.fen : r.sideKnown ? r.fen : movesFor(r.fen, r.text, false, r.text === text ? toks : undefined).fen; });
+  readPageMoves(fens, toks).forEach(function (run, k) {
     if (!fens[k] || !run.moves.length || (keep && keep(out[k]))) return;
     out[k].fen = fens[k]; out[k].side = fens[k].split(' ')[1];
     out[k].moves = toMovetext(fens[k], run.moves);

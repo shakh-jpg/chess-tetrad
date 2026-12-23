@@ -22,6 +22,7 @@ import { createImportDialog } from './import-dialog.js';
 import { createEditorDialog } from './editor-dialog.js';
 import { createRecordDialog } from './record-dialog.js';
 import { createScanDialog, SCAN_DPI } from './scan-dialog.js';
+import { ocrClose } from '../scan/ocr.js';
 import { processScanPage, readScanPageText, onScanResults, setScanResultsHandler, profileName, learnBoard, recognizeAgain, referenceFromScan, linksPageText } from '../scan/process.js';
 import { openScanReview } from './scan-review.js';
 import { saveJob, getImages, getPageText, getPageLayer, getLinksText, putLinksText } from '../scan/scan-store.js';
@@ -633,7 +634,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
             if (progress) progress(i, pages.length);
             await putLinksText(fp, pages[i], await linksPageText(await src.renderPage(pages[i], SCAN_DPI)));
           }
-        } finally { if (src.close) src.close(); }
+        } finally { if (src.close) src.close(); ocrClose(); }
       },
       // is this diagram in the book as a record of its own?
       savedAlone: function (r) {

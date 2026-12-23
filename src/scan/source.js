@@ -1,5 +1,6 @@
 // A scanned book as a sequence of page images: one interface for PDF (pdf.js) and DjVu (worker).
-// renderPage(i, dpi) -> { width, height, gray: Uint8ClampedArray } — one page at a time.
+// renderPage(i, dpi, more) -> { width, height, gray: Uint8ClampedArray }. more: the page is drawn again
+// next (another dpi), so its decoded picture is kept until then.
 import { openPdf } from '../pdf-import/files.js';
 import { textLayerWords } from './text-layer.js';
 
@@ -24,14 +25,15 @@ async function openPdfSource(file) {
   var doc = await openPdf(await file.arrayBuffer());
   return {
     kind: 'pdf', pages: doc.numPages,
-    renderPage: async function (i, dpi) {
+    renderPage: async function (i, dpi, more) {
       var page = await doc.getPage(i + 1), vp = page.getViewport({ scale: dpi / 72 });
       var cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
       var ctx = cv.getContext('2d', { willReadFrequently: true });
       ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
-      await page.render({ canvas: cv, canvasContext: ctx, viewport: vp }).promise;
+      // 'print': not tied to animation frames, which stop when the tab is hidden (the scan stopped with them)
+      await page.render({ canvas: cv, canvasContext: ctx, viewport: vp, intent: 'print' }).promise;
       var out = { width: cv.width, height: cv.height, gray: grayFromCanvas(cv) };
-      cv.width = cv.height = 0; page.cleanup();
+      cv.width = cv.height = 0; if (!more) page.cleanup();
       return out;
     },
     // words of the page's text layer in the pixels of the page rendered at dpi

@@ -1,5 +1,5 @@
 // "Распознать скан": page range, progress, cancel and continue for scanned PDF / DjVu books.
-// Pages are rendered one at a time (memory-friendly); the per-page processing (diagram search,
+// A few pages are read at once on a computer, one on a phone (scan-job.js pagesAtOnce); the per-page processing (diagram search,
 // OCR) is plugged in through ctx.processPage. Nothing leaves the device.
 // The page text (diagram numbers, the moves of the games) is always read (17.12: the coach's
 // decision, there is no «Читать текст» box any more). Pages processed without text (older scans,
@@ -9,19 +9,22 @@ import { openModal, toast } from './dialogs.js';
 import { loadJob, saveJob, stashImages, putPageText, pagesWithoutText, getImages, putImages } from '../scan/scan-store.js';
 import { ocrClose } from '../scan/ocr.js';
 import { openScanSource, fileFingerprint } from '../scan/source.js';
-import { createScanJob, newScanState, runPages, textFailReason, pagesShort } from '../scan/scan-job.js';
+import { createScanJob, createEta, etaLabel, newScanState, pagesAtOnce, runPages, textFailReason, pagesShort } from '../scan/scan-job.js';
 import { countLabel } from './plural.js';
 
 export var SCAN_DPI = 200;
 // the page text is read from a sharper picture (moves are small type)
 export var TEXT_DPI = 300;
+// the text of this many pages in a row was not read: the reading is broken, not a page
+var TEXT_FAILS = 5;
 
 // ctx: { processPage(img, page, file, opts) -> Promise<results[]>, readText?(img, page, results, opts) -> Promise<boolean>, onResults(state, file) }
 export function createScanDialog(ctx) {
   async function open(file) {
     var m = openModal('<h3>Распознать скан</h3><div id="sc-body"><p class="hint-note">Открываю «' + esc(file.name) + '»…</p></div>', 'wide');
-    var body = $('#sc-body', m.el), source = null, job = null;
-    m.onclose = function () { if (job) job.cancel(); if (source) source.close(); ocrClose(); };
+    var body = $('#sc-body', m.el), source = null, job = null, closed = false;
+    // the pages being read are dropped; the ones already read are saved
+    m.onclose = function () { closed = true; if (job) job.abort(); if (source) source.close(); ocrClose(); };
     try { source = await openScanSource(file); }
     catch (e) {
       body.innerHTML = '<p class="status bad">' + esc(e.message || String(e)) + '</p><div class="modal-act"><button class="btn" data-close>Закрыть</button></div>';
@@ -47,7 +50,7 @@ export function createScanDialog(ctx) {
     function renderSetup() {
       var done = state.done.length;
       body.innerHTML =
-        '<p class="hint-note">В книге ' + countLabel(source.pages, 'страница', 'страницы', 'страниц') + '. Страницы обрабатываются по одной прямо на этом устройстве; файл никуда не отправляется. ' +
+        '<p class="hint-note">В книге ' + countLabel(source.pages, 'страница', 'страницы', 'страниц') + '. Страницы обрабатываются прямо на этом устройстве; файл никуда не отправляется. ' +
         'Вместе с диаграммами читается текст: номера диаграмм и ходы партий (в первый раз загрузится около 11 МБ). Можно остановить и потом продолжить с того же места.</p>' +
         (done ? '<p class="status warn">Уже обработано: ' + countLabel(done, 'страница', 'страницы', 'страниц') + ', найдено: ' + state.results.length + '.' +
           (state.results.length ? ' <button class="btn" id="sc-review">Проверить найденное</button>' : '') + '</p>' : '') +
@@ -72,15 +75,18 @@ export function createScanDialog(ctx) {
 
     // onlyText: «Дочитать текст» (only the text of the done pages without it)
     async function runRange(from, to, onlyText) {
-      var total = runPages(state, from, to, noText, onlyText).length, fail = null, textRead = 0;
+      var total = runPages(state, from, to, noText, onlyText).length, fail = null, textRead = 0, textFails = 0;
+      var atOnce = pagesAtOnce(), eta = createEta(atOnce);
       body.innerHTML = '<div class="progress"><div class="pbar"><i id="sc-fill"></i></div><p id="sc-txt">' +
-        (total ? (onlyText ? 'Дочитываю текст: страница 1 из ' + total : 'Читаю страницу 1 из ' + total) + '…' : 'Готовлю страницы…') + '</p></div>' +
+        (total ? (onlyText ? 'Дочитываю текст: страница 1 из ' + total : 'Читаю страницу 1 из ' + total) + '…' : 'Готовлю страницы…') + '</p><p class="hint-note" id="sc-eta"></p></div>' +
         '<p class="status warn" id="sc-warn" hidden></p>' +
         '<div class="modal-act"><button class="btn" id="sc-stop">Остановить</button></div>';
-      var fill = body.querySelector('#sc-fill'), txt = body.querySelector('#sc-txt'), warn = body.querySelector('#sc-warn');
-      // the text could not be read: the scan goes on without it (the diagrams are kept)
+      var fill = body.querySelector('#sc-fill'), txt = body.querySelector('#sc-txt'), warn = body.querySelector('#sc-warn'), left = body.querySelector('#sc-eta');
+      if (total > 5) left.textContent = 'Оцениваю время…';
+      // the text could not be read: the scan goes on without it (the diagrams are kept). One page
+      // that was not read is left for «Дочитать текст», the text of the other pages is read on.
       function onTextFail(e) {
-        if (fail) return;
+        if (fail || closed || (!e.load && ++textFails < TEXT_FAILS)) return;
         fail = e;
         warn.hidden = false;
         warn.textContent = 'Текст страниц не читается: ' + textFailReason(e) + '. Диаграммы ищу дальше; ходы можно будет дочитать позже.';
@@ -88,10 +94,10 @@ export function createScanDialog(ctx) {
         if (onlyText && job) job.cancel();
       }
       function textOpts(text) {
-        return { ocr: !fail, text: text, onText: function (p, t, layer) { return putPageText(fp, p, t, layer); }, onTextFail: onTextFail };
+        return { ocr: !fail, text: text, onText: function (p, t, layer) { textFails = 0; return putPageText(fp, p, t, layer); }, onTextFail: onTextFail };
       }
       job = createScanJob({
-        source: source, state: state, dpi: SCAN_DPI,
+        source: source, state: state, dpi: SCAN_DPI, parallel: atOnce,
         textDpi: function () { return fail ? 0 : TEXT_DPI; },
         textLater: noText,
         processPage: async function (img, page, text) { return stashImages(fp, ctx.processPage ? await ctx.processPage(img, page, file, textOpts(text)) : []); },
@@ -102,18 +108,24 @@ export function createScanDialog(ctx) {
         },
         save: function (st) { return saveJob(st); }
       });
-      body.querySelector('#sc-stop').addEventListener('click', function () { job.cancel(); txt.textContent = 'Останавливаю после текущей страницы…'; });
+      body.querySelector('#sc-stop').addEventListener('click', function () { job.cancel(); left.textContent = ''; txt.textContent = atOnce > 1 ? 'Останавливаю: дочитываю начатые страницы…' : 'Останавливаю после текущей страницы…'; });
       try {
         var r = await job.run(from, to, function (p) {
+          eta.page();
           fill.style.width = (total ? p.index / total * 100 : 100) + '%';
+          if (job && job.cancelled) return; // «Останавливаю…» stays
+          var time = etaLabel(p.index < total ? eta.left(total - p.index) : null);
+          left.textContent = time ? time.charAt(0).toUpperCase() + time.slice(1) : p.index < total && total > 5 ? 'Оцениваю время…' : '';
           txt.textContent = (onlyText ? 'Дочитываю текст: прочитано страниц ' : 'Прочитано страниц: ') + p.index + ' из ' + total + ' (стр. ' + (p.page + 1) + ')' +
             (onlyText ? '' : ' · найдено: ' + p.found);
         }, onlyText);
-        job = null;
+        job = null; ocrClose();
+        if (closed) return;
         await refreshNoText();
-        renderDone(r.finished && !(onlyText && fail), fail, textRead);
+        renderDone(r.finished && !(onlyText && fail), fail, textRead, r.failed);
       } catch (e) {
-        job = null;
+        job = null; ocrClose();
+        if (closed) return;
         await refreshNoText();
         body.innerHTML = '<p class="status bad">Ошибка на странице: ' + esc(e.message || String(e)) + '. Обработанное сохранено — можно продолжить.</p>' +
           '<div class="modal-act"><button class="btn" data-close>Закрыть</button><button class="btn primary" id="sc-again">Продолжить</button></div>';
@@ -122,10 +134,12 @@ export function createScanDialog(ctx) {
       }
     }
 
-    function renderDone(finished, fail, textRead) {
-      body.innerHTML = '<p class="status ' + (finished && !noText.length ? 'good' : 'warn') + '">' + (finished ? 'Готово.' : 'Остановлено.') + ' Обработано ' +
+    function renderDone(finished, fail, textRead, failed) {
+      body.innerHTML = '<p class="status ' + (finished && !noText.length && !failed.length ? 'good' : 'warn') + '">' + (finished ? 'Готово.' : 'Остановлено.') + ' Обработано ' +
         countLabel(state.done.length, 'страница', 'страницы', 'страниц') + ' из ' + source.pages + ', найдено: ' + state.results.length + '.' +
         (textRead ? ' Текст дочитан: ' + countLabel(textRead, 'страница', 'страницы', 'страниц') + '.' : '') + '</p>' +
+        (failed.length ? '<p class="status warn" id="sc-failed">Не получилось прочитать: ' + countLabel(failed.length, 'страница', 'страницы', 'страниц') + ' (' + pagesShort(failed.map(function (x) { return x.page; })) + ') — ' +
+          esc(failed[0].error && failed[0].error.message || String(failed[0].error)) + '. Остальные прочитаны. <button class="btn" id="sc-retry">Прочитать ещё раз</button></p>' : '') +
         (noText.length ? '<p class="status warn" id="sc-notext">Текст не прочитан: ' + countLabel(noText.length, 'страница', 'страницы', 'страниц') + ' (' + pagesShort(noText) + ')' +
           (fail ? ' — ' + esc(textFailReason(fail)) : '') + '. Диаграммы сохранены, ходов партий там пока нет. ' +
           (fail && typeof navigator !== 'undefined' && navigator.onLine === false ? 'Когда появится интернет, нажмите ' : 'Можно нажать ') + textButton() + '</p>' : '') +
@@ -135,6 +149,9 @@ export function createScanDialog(ctx) {
       body.querySelector('[data-close]').addEventListener('click', m.close);
       body.querySelector('#sc-more').addEventListener('click', renderSetup);
       bindReview(); bindText();
+      // only the pages not done yet inside the range of the failed ones
+      var again = body.querySelector('#sc-retry');
+      if (again) again.addEventListener('click', function () { runRange(failed[0].page, failed[failed.length - 1].page, failed.every(function (x) { return state.done.indexOf(x.page) >= 0; })); });
     }
     function bindReview() {
       var rv = body.querySelector('#sc-review');

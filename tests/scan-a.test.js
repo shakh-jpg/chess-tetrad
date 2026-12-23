@@ -92,11 +92,12 @@ describe('scan job: one page at a time, cancel and continue', () => {
     expect(st.results.map((x) => x.page)).toEqual([0, 1, 2, 3, 4, 5]);
   });
 
-  it('an error on a page keeps what was done before', async () => {
+  it('an error on a page: the page is left not done, the others are read', async () => {
     const st = newScanState('fp', 'b', 3);
     const job = createScanJob({ source: { pages: 3, renderPage: async (i) => { if (i === 1) throw new Error('bad page'); return img; } },
       state: st, dpi: 200, pause: noPause, save: () => {}, processPage: () => [] });
-    await expect(job.run(0, 2)).rejects.toThrow('bad page');
-    expect(st.done).toEqual([0]);
+    const r = await job.run(0, 2);
+    expect(r.failed.map((f) => f.page + ' ' + f.error.message)).toEqual(['1 bad page']);
+    expect(st.done).toEqual([0, 2]);
   });
 });
