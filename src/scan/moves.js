@@ -437,10 +437,12 @@ export function wideSpans(words) {
 /**
  * The second pass now and then puts a figurine where there is none: before another figurine
  * («♘♗xd2») or before a move number («♘14.a3»). Neither exists in a move record: only the
- * figurine next to the square is kept. @param {string} t
+ * figurine next to the square is kept. In a book with letters it also puts one before the letter
+ * («♘Сg5» for «Сg5»): a move has one piece, and the letter is the one printed. @param {string} t
  */
 export function tidyFigurines(t) {
-  return t.replace(/[♔♕♖♗♘]+(?=[♔♕♖♗♘])/g, '').replace(/[♔♕♖♗♘]+(?=\d{1,2}\s*[.…])/g, '');
+  return t.replace(/[♔♕♖♗♘]+(?=[♔♕♖♗♘])/g, '').replace(/[♔♕♖♗♘]+(?=\d{1,2}\s*[.…])/g, '')
+    .replace(/[♔♕♖♗♘]+(?=(?:Кр|[КФЛС])[a-h1-8:x])/g, '');
 }
 
 /** Does w start a new line after prev (words in reading order)? @param {any} prev @param {any} w */

@@ -84,3 +84,10 @@ describe('type of a stretch', () => {
     expect(boldSpans(g, words, words.slice(-2), true)).toEqual([false, true]);
   });
 });
+
+describe('a figurine before a Russian piece letter', () => {
+  it('is dropped: the printed letter is the piece', () => {
+    expect(tidyFigurines('16. ♘Сg5 ♘Крe7 ♗Л:d1')).toBe('16. Сg5 Крe7 Л:d1');
+    expect(tidyFigurines('♘f3 ♗xd4 ♘h4')).toBe('♘f3 ♗xd4 ♘h4');
+  });
+});
