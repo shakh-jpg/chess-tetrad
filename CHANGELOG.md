@@ -7,6 +7,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Fixed
+- A wrong move in a puzzle is easy to see: the banner turns red. On a laptop the puzzle board and its buttons fit
+  the screen; on a phone the scan review board fits, and moves, filters and search are at least 44 px to tap (SCRUM-33).
+- Messages on a phone stay at the top, off the board; over a dialog they sit above its buttons.
 - Scan review: a diagram where the reading of the text had to start again was counted as met («2 из 2»), so
   «Сверить связи диаграмм» was not offered in that game.
 - Scan review: a game of the book that a new reading took apart was replaced with separate records without a word;

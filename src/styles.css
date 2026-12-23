@@ -126,9 +126,9 @@ h2, h3 { margin: 0; font-family: var(--f-text); font-weight: 600; text-wrap: bal
 }
 .board-row { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 10px; width: min(100%, calc(100dvh - 300px)); min-width: min(100%, 280px); margin-inline: auto; }
 @media (min-width: 900px) {
-  #pane-board:has(#banner:not(:empty)) .board-row { width: min(100%, calc(100dvh - 380px)); }
+  #pane-board:has(#banner:not(:empty)) .board-row { width: min(100%, calc(100dvh - 340px)); }
   #app:has(> .ban:not([hidden])) .board-row { width: min(100%, calc(100dvh - 360px)); }
-  #app:has(> .ban:not([hidden])) #pane-board:has(#banner:not(:empty)) .board-row { width: min(100%, calc(100dvh - 440px)); }
+  #app:has(> .ban:not([hidden])) #pane-board:has(#banner:not(:empty)) .board-row { width: min(100%, calc(100dvh - 400px)); }
 }
 .evalbar { position: relative; background: #17212B; border-radius: 3px; overflow: hidden; }
 .evalbar i { position: absolute; left: 0; right: 0; bottom: 0; height: 50%; background: #F4F7FA; transition: height .35s; }
@@ -637,7 +637,13 @@ a.btn { text-decoration: none; color: inherit; }
   /* the card stays in view while the list scrolls */
   .st-cardcol { position: sticky; top: 0; max-height: calc(100dvh - 90px); overflow: auto; }
 }
-/* on phones the toast sits above the bottom bar (line 598) so it never covers page/modal headings */
+@media (max-width: 767px) {
+  /* on a phone the toast is on top: it must not cover the board, the recording buttons or the bottom
+     bar; over a dialog it sits above the dialog's buttons (body:has(.modal-back) above) */
+  body:not(:has(.modal-back)) .toast { top: calc(10px + env(safe-area-inset-top, 0px)); bottom: auto; transform: translate(-50%, -20px); }
+  body:not(:has(.modal-back)) .toast.show { transform: translate(-50%, 0); }
+  .toast { width: max-content; }
+}
 .stage-head p, .hint-note, .page-lead { text-wrap: pretty; }
 .explain p { text-wrap: pretty; }
 
