@@ -8,7 +8,8 @@
 // the diagrams joined by a game of either reading (a text game, or a group of linked diagrams).
 // In a unit the reading wins that reaches more diagrams through its moves (a diagram reached by
 // moves read from the text is a checkpoint passed: those moves are confirmed); on a tie the one
-// with fewer moves «под вопросом»; a reading with no moves at all never wins over one with moves.
+// with fewer moves «под вопросом», if it has no fewer sure moves (the links end at the last diagram:
+// the rest of the game must not be lost); a reading with no moves at all never wins over one with moves.
 // The coach can take the other reading of a unit on the review screen («Другая разборка»):
 //   state.rpick[diagram id] = 'text' | 'links' (on every diagram of the unit: units change when
 //   the text is read again, the coach's choice stays with the diagrams)
@@ -137,7 +138,7 @@ export function better(t, l) {
   if (!l || !l.moves) return 'text';
   if (!t.moves) return 'links';
   if (t.linked !== l.linked) return t.linked > l.linked ? 'text' : 'links';
-  return l.unsure < t.unsure ? 'links' : 'text';
+  return l.unsure < t.unsure && l.moves - l.unsure >= t.moves - t.unsure ? 'links' : 'text';
 }
 
 /**

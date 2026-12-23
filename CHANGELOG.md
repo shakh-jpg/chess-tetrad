@@ -13,6 +13,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a stray figurine before another one or before a move number is dropped.
 - Scanned books: in a variation, up to three sure moves in a row that no diagram confirms (often just named in a
   comment) are «?»: a whole short variation, or a short tail after its diagram.
+- Scanned books, the better of two readings: when both reach as many diagrams, the diagram links win only if they
+  have no fewer sure moves (they end at the last diagram, so the end of the game was lost).
 - Rules page: with the service worker in control, «Правила и данные» (rules.html) opened the app; the worker
   gave index.html to every navigation. Now only the app itself gets the cached shell (QA SCRUM-31 #1).
 - Library, import review and the game header count moves, not half-moves: «23 хода» instead of «45 п/х»

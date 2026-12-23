@@ -15,7 +15,8 @@ describe('best of two: which reading wins', () => {
   it('more diagrams confirmed by moves wins; on a tie fewer moves «под вопросом»', () => {
     expect(better(S(3, 50, 90), S(2, 0, 20))).toBe('text');
     expect(better(S(2, 0, 90), S(5, 9, 20))).toBe('links');
-    expect(better(S(4, 10, 90), S(4, 3, 20))).toBe('links');
+    expect(better(S(4, 10, 26), S(4, 3, 20))).toBe('links');
+    expect(better(S(3, 5, 77), S(3, 0, 68))).toBe('text'); // the links lose the moves after the last diagram
     expect(better(S(4, 3, 90), S(4, 3, 20))).toBe('text'); // a full tie: the text (it has the variations)
   });
   it('a reading without moves never wins over one with moves', () => {
