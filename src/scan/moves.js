@@ -158,8 +158,20 @@ function numberBefore(tokens, i) {
   return 0;
 }
 
-/** Consecutive legal moves from token i (move numbers and annotations skipped). */
+// Runs already read on a token list. The lines of one page start again and again from the same
+// place in the same position (every candidate start, both sides of a diagram without a marker), and
+// a run depends only on the position and the place. Kept while the token list lives.
+/** @type {WeakMap<string[], Map<string, any>>} */ var runsOf = new WeakMap();
+
+/** Consecutive legal moves from token i (move numbers and annotations skipped). Shared: not to be changed by the caller. */
 function scanRun(fen, tokens, i) {
+  var known = runsOf.get(tokens), key = i + '|' + fen;
+  if (!known) { known = new Map(); runsOf.set(tokens, known); }
+  var run = known.get(key);
+  if (!run) { run = readRun(fen, tokens, i); known.set(key, run); }
+  return run;
+}
+function readRun(fen, tokens, i) {
   var c = new Chess(fen), run = [], sure = 0, j = i;
   for (; j < tokens.length; j++) {
     var t = tokens[j];
@@ -256,8 +268,8 @@ function nextStepIn(pos, tokens, from, expNum, flags) {
       if (score > bestS) { bestS = score; best = { m: m, rr: rr }; }
     });
     if (best && bestS >= 18) {
-      best.rr.moves.unshift({ san: best.m.san, sure: false, tok: tokens[k], ti: k });
-      return best.rr;
+      var bridge = { san: best.m.san, sure: false, tok: tokens[k], ti: k };
+      return Object.assign({}, best.rr, { moves: [bridge].concat(best.rr.moves) });
     }
     if (expNum && !flags) return null; // the numbered place is there but nothing fits
   }
@@ -298,7 +310,7 @@ export function readMoves(fen, tokens) {
   for (var k = 0; k < tokens.length; k++) {
     if (isNumber(tokens[k]) || isAnnotation(tokens[k]) || !numberBefore(tokens, k)) continue;
     var r = scanRun(fen, tokens, k);
-    if (r.moves.length && r.moves[0].sure && r.sure * 2 >= r.moves.length) cands.push(Object.assign(r, { start: k }));
+    if (r.moves.length && r.moves[0].sure && r.sure * 2 >= r.moves.length) cands.push(Object.assign({}, r, { start: k }));
   }
   var best = none;
   cands.forEach(function (c) {

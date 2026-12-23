@@ -670,8 +670,11 @@ var Chess = function(fen) {
    * r1bqkbnr/ppp2ppp/2n5/1B1pP3/4P3/8/PPPP2PP/RNBQK1NR b KQkq - 2 4
    * 4. ... Nge7 is overly disambiguated because the knight on c6 is pinned
    * 4. ... Ne7 is technically the valid SAN
+   *
+   * Changed for this app: `legal` is the list of all legal moves of the position when the caller
+   * has it, so it is not generated again for every move (the disambiguation needs it).
    */
-  function move_to_san(move, sloppy) {
+  function move_to_san(move, sloppy, legal) {
     var output = ''
 
     if (move.flags & BITS.KSIDE_CASTLE) {
@@ -679,7 +682,7 @@ var Chess = function(fen) {
     } else if (move.flags & BITS.QSIDE_CASTLE) {
       output = 'O-O-O'
     } else {
-      var disambiguator = get_disambiguator(move, sloppy)
+      var disambiguator = get_disambiguator(move, sloppy, legal)
 
       if (move.piece !== PAWN) {
         output += move.piece.toUpperCase() + disambiguator
@@ -1024,8 +1027,8 @@ var Chess = function(fen) {
   }
 
   /* this function is used to uniquely identify ambiguous moves */
-  function get_disambiguator(move, sloppy) {
-    var moves = generate_moves({ legal: !sloppy })
+  function get_disambiguator(move, sloppy, legal) {
+    var moves = !sloppy && legal ? legal : generate_moves({ legal: !sloppy })
 
     var from = move.from
     var to = move.to
@@ -1126,11 +1129,16 @@ var Chess = function(fen) {
 
     var moves = generate_moves()
     for (var i = 0, len = moves.length; i < len; i++) {
+      // the SAN of a move names its target square (castling apart): no need to write the others
+      var named =
+        moves[i].flags & (BITS.KSIDE_CASTLE | BITS.QSIDE_CASTLE) ||
+        clean_move.indexOf(algebraic(moves[i].to)) !== -1
       // try the strict parser first, then the sloppy parser if requested
       // by the user
       if (
-        clean_move === stripped_san(move_to_san(moves[i])) ||
-        (sloppy && clean_move === stripped_san(move_to_san(moves[i], true)))
+        named &&
+        (clean_move === stripped_san(move_to_san(moves[i], false, moves)) ||
+          (sloppy && clean_move === stripped_san(move_to_san(moves[i], true))))
       ) {
         return moves[i]
       } else {
@@ -1175,9 +1183,9 @@ var Chess = function(fen) {
   }
 
   /* pretty = external move object */
-  function make_pretty(ugly_move) {
+  function make_pretty(ugly_move, legal) {
     var move = clone(ugly_move)
-    move.san = move_to_san(move, false)
+    move.san = move_to_san(move, false, legal)
     move.to = algebraic(move.to)
     move.from = algebraic(move.from)
 
@@ -1356,6 +1364,11 @@ var Chess = function(fen) {
 
       var ugly_moves = generate_moves(options)
       var moves = []
+      // all legal moves of the position, for the disambiguation (once, not once per move)
+      var whole =
+        typeof options === 'undefined' ||
+        (!('square' in options) && !('legal' in options))
+      var legal = whole ? ugly_moves : ugly_moves.length ? generate_moves() : []
 
       for (var i = 0, len = ugly_moves.length; i < len; i++) {
         /* does the user want a full move object (most likely not), or just
@@ -1366,9 +1379,9 @@ var Chess = function(fen) {
           'verbose' in options &&
           options.verbose
         ) {
-          moves.push(make_pretty(ugly_moves[i]))
+          moves.push(make_pretty(ugly_moves[i], legal))
         } else {
-          moves.push(move_to_san(ugly_moves[i], false))
+          moves.push(move_to_san(ugly_moves[i], false, legal))
         }
       }
 
