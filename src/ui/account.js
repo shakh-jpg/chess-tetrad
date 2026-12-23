@@ -24,6 +24,8 @@ import { setCloudCopy } from './data-dialog.js';
 import { nav } from './shell.js';
 import { playHooks } from '../play/play.js';
 
+import { createGroupsUI, groupsOn, sortedGroups, groupsEmptyHTML, groupError } from './groups.js';
+import { ALL, SOLO, SOLO_NAME, hasGroups, pageStudents, pageGroup, studentTag, switchHTML, groupCardsHTML, groupPageHTML, studentGroupsHTML, studyModeHTML, bindStudyMode } from './groups-view.js';
 import { STUDENT_GAMES_BOOK, studentDataBooks } from '../coach/local-data.js';
 import { attachPreview } from './preview.js';
 import { pendingInvite, clearInvite, openCoachesDialog, readInviteHash } from './coach-invites.js';
@@ -492,7 +494,7 @@ export function initAccount(ctx) {
     try { await api.signOut(); } catch (e) { /* offline: sign out locally anyway */ }
     ctx.lsSet('st.cloud', false);
     try { localStorage.removeItem(COACH_CACHE); } catch (e) { /* storage blocked */ } // the students' data does not stay on a shared device
-    lastGot = null;
+    lastGot = null; from = ALL;
     var n = dropGames ? removeBooks(studentDataBooks(ctx.S.books)) : 0;
     sync.state.role = 'none'; sync.state.profile = null; roleChanged(); renderSignedOut(m, body);
     ctx.toast(n ? 'Вы вышли. Партии учеников удалены с этого устройства.' : 'Вы вышли из аккаунта.');
@@ -501,6 +503,18 @@ export function initAccount(ctx) {
   // ---------------------------------------------------------------- «Ученики» section
   // Coach's data: from the cloud, or (offline) the last copy saved on this device.
   var COACH_CACHE = 'st.coachCache', lastGot = null, loading = null;
+  // The list a student's card belongs to: 'all', 'g-<group>' or 'solo' (the header «Назад» leads there).
+  var from = ALL;
+  function cardParent() {
+    var d = lastGot && lastGot.data;
+    return !d || !hasGroups(d) ? null : from !== ALL && pageStudents(d, from) ? from : ALL;
+  }
+  function isListPage(id) { return id === ALL || id === SOLO || /^g-/.test(id || ''); }
+  nav.setStudentsParent(function (route) { return isListPage(route.id) ? null : cardParent(); });
+  var groupsUI = createGroupsUI({
+    api: function () { return api; }, data: function () { return lastGot ? lastGot.data : {}; }, openModal: ctx.openModal, toast: ctx.toast, errMsg: errMsg,
+    changed: groupsChanged
+  });
   async function loadCoachData() {
     try {
       var data = await api.coachOverview();
@@ -538,46 +552,114 @@ export function initAccount(ctx) {
 
   function gamesOf(data, sid) { return (data.games || []).filter(function (g) { return g.student_id === sid; }); }
 
+  // Left: the groups, or a list of students. Right: a group's page or a student's card. A phone shows one
+  // of them. Before the groups' SQL: the list of students and the card, as before the groups.
   function drawStudents(route) {
     var h = host(); if (!h || !lastGot) return;
-    var got = lastGot, data = got.data, missing = data.missing || [];
+    var got = lastGot, data = got.data, on = groupsOn(data), has = hasGroups(data);
     var st = coachStats(data, Date.now());
-    var noAttempts = missing.indexOf('attempts') >= 0, noConsent = missing.indexOf('consent') >= 0;
+    var noAttempts = (data.missing || []).indexOf('attempts') >= 0;
     var tipsHidden = !!(ctx.lsGet(TIPS_KEY, {}) || {}).hidden;
     var off = got.offline ? ' disabled' : '';
     var wide = window.innerWidth >= 1100;
-    var sel = route.id ? st.students.filter(function (s) { return s.id === route.id; })[0] : null;
-    if (route.id && !sel) { nav.go('students', null, { replace: true }); return; }
-    if (!sel && wide) sel = st.students[0] || null;
-    h.innerHTML = '<div class="st-wrap" data-view="' + (route.id ? 'card' : 'list') + '">' +
+    var page = has && isListPage(route.id) ? route.id : null, sel = null;
+    if (!route.id && has && wide) page = 'g-' + sortedGroups(data)[0].id;
+    if (page) from = page;
+    if (route.id && !page) sel = st.students.filter(function (s) { return s.id === route.id; })[0] || null;
+    // no such student, or a group that was deleted: the list
+    if (route.id && !sel && !(page && (page === ALL || pageStudents(data, page)))) { nav.go('students', null, { replace: true }); return; }
+    var leftAll = !has || page === ALL || !!(sel && cardParent() === ALL);
+    if (page === ALL) page = null;
+    if (!sel && !page && wide && leftAll) sel = st.students[0] || null;
+    var tips = tipsHidden ? '' : tipsHTML(tipsSteps(data, { lessonStarted: !!ctx.lsGet(LESSON_FLAG, 0), groups: has }));
+    var sum = groupHTML(st, { noAttempts: noAttempts, title: on ? 'Все ученики' : '' });
+    var add = '<button class="btn add-dashed" id="acc-add"' + off + '>+ Добавить ученика</button><div id="acc-panel"></div>';
+    var list = '<div class="st-list" id="st-list" data-left="' + (leftAll ? ALL : '') + '"></div>';
+    h.innerHTML = '<div class="st-wrap" data-view="' + (route.id && route.id !== ALL ? 'card' : 'list') + '">' +
       '<div class="st-listcol">' +
       (got.offline ? '<p class="status warn">Нет связи с облаком. Показаны данные, загруженные ' + esc(new Date(got.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) + '. Добавлять учеников и назначать наборы можно, когда появится интернет.</p>' : '') +
-      (tipsHidden ? '' : tipsHTML(tipsSteps(data, { lessonStarted: !!ctx.lsGet(LESSON_FLAG, 0) }))) +
-      groupHTML(st, { noAttempts: noAttempts }) +
-      '<h2 class="page-sub">Ученики</h2>' +
-      (st.students.length ? '<div class="acc-list">' + st.students.map(function (s) {
-        var games = gamesOf(data, s.id);
-        return studentLinkHTML(s, { consent: !noConsent, on: sel && sel.id === s.id, newGames: games.filter(function (g) { return !g.reviewed_at; }).length });
-      }).join('') + '</div>' : '<p class="empty-note">Учеников пока нет. Нажмите «+ Добавить ученика».</p>') +
-      '<button class="btn add-dashed" id="acc-add"' + off + '>+ Добавить ученика</button>' +
-      '<div id="acc-panel"></div>' +
+      (on ? '<div id="st-switch"></div>' + tips + (leftAll ? add : '') + list + sum
+        : tips + sum + '<h2 class="page-sub">Ученики</h2>' + list + add) +
       '<div class="seg wrap st-more"><button class="btn" id="acc-refresh">Обновить</button>' + (tipsHidden ? '<button class="btn" id="cv-tips-show">Показать подсказки снова</button>' : '') + '</div>' +
       '</div>' +
-      '<div class="st-cardcol" id="st-card">' + (sel ? '' : '<p class="empty-note">Выберите ученика в списке.</p>') + '</div></div>';
-    if (route.id && sel) nav.setTitle(sel.nick);
+      '<div class="st-cardcol" id="st-card">' + (sel || page ? '' : '<p class="empty-note">Выберите ученика в списке.</p>') + '</div></div>';
+    drawList(st, sel ? sel.id : page);
     var tipsClose = h.querySelector('#cv-tips-close'), tipsShow = h.querySelector('#cv-tips-show');
     if (tipsClose) tipsClose.addEventListener('click', function () { ctx.lsSet(TIPS_KEY, { hidden: true }); drawStudents(nav.route()); });
     if (tipsShow) tipsShow.addEventListener('click', function () { ctx.lsSet(TIPS_KEY, { hidden: false }); drawStudents(nav.route()); });
     h.querySelector('#acc-refresh').addEventListener('click', reload);
-    h.querySelector('#acc-add').addEventListener('click', function () { addStudentPanel(h.querySelector('#acc-panel')); });
+    var addBtn = h.querySelector('#acc-add');
+    if (addBtn) addBtn.addEventListener('click', function () { addStudentPanel(h.querySelector('#acc-panel')); });
+    if (route.id && sel) nav.setTitle(sel.nick);
     if (sel) drawCard(h.querySelector('#st-card'), sel.id);
+    else if (page) drawGroupPage(h.querySelector('#st-card'), page, route.id);
+  }
+
+  function studentRows(st, ids, onId, tags) {
+    var data = lastGot.data, noConsent = (data.missing || []).indexOf('consent') >= 0;
+    return st.students.filter(function (s) { return !ids || ids.indexOf(s.id) >= 0; }).map(function (s) {
+      return studentLinkHTML(s, { consent: !noConsent, on: onId === s.id, newGames: gamesOf(data, s.id).filter(function (g) { return !g.reviewed_at; }).length, tag: tags ? studentTag(data, s.id) : '' });
+    }).join('');
+  }
+
+  // The switch and the list on the left; drawn apart, so that a change of groups does not wipe the
+  // new student's form or the code shown there. onId: the student or the page on the right.
+  function drawList(st, onId) {
+    var el = document.getElementById('st-list'), sw = document.getElementById('st-switch');
+    var data = lastGot.data, has = hasGroups(data), all = el.getAttribute('data-left') === ALL;
+    if (sw) sw.innerHTML = has ? switchHTML(st.students.length, all ? ALL : '') : groupsEmptyHTML(lastGot.offline);
+    if (all) {
+      el.innerHTML = st.students.length ? '<div class="acc-list">' + studentRows(st, null, onId, has) + '</div>' : '<p class="empty-note">Учеников пока нет. Нажмите «+ Добавить ученика».</p>';
+    } else {
+      el.innerHTML = groupCardsHTML(data, st, { on: onId && !isListPage(onId) ? cardParent() : onId, offline: lastGot.offline, noAttempts: (data.missing || []).indexOf('attempts') >= 0 });
+    }
+    var create = document.getElementById('gr-new');
+    if (create) create.addEventListener('click', function () { groupsUI.edit(null, { done: function (id) { nav.go('students', 'g-' + id); } }); });
+  }
+
+  function drawGroupPage(el, page, routeId) {
+    var data = lastGot.data, group = pageGroup(data, page), ids = pageStudents(data, page), name = group ? group.name : SOLO_NAME;
+    var st = coachStats(Object.assign({}, data, { students: data.students.filter(function (s) { return ids.indexOf(s.id) >= 0; }) }), Date.now());
+    el.innerHTML = groupPageHTML(page, name, st.group, studentRows(st, null, null, false), { offline: lastGot.offline, noAttempts: (data.missing || []).indexOf('attempts') >= 0 });
+    if (routeId) nav.setTitle(name);
+    if (!group) return;
+    el.querySelector('#gp-rename').addEventListener('click', function () { groupsUI.edit(group.id, { only: 'name' }); });
+    el.querySelector('#gp-add').addEventListener('click', function () { groupsUI.edit(group.id, { only: 'students' }); });
+    el.querySelector('#gp-del').addEventListener('click', function () { groupsUI.remove(group.id); });
+  }
+
+  function drawCardGroups(sid, nick) {
+    var el = document.getElementById('cv-groups');
+    if (!el || !lastGot) return;
+    el.innerHTML = studentGroupsHTML(lastGot.data, sid, lastGot.offline);
+    var b = el.querySelector('#cv-gr');
+    if (b) b.addEventListener('click', function () { groupsUI.editStudent(sid, nick); });
+  }
+
+  // A group or its students changed (saved in the cloud already): the copy on the device and the screen.
+  function groupsChanged() {
+    if (!lastGot) return;
+    ctx.lsSet(COACH_CACHE, { at: lastGot.at, data: lastGot.data });
+    if (nav.section() !== 'students' || !document.getElementById('st-list')) return;
+    var focus = document.activeElement && document.activeElement.id;
+    var card = document.getElementById('cv-groups');
+    if (card) {
+      // a student's card: only its line, a form opened in the card stays
+      var st = coachStats(lastGot.data, Date.now()), sid = card.getAttribute('data-card');
+      var s = st.students.filter(function (x) { return x.id === sid; })[0];
+      drawList(st, sid);
+      if (s) drawCardGroups(sid, s.nick);
+    } else drawStudents(nav.route());
+    var b = focus && document.getElementById(focus);
+    if (b && b !== document.activeElement) b.focus({ preventScroll: true });
   }
 
   function addStudentPanel(panel) {
     panel.innerHTML = '<div class="acc-card"><label class="fld">Ник ученика (без фамилии)<input id="acc-nick" type="text" maxlength="40" placeholder="Например: Арман"></label>' +
-      '<label class="chk"><input type="checkbox" id="acc-consent"> Согласие родителя получено</label>' +
+      '<label class="chk"><input type="checkbox" id="acc-consent"> Согласие родителя получено</label>' + studyModeHTML(lastGot ? lastGot.data : {}) +
       '<p class="hint-note">Без согласия родителя (или другого законного представителя) ученик не создаётся. В облаке сохранится только дата этой отметки. Что хранится и кто видит — <a href="' + RULES_URL + '" target="_blank" rel="noopener">«Правила и данные»</a>; ссылку можно отправить родителям.</p>' +
       '<div class="seg wrap"><button class="btn primary" id="acc-create" disabled>Создать и показать код</button><button class="btn" id="acc-add-cancel">Отмена</button></div><p id="acc-create-st" class="status"></p></div>';
+    var chosenGroups = bindStudyMode(panel.querySelector('#acc-mode'));
     var consent = panel.querySelector('#acc-consent'), createBtn = panel.querySelector('#acc-create');
     consent.addEventListener('change', function () { createBtn.disabled = !consent.checked; });
     panel.querySelector('#acc-add-cancel').addEventListener('click', function () { panel.innerHTML = ''; });
@@ -591,7 +673,13 @@ export function initAccount(ctx) {
         var r = await api.createStudent(panel.querySelector('#acc-nick').value, consent.checked);
         if (!r.ok) { status(st2, 'bad', errorText(r.error)); return; }
         if (r.consentNotStored) ctx.toast('Облако ещё не обновлено (этап 6, шаг 2): дата согласия не сохранилась. После обновления отметьте её кнопкой «Отметить согласие».', 'warn');
-        showCode(panel, r.nick, r.code, reload);
+        // the student exists already: a failure here must not hide the code
+        var groups = chosenGroups(), warn = '';
+        if (groups.length) {
+          try { await api.addGroupMembers(groups.map(function (g) { return { group_id: g, student_id: r.student_id }; })); }
+          catch (e) { warn = 'Ученик создан, но в группу не добавлен. ' + groupError(e, errMsg) + ' Добавить можно позже: карточка ученика → «Добавить в группу».'; }
+        }
+        showCode(panel, r.nick, r.code, reload, warn);
       } catch (e) { status(st2, 'bad', errMsg(e)); }
       finally { createBtn.removeAttribute('aria-busy'); createBtn.disabled = !consent.checked; }
     });
@@ -609,11 +697,16 @@ export function initAccount(ctx) {
     el.innerHTML = studentDetailHTML(s, {
       noAttempts: noAttempts, noBack: true,
       headActions: '<div class="seg wrap cv-acts"><button class="btn primary" id="cv-assign"' + off + '>Назначить набор</button><button class="btn" id="cv-report">Отчёт для родителей</button><button class="btn" id="cv-play"' + off + '>Вызвать на партию</button></div>',
+      beforeTiles: groupsOn(data) ? '<div class="gr-line" id="cv-groups" data-card="' + esc(sid) + '"></div>' : '',
       afterTiles: studentGamesHTML(games, { missing: missing.indexOf('games') >= 0, nick: s.nick, now: Date.now(), offline: got.offline })
     }) +
       '<div class="cv-foot"><button class="btn" id="cv-code"' + off + '>Код и пароль для входа</button>' +
       (!noConsent && !row.consent_at ? '<button class="btn" id="cv-consent"' + off + '>Отметить согласие родителя</button>' : '') +
       '<button class="btn danger" id="cv-del"' + off + '>Удалить ученика</button></div>';
+    // on a phone the header «Назад» does it
+    var up = cardParent();
+    if (up && up !== ALL && window.innerWidth >= 1100) el.insertAdjacentHTML('afterbegin', '<a class="btn gr-up" href="#/students/' + encodeURIComponent(up) + '">← ' + esc((pageGroup(data, up) || { name: SOLO_NAME }).name) + '</a>');
+    drawCardGroups(sid, s.nick);
     var panel = el.querySelector('#cv-panel');
     el.querySelector('#cv-report').addEventListener('click', function () {
       renderParentReport(panel, s, { coachName: ((sync && sync.state.profile) || {}).display_name || '', noAttempts: noAttempts, toast: ctx.toast, appUrl: location.origin + location.pathname });
@@ -642,7 +735,7 @@ export function initAccount(ctx) {
     });
     el.querySelector('#cv-del').addEventListener('click', async function () {
       if (!confirm('Удалить ученика «' + s.nick + '» и весь его прогресс и партии из облака? Это нельзя отменить.')) return;
-      try { await api.deleteStudent(sid); ctx.toast('Ученик «' + s.nick + '» удалён.'); lastGot = null; nav.go('students', null, { replace: true }); } catch (e) { ctx.toast(errMsg(e)); }
+      try { await api.deleteStudent(sid); ctx.toast('Ученик «' + s.nick + '» удалён.'); var up = cardParent(); lastGot = null; nav.go('students', up, { replace: true }); } catch (e) { ctx.toast(errMsg(e)); }
     });
     el.querySelectorAll('[data-game]').forEach(function (b) { b.addEventListener('click', function () { openStudentGame(b.getAttribute('data-game'), s.nick); }); });
     el.querySelectorAll('[data-review]').forEach(function (b) {
@@ -684,8 +777,8 @@ export function initAccount(ctx) {
     ctx.openItem(book, item);
   }
 
-  function showCode(panel, nick, code, done) {
-    panel.innerHTML = '<div class="acc-card acc-code"><p>Код для ученика «<b>' + esc(nick) + '</b>»:</p><p class="acc-big mono">' + esc(code) + '</p>' +
+  function showCode(panel, nick, code, done, warn) {
+    panel.innerHTML = '<div class="acc-card acc-code"><p>Код для ученика «<b>' + esc(nick) + '</b>»:</p><p class="acc-big mono">' + esc(code) + '</p>' + (warn ? '<p class="status warn">' + esc(warn) + '</p>' : '') +
       '<p class="hint-note">Передайте код ученику лично или в сообщении. Он одноразовый и действует 7 дней. Ученик: «Профиль → Аккаунт → Я ученик».</p>' +
       '<div class="seg wrap"><button class="btn" id="acc-copy">Скопировать</button><button class="btn primary" id="acc-done">Готово</button></div></div>';
     panel.querySelector('#acc-copy').addEventListener('click', function () {

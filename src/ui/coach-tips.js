@@ -9,7 +9,7 @@ export var LESSON_FLAG = 'st.tips.lesson'; // set by live/live.js when the coach
 
 /**
  * @param {{students?: any[], assignments?: any[]}} data
- * @param {{lessonStarted?: boolean}} [flags]
+ * @param {{lessonStarted?: boolean, groups?: boolean}} [flags] groups: the students are behind the switch «Все ученики»
  * @returns {Array<{key: string, title: string, text: string, done: boolean}>}
  */
 export function tipsSteps(data, flags) {
@@ -17,7 +17,7 @@ export function tipsSteps(data, flags) {
   var students = data.students || [];
   return [
     { key: 'add', title: 'Добавить ученика', done: students.length > 0,
-      text: 'Кнопка «+ Добавить ученика» ниже → ник без фамилии → отметьте «Согласие родителя получено».' },
+      text: (flags.groups ? '«Все ученики» → «+ Добавить ученика»' : 'Кнопка «+ Добавить ученика» ниже') + ' → ник без фамилии → отметьте «Согласие родителя получено».' },
     { key: 'code', title: 'Выдать код', done: students.some(function (s) { return !!s.bound_at; }),
       text: 'Передайте ученику код из 12 знаков. Он открывает приложение: «Профиль → Аккаунт → Я ученик» и вводит код. Код действует 7 дней.' },
     { key: 'assign', title: 'Назначить набор', done: (data.assignments || []).length > 0,

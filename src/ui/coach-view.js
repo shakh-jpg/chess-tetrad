@@ -40,18 +40,19 @@ export function progressBar(solved, failed, total) {
   return '<span class="cv-pbar" role="img" aria-label="решено ' + s + '%"><span class="cv-pb-ok" style="width:' + s + '%"></span><span class="cv-pb-bad" style="width:' + f + '%"></span></span>';
 }
 
-function tile(value, label, cls) { return '<div class="cv-tile' + (cls ? ' ' + cls : '') + '"><b>' + esc(value) + '</b><span>' + esc(label) + '</span></div>'; }
+export function tile(value, label, cls) { return '<div class="cv-tile' + (cls ? ' ' + cls : '') + '"><b>' + esc(value) + '</b><span>' + esc(label) + '</span></div>'; }
 
+// The summary of all students. opts.title: «Все ученики» once the cloud has groups (ui/groups.js).
 export function groupHTML(st, opts) {
   opts = opts || {};
   var g = st.group;
   if (!g.students) return '';
-  return '<section class="cv-group"><h4>Группа</h4><div class="cv-tiles">' +
+  return '<section class="cv-group"><h4>' + esc(opts.title || 'Группа') + '</h4><div class="cv-tiles">' +
     tile(g.students, countLabel(g.students, 'ученик', 'ученика', 'учеников').replace(/^\d+ /, '') + ' (вошли ' + g.joined + ')') +
     tile(pct(g.solved, g.total) + '%', 'решено (' + g.solved + ' из ' + g.total + ')') +
     tile(g.due, 'пора повторить', g.due ? 'due' : '') +
     tile(g.activeWeek + ' из ' + g.students, 'занимались за 7 дней') +
-    '</div>' + (opts.noAttempts ? '<p class="hint-note">Активность по дням появится после обновления облака (этап 6, см. инструкцию).</p>' : activityChart(g.days, 'Попытки всей группы')) +
+    '</div>' + (opts.noAttempts ? '<p class="hint-note">Активность по дням появится после обновления облака (этап 6, см. инструкцию).</p>' : activityChart(g.days, opts.title ? 'Попытки всех учеников' : 'Попытки всей группы')) +
     (g.sets.length ? '<div class="cv-sets">' + g.sets.map(function (s) {
       return '<div class="cv-set"><span class="cv-set-t">' + esc(s.title) + ' <span class="hint-note">· ' + countLabel(s.students, 'ученик', 'ученика', 'учеников') + '</span></span>' + progressBar(s.solved, 0, s.total) + '<span class="cv-set-n">' + pct(s.solved, s.total) + '%</span></div>';
     }).join('') + '</div>' : '') + '</section>';
@@ -72,7 +73,7 @@ export function studentRowHTML(s, opts) {
 }
 
 // One line of the students list in «Ученики»: the whole line opens the student's card.
-// opts: { consent: show a missing consent, on: the selected one, newGames: games not reviewed yet }
+// opts: { consent: show a missing consent, on: the selected one, tag: the student's groups (text), newGames: games not reviewed yet }
 export function studentLinkHTML(s, opts) {
   opts = opts || {};
   var parts = [];
@@ -85,6 +86,7 @@ export function studentLinkHTML(s, opts) {
     '<span class="st-ava" aria-hidden="true">' + initial + '</span>' +
     '<span class="st-who"><b>' + esc(s.nick) + '</b><span class="hint-note">' + esc(parts.join(' · ')) +
     (opts.consent && !s.consentAt ? ' · <b class="warn">согласие не отмечено</b>' : '') + '</span>' +
+    (opts.tag ? '<span class="st-tag">' + esc(opts.tag) + '</span>' : '') +
     (s.total ? progressBar(s.solved, s.failed, s.total) : '') + '</span>' +
     '<svg class="st-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>';
 }
@@ -128,13 +130,13 @@ export function studentGamesHTML(games, opts) {
 }
 
 // Detailed screen of one student.
-// opts: { noAttempts, headActions (HTML), afterTiles (HTML), noBack: no «← Все ученики» (the header has «Назад») }
+// opts: { noAttempts, headActions (HTML), beforeTiles (HTML), afterTiles (HTML), noBack: no «← Все ученики» (the header has «Назад») }
 export function studentDetailHTML(s, opts) {
   opts = opts || {};
   var w = s.week;
   var html = '<div class="cv-head">' + (opts.noBack ? '' : '<button class="btn" id="cv-back">← Все ученики</button>') + '<h4>' + esc(s.nick) + '</h4>' +
     '<span class="hint-note">' + (s.joined ? 'был ' + fmtDate(s.lastSeen) : 'ещё не ввёл код') + '</span>' + (opts.headActions || '') + '</div>' +
-    '<div id="cv-panel"></div>' +
+    '<div id="cv-panel"></div>' + (opts.beforeTiles || '') +
     '<div class="cv-tiles">' +
     tile(s.solved + ' из ' + s.total, 'решено' + (s.clean ? ', сразу ' + s.clean : '')) +
     tile(s.due, 'пора повторить', s.due ? 'due' : '') +

@@ -28,6 +28,7 @@
     "src/coach/backup.js",
     "src/ui/coach-tips.js",
     "src/ui/groups.js",
+    "src/ui/groups-view.js",
     "src/ui/plural.js",
     "src/ui/library.js",
     "src/ui/backup.js",

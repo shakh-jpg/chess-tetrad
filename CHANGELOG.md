@@ -6,6 +6,14 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Groups of students for the coach (E12-1). «Ученики» has a switch «Группы | Все ученики»: cards of the groups, a page
+  for every group (numbers, students, «+ Добавить учеников», «Переименовать», «Удалить группу»); a student may be in
+  several groups. Students of no group are in «Индивидуально» (computed, not a group in the cloud). Groups can be
+  changed in the student's card and chosen when a student is added. Deleting a group keeps the students, their sets
+  and progress. Only the coach sees groups. They come with the coach's data on every device and are in the cloud copy.
+  Needs the SQL `20261223000001_groups.sql`; before it the section looks as before.
+
 ### Fixed
 - A wrong move in a puzzle is easy to see: the banner turns red. On a laptop the puzzle board and its buttons fit
   the screen; on a phone the scan review board fits, and moves, filters and search are at least 44 px to tap (SCRUM-33).

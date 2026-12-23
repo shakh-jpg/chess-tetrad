@@ -98,16 +98,30 @@ export async function fakeCloud(page, role, opts) {
     ];
     const moves = { [GAME1]: '1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7#', [GAME2]: '1. d4 d5 2. c4 e6' };
 
-    const api = {
+    // opts.groups: the cloud has the groups' SQL (null: not yet); window.__cloudFail = the name of a call
+    // that loses the connection; opts.moreStudents: extra nicks (screenshots)
+    const groups = (opts && opts.groups) || null;
+    let members = (opts && opts.members) || [];
+    ((opts && opts.moreStudents) || []).forEach((nick, i) => students.push({ id: 'm' + i, nick, bound_at: iso(now - 9 * DAY), last_seen_at: iso(now - i * DAY), has_password: true, consent_at: iso(now - 9 * DAY) }));
+    const step = (name, ...a) => { if (window.__cloudFail === name) throw new TypeError('Failed to fetch'); log.push([name, ...a]); };
+    const groupsApi = groups ? {
+      createGroup: async (name) => { step('createGroup', name); const g = { id: 'n' + (groups.length + 1), name }; groups.push(g); return Object.assign({}, g); },
+      renameGroup: async (id, name) => { step('renameGroup', id, name); const g = groups.find((x) => x.id === id); if (g) g.name = name; return !!g; },
+      deleteGroup: async (id) => { step('deleteGroup', id); groups.splice(groups.findIndex((x) => x.id === id), 1); members = members.filter((m) => m.group_id !== id); return null; },
+      addGroupMembers: async (rows) => { step('addGroupMembers', rows); members = members.concat(rows); return null; },
+      removeGroupMembers: async (gs, ss) => { step('removeGroupMembers', gs, ss); members = members.filter((m) => !(gs.includes(m.group_id) && ss.includes(m.student_id))); return null; }
+    } : {};
+
+    const api = Object.assign({
       session: async () => ({ user: { id: 'coach-1' } }),
       onAuthChange: () => {},
       whoami: async () => role === 'coach' ? { role: 'coach', display_name: 'Тренер Тест' } : { role: 'student', student_id: 's1', nick: 'Тимур', coach_name: 'Тренер Тест' },
-      coachOverview: async () => { log.push(['overview']); return JSON.parse(JSON.stringify({ students, sets, assignments, items, progress, attempts, games: games || [], missing: games ? [] : ['games'] })); },
+      coachOverview: async () => { if (window.__cloudFail === 'overview') throw new TypeError('Failed to fetch'); log.push(['overview']); return JSON.parse(JSON.stringify({ students, sets, assignments, items, progress, attempts, games: games || [], groups, members, missing: games ? [] : ['games'] })); },
       coachBackup: async () => ({ coach: { display_name: 'Тренер Тест' }, students: students.map((s) => Object.assign({ user_id: 'DEVICE-' + s.id }, s)), sets, items, assignments, progress, attempts, lessons: [],
         games: (games || []).map((g) => Object.assign({ start_fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', movetext: moves[g.id] }, g)) }),
       studentGame: async (id) => { log.push(['studentGame', id]); const g = (games || []).find((x) => x.id === id); return Object.assign({ start_fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', movetext: moves[id] }, g); },
       markGameReviewed: async (id, on) => { log.push(['reviewed', id, on]); const g = games.find((x) => x.id === id); g.reviewed_at = on ? new Date().toISOString() : null; return { ok: true, reviewed_at: g.reviewed_at }; },
-      createStudent: async (nick, consent) => { log.push(['createStudent', nick, consent]); return consent === true ? { ok: true, student_id: 's9', nick, code: 'ABCD-EFGH-JKMN' } : { ok: false, error: 'consent_required' }; },
+      createStudent: async (nick, consent) => { log.push(['createStudent', nick, consent]); if (groups && consent === true) students.push({ id: 's9', nick, bound_at: null, last_seen_at: null, has_password: false, consent_at: iso(now) }); return consent === true ? { ok: true, student_id: 's9', nick, code: 'ABCD-EFGH-JKMN' } : { ok: false, error: 'consent_required' }; },
       setParentConsent: async (sid) => { log.push(['consent', sid]); students.find((s) => s.id === sid).consent_at = new Date().toISOString(); return { ok: true }; },
       reissueInvite: async () => ({ ok: true, code: 'ABCD-EFGH-JKMN' }),
       deleteStudent: async () => null,
@@ -119,7 +133,7 @@ export async function fakeCloud(page, role, opts) {
       pushAttempts: async (rows) => { log.push(['attempts', rows]); return rows.length; },
       pushGames: async (rows) => { log.push(['games', rows]); return { ok: true, saved: rows.length, skipped: 0, limit: false }; },
       myStudentLogin: async () => null
-    };
+    }, groupsApi);
     window.__tetradCloudTest = { api };
     // a returning user: the app connects at start and learns the role (opts.signedOut: the sign-in screen)
     if (!(opts && opts.signedOut)) localStorage.setItem('st.cloud', 'true');

@@ -557,6 +557,32 @@ a.btn { text-decoration: none; color: inherit; }
 .st-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .st-who .hint-note { margin: 0; }
 .st-chev { flex: none; color: var(--muted); }
+/* groups of students: the section «Ученики» (ui/groups-view.js) */
+.st-list { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.gr-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); }
+.gr-switch .btn { min-height: 44px; min-width: 0; border-color: transparent; background: transparent; }
+.gr-switch .btn.on { background: var(--panel); border-color: var(--accent); }
+.gr-cards { display: flex; flex-direction: column; gap: 8px; }
+.gr-card { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); text-decoration: none; }
+.gr-card:hover { border-color: var(--accent); }
+.gr-card.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
+.gr-card.solo { background: transparent; }
+.gr-card.solo.on { background: var(--accent-soft); }
+.gr-card .hint-note, .gr-line .hint-note, .gp-body .hint-note { margin: 0; }
+.gr-card-t { font-size: 16px; overflow-wrap: anywhere; }
+.gr-avas { display: flex; gap: 6px; flex-wrap: wrap; }
+.gr-ava { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 600; }
+.gr-card.on .gr-ava { background: var(--panel); }
+.gr-ava.more { background: transparent; color: var(--muted); }
+.gp-head h4, .gr-line-t, .st-tag { min-width: 0; overflow-wrap: anywhere; }
+.gp-head .btn, .gp-body .btn, .gr-line .btn, #gp-del { min-height: 44px; }
+.gp-body { display: flex; flex-direction: column; gap: 12px; }
+.st-tag { font-size: 13px; color: var(--accent); }
+.gr-line { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
+.gr-up { align-self: flex-start; min-height: 44px; max-width: 100%; white-space: normal; }
+.gr-mode { margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.gr-mode legend { margin-left: 8px; padding: 0 4px; font-size: 13px; color: var(--muted); }
+@media (max-width: 1099px) { .gp-wide { display: none; } .gp-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 12px; } }
 /* groups of students: dialogs and the empty state (ui/groups.js) */
 .gr-modal .btn, .gr-empty .btn { min-height: 44px; }
 .gr-modal h3, .gr-row span { min-width: 0; overflow-wrap: anywhere; }
@@ -565,6 +591,7 @@ a.btn { text-decoration: none; color: inherit; }
 .gr-row { display: flex; gap: 10px; min-height: 44px; padding: 6px 12px; font-size: 15px; cursor: pointer; }
 .gr-row + .gr-row { border-top: 1px solid var(--line); }
 .gr-row input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.gr-title { min-height: 44px; }
 .gr-more { align-self: flex-start; }
 .btn.danger-fill { background: var(--bad); color: var(--bad-ink); border-color: var(--bad); }
 .gr-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 14px; border: 1px dashed var(--muted); border-radius: 12px; }

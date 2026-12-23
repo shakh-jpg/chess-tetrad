@@ -11,6 +11,8 @@ var hooks = {}, roleHooks = [], titleOverride = '';
 // «Играть»: while a game is on, leaving the section asks first. guard(section) -> true: go on;
 // false: the guard has shown its warning and calls nav.go(section, id, { force: true }) if confirmed.
 var guard = null, leaveHook = null;
+// «Ученики»: where the header «Назад» leads from a page of the section (an id, or null: the section itself)
+var parentOf = function () { return null; };
 var bound = false;
 
 function $(s) { return document.querySelector(s); }
@@ -33,7 +35,7 @@ function render() {
   var chip = $('#role-chip');
   if (chip) { chip.hidden = state.role === 'local'; chip.textContent = state.role === 'coach' ? 'Тренер' : state.role === 'student' ? 'Ученик' : ''; }
   var back = $('#sec-back');
-  if (back) back.hidden = !(r.section === 'new' || (r.section === 'students' && r.id));
+  if (back) back.hidden = !(r.section === 'new' || (r.section === 'students' && r.id && r.id !== 'all'));
   titleOverride = '';
   setTitle();
 }
@@ -91,18 +93,20 @@ export var nav = {
     apply();
   },
   // header «Назад»: the previous screen of the app, or the parent section if the page was opened by a link
-  // (a student's card always goes back to the list, as in the prototype)
+  // (a student's card always goes back to its list: all students or the group it was opened from)
   back: function () {
     var r = state.route, p = state.prev, inApp = !!(history.state && history.state.inApp);
     if (r.section === 'students' && r.id) {
-      if (inApp && p && p.section === 'students' && !p.id) history.back();
-      else nav.go('students', null, { replace: true });
+      var up = parentOf(r) || null;
+      if (inApp && p && p.section === 'students' && (p.id || null) === up) history.back();
+      else nav.go('students', up, { replace: true });
       return;
     }
     if (inApp) { history.back(); return; }
     nav.go(r.section === 'students' ? 'students' : 'tetrad', null, { replace: true });
   },
   setTitle: function (t) { titleOverride = t || ''; setTitle(); },
+  setStudentsParent: function (fn) { parentOf = fn; },
   setGuard: function (fn) { guard = fn || null; },
   onLeave: function (fn) { leaveHook = fn || null; },
   refresh: apply

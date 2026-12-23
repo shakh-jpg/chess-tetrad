@@ -1,10 +1,10 @@
 // @ts-check
 // Groups of students (migration 20261223000001): the model and the dialogs. Before the migration
 // data.groups is null and nothing of this is shown (groupsOn).
-//   * «Новая группа» / «Изменить группу»: name and students in one dialog;
+//   * «Новая группа»: name and students in one dialog; «Переименовать»; «Кто в группе»;
 //   * «Группы: <ник>»: the groups of one student (from the card), with «+ Новая группа»;
 //   * «Удалить группу?»; the empty state «Соберите первую группу».
-// How the groups look in the section «Ученики» itself is not here.
+// How the groups look in the section «Ученики» itself is in ui/groups-view.js.
 // Groups are only the coach's: students do not see them. A name comes from the cloud: it is escaped.
 import { esc } from './util.js';
 import { countLabel } from './plural.js';
@@ -74,15 +74,18 @@ function actHTML(label, cls) {
   return '<p class="status gr-st" role="status"></p><div class="modal-act"><button type="button" class="btn" data-close>Отмена</button><button type="button" class="btn ' + (cls || 'primary') + ' gr-save">' + label + '</button></div>';
 }
 
-/** Name and students of a group (null: a new one). @param {Data} data @param {Group | null} group @param {string[]} checked */
-export function groupDialogHTML(data, group, checked) {
+/**
+ * A new group (null): name and students. An existing one: only: 'name' («Переименовать») or 'students'.
+ * @param {Data} data @param {Group | null} group @param {string[]} checked @param {'name' | 'students'} [only]
+ */
+export function groupDialogHTML(data, group, checked, only) {
   var students = data.students || [];
-  return '<h3>' + (group ? 'Изменить группу' : 'Новая группа') + '</h3>' +
-    '<label class="fld">Название<input class="gr-title" type="text" maxlength="' + NAME_MAX + '" autocomplete="off" placeholder="Например: Начинающие" value="' + esc(group ? group.name : '') + '"></label>' +
-    (students.length
-      ? '<b>Кто в группе</b>' + checksHTML(students.map(function (s) { return { id: s.id, label: s.nick }; }), checked)
+  return '<h3>' + (!group ? 'Новая группа' : only === 'name' ? 'Переименовать группу' : 'Кто в группе «' + esc(group.name) + '»') + '</h3>' +
+    (only === 'students' ? '' : '<label class="fld">Название<input class="gr-title" type="text" maxlength="' + NAME_MAX + '" autocomplete="off" placeholder="Например: Начинающие" value="' + esc(group ? group.name : '') + '"></label>') +
+    (only === 'name' ? '' : (students.length
+      ? (group ? '' : '<b>Кто в группе</b>') + checksHTML(students.map(function (s) { return { id: s.id, label: s.nick }; }), checked)
       : '<p class="hint-note">Учеников пока нет. Группу можно создать сейчас, а учеников добавить потом.</p>') +
-    '<p class="hint-note">Один ученик может быть в нескольких группах. Ученики групп не видят.</p>' + actHTML('Сохранить');
+    '<p class="hint-note">Один ученик может быть в нескольких группах. Ученики групп не видят.</p>') + actHTML('Сохранить');
 }
 
 /** @param {Data} data @param {string} nick @param {string[]} checked group ids */
@@ -152,8 +155,8 @@ export function createGroupsUI(ctx) {
   }
 
   /**
-   * A new group (id = null) or the name and students of an existing one.
-   * @param {string | null} id @param {{checked?: string[], done?: (id: string) => void}} [opts] checked: students ticked in a new group
+   * A new group (id = null) or the name / the students of an existing one.
+   * @param {string | null} id @param {{only?: 'name' | 'students', checked?: string[], done?: (id: string) => void}} [opts] checked: students ticked in a new group
    */
   function edit(id, opts) {
     var o = opts || {}, data = ctx.data();
@@ -161,15 +164,15 @@ export function createGroupsUI(ctx) {
     var group = (data.groups || []).filter(function (g) { return g.id === id; })[0] || null;
     var fresh = !group;
     if (fresh && (data.groups || []).length >= GROUPS_MAX) { ctx.toast(groupError('too_many_groups', ctx.errMsg), 'warn'); return; }
-    var m = ctx.openModal(groupDialogHTML(data, group, group ? memberIds(data, group.id) : o.checked || []), 'gr-modal');
+    var m = ctx.openModal(groupDialogHTML(data, group, group ? memberIds(data, group.id) : o.checked || [], o.only), 'gr-modal');
     var name = m.el.querySelector('.gr-title'), btn = m.el.querySelector('.gr-save');
     function label() { var n = picked(m).length; if (fresh) btn.textContent = 'Создать группу' + (n ? ' · ' + studentsLabel(n) : ''); }
     m.el.addEventListener('change', label);
     label();
-    name.addEventListener('keydown', function (/** @type {KeyboardEvent} */ e) { if (e.key === 'Enter') btn.click(); });
-    if (fresh) name.focus();
+    if (name) name.addEventListener('keydown', function (/** @type {KeyboardEvent} */ e) { if (e.key === 'Enter') btn.click(); });
+    if (name) name.focus();
     onSave(m, async function () {
-      var title = cleanGroupName(name.value);
+      var title = name ? cleanGroupName(name.value) : /** @type {Group} */ (group).name;
       if (!title) { name.focus(); throw 'Введите название группы.'; }
       if ((ctx.data().groups || []).some(function (g) { return g !== group && g.name.toLowerCase() === title.toLowerCase(); })) { name.focus(); throw groupError('name_taken', ctx.errMsg); }
       if (!group) {
@@ -180,7 +183,7 @@ export function createGroupsUI(ctx) {
         if (!(await ctx.api().renameGroup(group.id, title))) throw new Error('group_gone');
         group.name = title;
       }
-      var g = group, ch = diffIds(memberIds(ctx.data(), g.id), picked(m));
+      var g = group, ch = diffIds(memberIds(ctx.data(), g.id), o.only === 'name' ? memberIds(ctx.data(), g.id) : picked(m));
       await add(ch.add.map(function (sid) { return { group_id: g.id, student_id: sid }; }));
       await remove([g.id], ch.remove);
       if (o.done) o.done(g.id);
