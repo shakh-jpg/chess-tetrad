@@ -525,6 +525,41 @@ test('diagrams saved earlier as separate records are not merged without the ques
   expect(errors).toEqual([]);
 });
 
+// A long variation with one word spoiled by the OCR («Na6» for 10...Na5): all of it is in the saved
+// game, the moves from the guessed one on carry «?», the moves before it do not (SCRUM-37).
+test('long variations of a scanned game are saved into the book, guessed moves with «?»', async ({ page }) => {
+  const errors = await openApp(page);
+  const shots = process.env.SHOTS;
+  const long = '( 8. Nc3 Bg4 9. h3 Bh5 10. d3 Na6 11. a3 Nxb3 12. cxb3 O-O )';
+  const file = await putScan(page, 'Синтетическая книга с вариантами.pdf',
+    ['1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ⓓ0 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 ' + long, '8. c3 O-O ⓓ0 9. h3 Na5 10. Bc2 c5 1-0'],
+    [res(0, 0, AU), res(1, 0, BU)]);
+  await openReview(page, file);
+  const box = page.locator('#sr-game');
+  await expect(box).toContainText('Одна партия: 2 диаграммы, стр. 1–2');
+  await expect(box.locator('#sr-links .var')).toContainText('8.Nc3 Bg4 9.h3 Bh5 10.d3 Na5 11.a3 Nxb3 12.cxb3 O-O');
+  if (shots) await page.screenshot({ path: shots + '/13_variations_review.png' });
+  await page.locator('#sr-ok').click();
+  await expect(page.locator('#sr-count')).toContainText('подтверждено: 1');
+  await page.locator('.sr-act [data-close]').click();
+  await goSection(page, 'tetrad');
+
+  const check = async () => {
+    await page.locator('#items .item', { hasText: 'Партия, стр. 1–2' }).locator('.it-main').click();
+    await expect(page.locator('#moves .var')).toContainText('8.♘c3 ♗g4 9.h3 ♗h5 10.d3 ♘a5 11.a3 ♘xb3 12.cxb3 O-O');
+    await expect(page.locator('#moves .var .mv.doubt')).toHaveText([/♘a5/, /a3/, /♘xb3/, /cxb3/, /O-O/]);
+    // the mark is seen, not only in the markup
+    const mark = await page.locator('#moves .var .mv.doubt').first().evaluate((el) => getComputedStyle(el, '::after').content);
+    expect(mark).toContain('?');
+  };
+  await check();
+  if (shots) await page.screenshot({ path: shots + '/14_variations_saved.png' });
+  await page.reload();
+  await goSection(page, 'tetrad');
+  await check();
+  expect(errors).toEqual([]);
+});
+
 // A game saved before the rule of the better reading changed: it keeps the reading it was saved with.
 test('a game already in the book keeps its reading when the scan is opened again', async ({ page }) => {
   const errors = await openApp(page);
