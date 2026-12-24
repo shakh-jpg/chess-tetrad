@@ -20,6 +20,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   «Начать онлайн-урок» is hidden on such a page. No new SQL.
 
 ### Fixed
+- Scan: many more variations of a game are read from the text of a book (SCRUM-37). One word spoiled by the OCR, one lost
+  move, two moves or numbers run together, «12.» for «12...» or a variation printed before the one it goes on from no
+  longer end the variation. Whatever is guessed or cannot be placed for sure is «?», and more doubtful places get it:
+  text outside the brackets that goes on from a move inside them, a variation off a doubtful move of the game, a few bare
+  moves after the game went on. After a gap of several moves the rest is no longer put at a wrong move number. The way
+  the moves of the game itself are read is unchanged. A scan saved earlier gets this when its review is opened again.
 - The first scan on slow internet reads moves with our own model again: the OCR files load one after another.
 - A copy of the library («Данные») keeps the «?» of doubtful moves and the diagrams inside variations of a game read
   from a book. Before, a loaded copy showed such moves as checked. Copies made earlier hold the marks too: load them again.
