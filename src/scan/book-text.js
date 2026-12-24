@@ -184,8 +184,8 @@ export function bookStream(pages, diagrams) {
 function sideWords(cls) {
   // the half-move that comes next in the main line, and in the variation (0 none)
   var main = 0, side = 0, words = /** @type {Tok[]} */ ([]);
-  cls.forEach(function (c) {
-    if (c.kind === 'head' || c.kind === 'result') { main = side = 0; words = []; return; }
+  cls.forEach(function (c, i) {
+    if (c.kind === 'head' || c.kind === 'result' || (c.kind === 'diag' && startsAtDiagram(cls, i) >= 0)) { main = side = 0; words = []; return; }
     if (c.kind !== 'move' || c.depth) return;
     var p = c.num ? plyOf(c.num, c.dots) : -1;
     if (c.flag !== 'v') {
@@ -196,7 +196,7 @@ function sideWords(cls) {
     }
     if (side && p >= 0 && p !== side && (p === main || p > side + 1)) { side = 0; words = []; }
     if (side || (p >= 0 && p < main)) { c.side = true; words.push(c); side = (p >= 0 ? p : side) + 1; }
-    else main = p >= 0 ? p + 1 : main && main + 1;
+    else if (p === main || p < 0) main = main && main + 1;
   });
 }
 
@@ -878,14 +878,21 @@ function resolveMiss(s) {
   return Object.assign({}, s, { pend: null, misses: s.misses.concat([{ d: p.d, at: p.at, n: s.n }]), dead: s.dead || !!s.probe });
 }
 
+/** Two placements one square apart: does a piece of the same colour stand there in both? @param {string} a @param {string} b */
+function otherPiece(a, b) {
+  var i = 0;
+  while (a[i] === b[i]) i++;
+  return /[a-z]/.test(a[i]) ? /[a-z]/.test(b[i]) : /[A-Z]/.test(a[i]) && /[A-Z]/.test(b[i]);
+}
+
 /**
- * The position differs from the diagram in one square alone: no move does that, one piece of the
- * diagram is misread. It confirms nothing (the coach is asked), but it is no other position either.
- * @param {State} s
+ * The position differs from the diagram in one square alone, where another piece of the same colour
+ * stands: no move does that, the piece of the diagram is misread. It confirms nothing (the coach is
+ * asked), but it is no other position either. @param {State} s
  */
 function nearHit(s) {
   var p = s.pend;
-  if (p.soft || p.sides.indexOf(s.fen.split(' ')[1]) < 0 || placementDiff(s.fen, p.want) !== 1) return null;
+  if (p.soft || p.sides.indexOf(s.fen.split(' ')[1]) < 0 || placementDiff(s.fen, p.want) !== 1 || !otherPiece(placement(s.fen), p.want)) return null;
   return Object.assign({}, s, { cost: s.cost - P.nearHit, diff: undefined, pend: null, misses: s.misses.concat([{ d: p.d, at: p.at, n: s.n }]) });
 }
 

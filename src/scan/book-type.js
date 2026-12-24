@@ -58,15 +58,17 @@ var FIRST = '[КKN♘]?[a-h][12]\\s*' + SEP + '{1,3}\\s*(?:[ⓜⓥ]\\s*)?[a-h][3
  * @param {string} s
  */
 function gameNumbers(s) {
-  /** The first move number in a text. @param {string} t */
-  var next = function (t) { var m = /(?:^|[^a-h\d.,—–−-])(\d{1,3})\s*\.(?!\d)/.exec(t.slice(0, 80)); return m ? +m[1] : 0; };
+  /** The first move number in a text (none past a bracket: other numbers go on there). @param {string} t */
+  var next = function (t) { var m = /^[^()]*?(?:^|[^a-h\d.,—–−-])(\d{1,3})\s*\.(?!\d)/.exec(t.slice(0, 80)); return m ? +m[1] : 0; };
+  /** Does number n go on from the move number before it? @param {number} n @param {string} t the text before */
+  var goesOn = function (n, t) { var m = /(?:^|[^a-h\d.,—–−-])(\d{1,3})\s*\.(?!\d)(?!.*[^a-h\d.,—–−-]\d{1,3}\s*\.(?!\d))/.exec(t.slice(-80).replace(/\n/g, ' ')); return !!m && (+m[1] === n || +m[1] === n - 1); };
   return s.replace(/(^|[\sⓜⓥ(])(\d{1,3})\s*[.,]([^\d.]{0,40}?)(\(?\s*)(?=1\s*\.(?!\s*\.)\s*([^.]*))/g, function (all, a, n, mid, b, rest, at, str) {
     var words = mid.replace(/[ⓜⓥ]/g, ' ').trim();
     if (words && !/[A-Za-zА-Яа-яЁё]{3}/.test(words)) return all;
     var tail = str.slice(at + all.length).replace(/^1\s*\.\s*/, '');
-    return +n > 1 && /[a-h][1-8]/.test(rest.slice(0, 14)) && next(tail) === 2 ? a + '№ ' + mid + ' ' : all;
+    return +n > 1 && /[a-h][1-8]/.test(rest.slice(0, 14)) && next(tail) === 2 && (!words || !goesOn(+n, str.slice(0, at + 1))) ? a + '№ ' + mid + ' ' : all;
   }).replace(new RegExp('(^|[\\sⓜⓥ])(\\d{1,3})\\s*[.,]\\s*([ⓜⓥ]\\s*)?(?=' + FIRST + ')', 'g'), function (all, a, n, mark, at, str) {
-    return +n > 2 && next(str.slice(at + all.length)) === 2 ? a + '№ ' + (mark || '') + '1. ' : all;
+    return +n > 2 && next(str.slice(at + all.length)) === 2 && !goesOn(+n, str.slice(0, at + 1)) ? a + '№ ' + (mark || '') + '1. ' : all;
   });
 }
 
