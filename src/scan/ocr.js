@@ -130,7 +130,9 @@ function chessReady(e) {
       // tesseract never answers on a file that is not a model (a host may send its page instead of
       // a missing file): check it is not a page first (gzip, or unpacked by the host on the way:
       // both are fine), and give up on a load that takes too long
-      var res = await fetch(base() + 'lang/chess.traineddata.gz');
+      // ('no-cache': right after an update of the site the browser's own cache may still hold the old
+      // model, and the service worker would keep that copy; a copy it already has is served at once)
+      var res = await fetch(base() + 'lang/chess.traineddata.gz', { cache: 'no-cache' });
       var head = new Uint8Array(await res.arrayBuffer(), 0, 16);
       var start = String.fromCharCode.apply(null, Array.from(head)).trim().toLowerCase();
       if (!res.ok || head.length < 16 || /text\/html/.test(res.headers.get('content-type') || '') || start.charAt(0) === '<') throw new Error('no moves model');

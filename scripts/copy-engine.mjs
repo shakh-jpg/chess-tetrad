@@ -16,7 +16,8 @@ function copyAll(srcDir, dstDir, files) {
   for (const [from, to] of files) {
     const a = path.join(srcDir, from), b = path.join(dstDir, to || from);
     if (!fs.existsSync(a)) { console.error('missing ' + a + ' (run npm install)'); process.exit(1); }
-    if (!fs.existsSync(b) || fs.statSync(b).size !== fs.statSync(a).size) fs.copyFileSync(a, b);
+    // (by content: a new model or worker may have the size of the old one)
+    if (!fs.existsSync(b) || !fs.readFileSync(b).equals(fs.readFileSync(a))) fs.copyFileSync(a, b);
   }
 }
 
