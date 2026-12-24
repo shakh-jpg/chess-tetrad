@@ -20,6 +20,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   «Начать онлайн-урок» is hidden on such a page. No new SQL.
 
 ### Fixed
+- A copy of the library («Данные») keeps the «?» of doubtful moves and the diagrams inside variations of a game read
+  from a book. Before, a loaded copy showed such moves as checked. Copies made earlier hold the marks too: load them again.
 - A wrong move in a puzzle is easy to see: the banner turns red. On a laptop the puzzle board and its buttons fit
   the screen; on a phone the scan review board fits, and moves, filters and search are at least 44 px to tap (SCRUM-33).
 - Messages on a phone stay at the top, off the board; over a dialog they sit above its buttons.

@@ -40,7 +40,11 @@ export function sanitizeItem(it) {
   if (typeof it.num === 'number') out.num = int(it.num, 0, 100000);
   if (typeof it.srcPage === 'number') out.srcPage = int(it.srcPage, 0, 100000);
   if (typeof it.fp === 'string') out.fp = str(it.fp, 300); // the book file the page pictures belong to
-  var keys = sanitizeKeys(it.keys, fen); if (keys) out.keys = keys;
+  var keys = sanitizeKeys(it.keys, fen);
+  if (keys) {
+    out.keys = keys;
+    var doubt = sanitizeDoubt(it.doubt, keys.length); if (doubt.length) out.doubt = doubt;
+  }
   if (typeof it.autoTitle === 'string') out.autoTitle = str(it.autoTitle, 300);
   if (typeof it.autoText === 'string') out.autoText = str(it.autoText, 100000); // moves read from the book (scan/to-items.js)
   var st = sanitizeStat(it.stat); if (st) out.stat = st;
@@ -51,6 +55,22 @@ export function sanitizeItem(it) {
   if (['record', 'live', 'engine', 'coach', 'room'].indexOf(it.source) >= 0) out.source = it.source; // «Играть»: engine / coach / room
   if (it.source === 'engine' && typeof it.engineLevel === 'number') out.engineLevel = int(it.engineLevel, 1, 8);
   if (typeof it.created === 'number') out.created = int(it.created, 0, 1e15);
+  return out;
+}
+
+// SAN moves from the start of a line (core/key-lines.js pathNode), or null.
+function sanitizePath(p) {
+  if (!Array.isArray(p) || !p.length || p.length > 1000) return null;
+  return p.every(function (m) { return typeof m === 'string' && m.length > 0 && m.length <= 12; }) ? p.slice() : null;
+}
+// Moves «под вопросом» of a game read from a book (scan/to-items.js): shown with «?» on the move
+// list. Without them a restored game would look checked.
+function sanitizeDoubt(list, keys) {
+  /** @type {{ line: number, path: string[] }[]} */ var out = [];
+  (Array.isArray(list) ? list.slice(0, 5000) : []).forEach(function (d) {
+    var path = d && sanitizePath(d.path);
+    if (path && Number.isInteger(d.line) && d.line >= -1 && d.line < keys) out.push({ line: d.line, path: path });
+  });
   return out;
 }
 
@@ -66,7 +86,10 @@ function sanitizeKeys(list, fen) {
     if (typeof k.rid === 'string') c.rid = str(k.rid, 100);
     // the line it is on and where (core/key-lines.js); a wrong line falls back to the key's own
     if (typeof k.line === 'number' && k.line >= -1 && k.line <= out.length) c.line = Math.floor(k.line);
-    if (typeof k.ply === 'number' && k.ply > 0) c.ply = int(k.ply, 0, 100000);
+    if (typeof k.ply === 'number' && k.ply >= 0) c.ply = int(k.ply, 0, 100000);
+    // a diagram inside a variation: the moves to it
+    var path = sanitizePath(k.path);
+    if (path) { c.path = path; if (k.offMain === true) c.offMain = true; }
     if (i > 0 && typeof k.text === 'string') c.text = str(k.text, 100000);
     if (typeof k.autoText === 'string') c.autoText = str(k.autoText, 100000);
     if (k.unchecked === true) c.unchecked = true;
