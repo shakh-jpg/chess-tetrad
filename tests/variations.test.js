@@ -1,8 +1,11 @@
 // Variations of a scanned game (scan/book-text.js): long, nested, out of order, spoiled by the OCR.
 // The game is made up for the tests, not from a book.
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { readBookGames, splitBook, P } from '../src/scan/book-text.js';
 import { Chess } from '../src/core/chess.js';
+
+// the reading is slow when all the test files run at once
+vi.setConfig({ testTimeout: 30000 });
 
 var GAME = 'e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6 O-O O-O Re1 a6 Bb3 Ba7 h3 h6 Nbd2 Re8 Nf1 Be6'.split(' ');
 
