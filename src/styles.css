@@ -196,6 +196,11 @@ svg.bd.shake { animation: shake .35s; }
 .toast.bad { background: var(--bad); color: var(--bad-ink); }
 .toast.has-act { display: flex; align-items: center; gap: 12px; pointer-events: auto; }
 body:has(.modal-back) .toast { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); top: auto; }
+@media (min-width: 768px) {
+  /* tablet and desktop: keep a toast clear of modal buttons (bottom actions and corner «×») */
+  body:has(.modal-back) .toast { top: calc(10px + env(safe-area-inset-top, 0px)); bottom: auto; transform: translate(-50%, -20px); max-width: min(calc(100vw - 152px), 432px); }
+  body:has(.modal-back) .toast.show { transform: translate(-50%, 0); }
+}
 .toast:not(.show) { pointer-events: none; }
 .toast-act { flex: none; background: transparent; color: inherit; border-color: currentColor; min-height: 40px; }
 
@@ -484,6 +489,14 @@ a.btn { text-decoration: none; color: inherit; }
 @media (min-width: 768px) {
   .sec-h { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .brand { margin-right: 12px; }
+  #app[data-role="coach"] .secnav-i { white-space: nowrap; }
+}
+@media (min-width: 768px) and (max-width: 1219px) {
+  /* tablet and medium screens: all six coach sections stay on one row below brand and actions */
+  #app[data-role="coach"] .top { row-gap: 6px; }
+  #app[data-role="coach"] .brand { margin-right: auto; }
+  #app[data-role="coach"] .secnav { order: 10; flex: 1 0 100%; flex-wrap: nowrap; }
+  #app[data-role="coach"] .secnav-i { padding: 0 14px; }
 }
 .sec { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .sec-page { overflow: auto; -webkit-overflow-scrolling: touch; }
