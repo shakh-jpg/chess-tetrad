@@ -39,7 +39,13 @@ export async function closeModal(page) {
 
 // Clicks the centre of a square, e.g. 'd2', on the main board (respects board flipping).
 export async function clickSquare(page, sq, flipped) {
-  const box = await page.locator('#board svg').boundingBox();
+  const svg = page.locator('#board svg');
+  await expect(svg, `clickSquare(${sq}): board #board svg is not visible`).toBeVisible();
+  let box = null;
+  await expect.poll(async () => {
+    box = await svg.boundingBox({ timeout: 500 }).catch(() => null);
+    return !!box && box.width > 0 && box.height > 0;
+  }, { message: `clickSquare(${sq}): board #board svg has no non-zero bounding box` }).toBe(true);
   const f = 'abcdefgh'.indexOf(sq[0]), r = parseInt(sq[1], 10);
   const col = flipped ? 7 - f : f, row = flipped ? r - 1 : 8 - r;
   await page.mouse.click(box.x + (col + 0.5) * box.width / 8, box.y + (row + 0.5) * box.height / 8);
