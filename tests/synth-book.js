@@ -331,6 +331,7 @@ function lightDamage(r, t, noise, long) {
  *   endings  diagrams, each followed by moves numbered from «1.» in its position
  *   modern   figurines, the main line bold, «cd» for a pawn capture, words lost
  *   theory   no games at all: prose with single moves and short examples of openings
+ * opts.flip: this share of the lines of a bold book gets the wrong type mark.
  * opts.reader 'clean': the damage of a better text model (lightDamage) instead of the first one's.
  * Returns { pages, diagrams, games: [{ startFen, main, diagrams }], main: Set, vars: Set } (keys «placement side|san»).
  */
@@ -407,7 +408,7 @@ export function makeTypeBook(seed, type, opts = {}) {
   lines.forEach((ln) => {
     if (ln.diag) { ln.diag.page = page; ln.diag.index = k++; buf.push('ⓓ' + ln.diag.index); }
     else {
-      const seen = bold ? ln.flag : noise && r() < 0.1 ? 'm' : ln.flag && 'v';
+      const seen = bold ? (o.flip && ln.flag && r() < o.flip ? (ln.flag === 'm' ? 'v' : 'm') : ln.flag) : noise && r() < 0.1 ? 'm' : ln.flag && 'v';
       buf.push((seen === 'm' ? MAIN + ' ' : seen === 'v' ? VAR + ' ' : '') + ln.text);
     }
     if (buf.length >= per) { pages.push({ page, text: buf.join(' ') }); buf = []; page++; k = 0; }
