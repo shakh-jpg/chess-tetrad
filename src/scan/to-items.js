@@ -47,8 +47,11 @@ export function scanItemsFrom(results, source, fp) {
       section: 'Стр. ' + (r.page + 1), srcPage: r.page + 1, num: r.index + 1,
       source: source + ', стр. ' + (r.page + 1) + (r.number ? ', диаграмма ' + r.number : '')
     };
+    if (r.moves) /** @type {any} */ (it).autoText = r.moves;
+    // the moves this record had when the app put them right by itself (scan/text-games.js)
+    if (typeof /** @type {any} */ (r).movesWas === 'string') /** @type {any} */ (it).textWas = /** @type {any} */ (r).movesWas;
     var md = /** @type {any} */ (r).movesDoubt;
-    if (r.moves && md && md.length && r.status !== 'confirmed') /** @type {any} */ (it).doubt = md.map(function (/** @type {string[]} */ path) { return { line: -1, path: path }; });
+    if (r.moves && md && md.length && !(r.status === 'confirmed' && /** @type {any} */ (r).movesSeen)) /** @type {any} */ (it).doubt = md.map(function (/** @type {string[]} */ path) { return { line: -1, path: path }; });
     if (fp) /** @type {any} */ (it).fp = fp;
     return it;
   });
@@ -244,13 +247,19 @@ export function mergeScanItems(book, items, remove) {
   var added = 0, updated = 0, removed = 0;
   items.forEach(function (it) {
     var i = book.items.findIndex(function (x) { return x.id === it.id; });
-    if (i < 0) { book.items.push(it); added++; return; }
+    if (i < 0) { it = Object.assign({}, it); delete it.textWas; book.items.push(it); added++; return; }
     var old = book.items[i];
     if (old.edited) return;
     if (it.type === 'game' && it.keys) {
       if (old.type !== 'game') return; // the coach turned it into something else
       it = keepGameEdits(old, it);
+    } else if (it.type === 'puzzle' && old.type === 'puzzle') {
+      var auto = typeof old.autoText === 'string' ? old.autoText : it.textWas;
+      // the coach's own moves or comments: the record stays as it is
+      if (typeof auto === 'string' && old.text && sansOf(old.text) !== sansOf(auto)) return;
+      if (!it.doubt) delete old.doubt;
     }
+    it = Object.assign({}, it); delete it.textWas;
     book.items[i] = Object.assign({}, old, it, { stat: old.stat, solved: old.solved });
     updated++;
   });
@@ -261,6 +270,9 @@ export function mergeScanItems(book, items, remove) {
   book.items.sort(function (a, b) { return (a.srcPage || 0) - (b.srcPage || 0) || (a.num || 0) - (b.num || 0); });
   return { added: added, updated: updated, removed: removed };
 }
+
+/** A movetext without move numbers and spacing. @param {string} t */
+function sansOf(t) { return String(t || '').replace(/\d+\.+/g, ' ').replace(/([()])/g, ' $1 ').replace(/\s+/g, ' ').trim(); }
 
 /** Where the keys stand (lines and half-moves): the coach's moves fit only the same layout. @param {any} it */
 function layout(it) { return it.startFen + '|' + (it.keys || []).map(function (/** @type {any} */ k) { return k.rid + ':' + k.fen.split(' ')[0] + ':' + k.line + ':' + k.ply; }).join(','); }

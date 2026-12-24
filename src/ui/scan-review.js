@@ -328,14 +328,16 @@ export function openScanReview(o) {
             pause: function () { return new Promise(function (ok) { setTimeout(ok, 0); }); },
             progress: function (i, n) { V.textProgress = [i, n]; var c = cur(); var box = $('#sr-game', body); if (box && c && typeof c.tg === 'string' && !groupOf(scanGroups(R), c.id)) renderGame(c); }
           });
-          applyTextGames(R, res.games, have);
+          var mended = applyTextGames(R, res.games, have);
           V.games = res.games; V.hi = hi; V.loose = looseGames(res.games); renderLoose();
           await compareReadings(res.games, hi);
           made = autoMerge(R, V.saved).length;
           // the accepted games read again go to the book again
           var again = [];
           if (res.read) scanGroups(R).forEach(function (g) { if (g.text && g.merged && g.members.some(function (x) { return x.status === 'confirmed'; })) again.push.apply(again, g.members); });
-          syncBook(again, true);
+          // records of the book whose moves were another game's
+          syncBook(again.concat(mended), true);
+          if (mended.length) toast('Ходы исправлены по тексту книги: ' + countLabel(mended.length, 'диаграмма', 'диаграммы', 'диаграмм') + '. Проверьте ходы с «?».');
           saveSoon();
         } else { made = autoMerge(R, V.saved).length; syncBook([], true); }
         if (made) toast('Партии собраны сами: ' + made + '. В книге партия появится, когда вы подтвердите хотя бы одну её позицию.');
@@ -700,7 +702,7 @@ export function openScanReview(o) {
   }
   async function confirmCur() {
     var r = cur(); if (!r || V.busy) return;
-    if (!confirmResult(r)) { renderStatus(r); return; }
+    if (!confirmResult(r, true)) { renderStatus(r); return; }
     var res = syncBook([r]);
     keepReference(r);
     saveSoon();

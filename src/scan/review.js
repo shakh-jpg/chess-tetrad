@@ -93,8 +93,12 @@ export function altsFrom(raw) {
   return out;
 }
 
-/** @param {Result} r */
-export function confirmResult(r) { if (!r.valid) return false; r.status = 'confirmed'; return true; }
+/**
+ * seen: the coach had the moves on the screen too (one diagram at a time). «Подтвердить все» shows
+ * the boards only, so the moves «под вопросом» keep their «?» in the book (scan/to-items.js).
+ * @param {Result} r @param {boolean} [seen]
+ */
+export function confirmResult(r, seen) { if (!r.valid) return false; r.status = 'confirmed'; /** @type {any} */ (r).movesSeen = !!seen; return true; }
 /** @param {Result} r */
 export function skipResult(r) { r.status = 'skipped'; return true; }
 

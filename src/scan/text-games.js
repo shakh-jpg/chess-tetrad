@@ -56,6 +56,7 @@ export async function readTextGames(pages, results, state, opts) {
  * a game whose every diagram was accepted (in whatever game they were before: the coach cut it
  * or fixed a move) stays accepted.
  * @param {any[]} results @param {any[]} games @param {number[]} textPages pages whose text was read
+ * @returns {any[]} confirmed diagrams whose moves were wrong and are other ones now (the book needs them)
  */
 export function applyTextGames(results, games, textPages) {
   /** @type {Object<string, any>} */ var byId = {};
@@ -73,27 +74,59 @@ export function applyTextGames(results, games, textPages) {
     var refused = m.some(function (r) { return r.game === 'no'; });
     m.forEach(function (r) { if (accepted) r.game = g.id; else if (!refused) delete r.game; });
   });
-  games.forEach(function (g) { if (g.members.length === 1) positionMoves(byId[g.members[0]], g); });
+  /** @type {Object<string, boolean>} */ var read = {};
+  var mended = /** @type {any[]} */ ([]);
+  games.forEach(function (g) {
+    var r = byId[g.members[0]], done = g.members.length === 1 && r ? positionMoves(r, g) : '';
+    if (done) read[r.id] = true;
+    if (done === 'mended') mended.push(r);
+  });
+  results.forEach(function (r) { if (typeof r.tg === 'string' && !read[r.id]) guessedMoves(r); });
   // a consent to a game that is gone means nothing now; a refusal stays with its diagrams
   results.forEach(function (r) { if (r.game && r.game !== 'no' && r.game !== r.tg) delete r.game; });
+  return mended;
+}
+
+/**
+ * Moves of the page reader (scan/moves.js) that the reading of the text did not confirm: it looks
+ * for a legal line anywhere on the page, so every one of them is «под вопросом». @param {any} r
+ */
+function guessedMoves(r) {
+  if (r.status === 'confirmed' || r.noMoves || !r.movesList || !r.movesList.length) return;
+  var path = /** @type {string[]} */ ([]);
+  r.movesList = r.movesList.map(function (/** @type {any} */ m) { return Object.assign({}, m, { sure: false }); });
+  r.movesDoubt = r.movesList.map(function (/** @type {any} */ m) { path.push(m.san); return path.slice(); });
 }
 
 /**
  * A position printed with its moves (an ending, an exercise with its solution) stays a record of
- * its own; the reading of the whole text gives it more moves, and the variations.
- * The coach's own answers (confirmed, «Без ходов») are not touched.
+ * its own; the reading of the whole text gives it the moves printed after it, and the variations.
+ * It also tells whose move it is when the scan only guessed (no □/■ marker): until 24.12 such a
+ * reading was thrown away for the other side's sake, and the diagram kept the moves the page
+ * reader (scan/moves.js) had put together from anywhere on the page, the game before included.
+ * «Без ходов» of the coach is not touched. A confirmed diagram (its board was confirmed; all at once
+ * the moves are not even shown) gets the reading only when its moves cannot be the printed ones:
+ * its first move was read for sure and is another one, or the other side's. The record gets its «?» back.
  * @param {any} r @param {any} g BookGame of this diagram alone
+ * @returns {'' | 'read' | 'mended'} '' the reading does not fit this diagram
  */
 function positionMoves(r, g) {
-  if (!r || g.start !== 'diagram' || g.lines.length !== 1 || r.status === 'confirmed' || r.noMoves) return;
-  var ln = g.lines[0], had = r.movesList || [];
-  if (ln.fen.split(' ').slice(0, 2).join(' ') !== String(r.fen).split(' ').slice(0, 2).join(' ')) return;
+  if (g.start !== 'diagram' || g.lines.length !== 1 || r.noMoves) return '';
+  var ln = g.lines[0], at = ln.fen.split(' '), own = String(r.fen).split(' ');
+  if (at[0] !== own[0] || (at[1] !== own[1] && r.sideKnown !== false)) return '';
   /** @type {Object<string, boolean>} */ var doubt = {};
   g.doubt.forEach(function (/** @type {any} */ d) { doubt[d.path.join(' ')] = true; });
   var c = new Chess(ln.fen), path = /** @type {string[]} */ ([]), list = [];
   mainOf(ln.text).some(function (san) { var m = c.move(san, { sloppy: true }); if (!m) return true; path.push(m.san); list.push({ san: m.san, sure: !doubt[path.join(' ')] }); return false; });
-  if (list.length < had.length || !list.length) return;
+  if (!list.length) return '';
+  var was = r.movesList || [], sure = r.status === 'confirmed';
+  // a reading unsure of its first move may have begun in the middle of the line
+  if (!list[0].sure && (sure || list.length < was.length)) return '';
+  if (sure && at[1] === own[1] && (!was.length || was[0].san === list[0].san)) return 'read';
+  if (sure) { r.movesWas = r.moves || ''; delete r.movesSeen; }
+  if (at[1] !== own[1]) { own[1] = r.side = at[1]; r.fen = own.join(' '); }
   r.moves = ln.text; r.movesList = list; r.movesDoubt = g.doubt.map(function (/** @type {any} */ d) { return d.path; });
+  return sure ? 'mended' : 'read';
 }
 /** The main-line moves of a movetext. @param {string} text @returns {string[]} */
 function mainOf(text) {

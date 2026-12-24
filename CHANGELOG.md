@@ -33,6 +33,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   opened again; the order of moves printed on one line (next entry) needs a new scan of the page.
 
 ### Fixed
+- Scan: a diagram kept as a record of its own gets the moves printed after it (E1-8). When the book does not print whose
+  move it is, the scan took White; the right reading of the text was then thrown away, and the diagram kept moves put
+  together from the game before it, without «?». Now the printed moves tell the side; moves the text does not confirm
+  all carry «?». A diagram confirmed earlier with another game's moves is put right in the book when its review is
+  opened, the coach's own changes stay. «Подтвердить все» shows the boards only, so it no longer removes «?».
 - Scan: texts with clean letters are put together as well as the spoiled ones the rules were made on (SCRUM-37). A
   variation printed without brackets stays a variation when the game could go on with its next number too; the number of
   a game is told by the numbers after it when its «№» is lost, so short games no longer run together; two squares beside

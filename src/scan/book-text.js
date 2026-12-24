@@ -1420,7 +1420,8 @@ export function bookPlan(pages, diagrams) {
     var parts = [];
     for (var t = sg[0]; t < sg[1]; t++) {
       var c = cls[t], d = c.diag;
-      parts.push(d ? DIAG + d.id + ':' + d.fen + ':' + (d.sideKnown === false ? '?' : '') + (chainable(d) ? 'c' : 'x') + (d.join || '') : c.t + (c.tags ? JSON.stringify(c.tags) : '') + (c.layer ? '\u00b9' : ''));
+      // (a side the scan only guessed says nothing: the reading may put it right, scan/text-games.js)
+      parts.push(d ? DIAG + d.id + ':' + (d.sideKnown === false ? withSide(d.fen, 'w') + ':?' : d.fen + ':') + (chainable(d) ? 'c' : 'x') + (d.join || '') : c.t + (c.tags ? JSON.stringify(c.tags) : '') + (c.layer ? '\u00b9' : ''));
     }
     return READING + '.' + hash(parts.join(' '));
   });

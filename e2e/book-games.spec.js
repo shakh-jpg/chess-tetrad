@@ -529,6 +529,36 @@ test('diagrams saved earlier as separate records are not merged without the ques
   expect(errors).toEqual([]);
 });
 
+// A diagram confirmed with moves the page reader had made up for the wrong side (the scan did not
+// know whose move it was): opened again, the review puts the printed moves into its record by itself.
+test('a confirmed diagram with another game\'s moves gets the printed ones, the doubtful with «?»', async ({ page }) => {
+  const errors = await openApp(page);
+  const name = 'Синтетическая книга, ход чёрных.pdf', items = page.locator('#items .item');
+  const FEN = '8/5pk1/6p1/3r4/8/1P6/P4PK1/3R4 w - - 0 1', made = ['Rxd5', 'Kf6', 'Rd7', 'Ke6'];
+  const old = { ...res(0, 0, FEN), sideKnown: false, moves: '1. Rxd5 Kf6 2. Rd7 Ke6', movesList: made.map((san) => ({ san, sure: true })) };
+  let file = await putScan(page, name, [''], [old]);
+  await openReview(page, file);
+  await page.locator('#sr-ok').click();
+  await expect(page.locator('#sr-count')).toContainText('подтверждено: 1');
+  await page.locator('.sr-act [data-close]').click();
+  await goSection(page, 'tetrad');
+  await expect(items).toHaveCount(1);
+  // the text of the page: Black moves first
+  file = await putScan(page, name, ['ⓓ0 ⓜ 1...♖c5 2.♖d7 ♖c2 3.a4 ♖a2 4.♔g3'], [{ ...old, status: 'confirmed' }]);
+  await openReview(page, file);
+  await expect(page.locator('#toast')).toContainText('Ходы исправлены по тексту книги: 1 диаграмма');
+  await page.locator('.sr-act [data-close]').click();
+  await expect(items).toHaveCount(1);
+  const saved = await page.evaluate((n) => new Promise((ok, no) => {
+    const q = indexedDB.open('shakhmatnaya-tetrad'); q.onerror = () => no(q.error);
+    q.onsuccess = () => { const g = q.result.transaction('books').objectStore('books').getAll(); g.onsuccess = () => { q.result.close(); ok(g.result.find((b) => b.name === n).items[0]); }; };
+  }), name.replace('.pdf', ' (скан)'));
+  expect(saved.startFen.split(' ')[1]).toBe('b');
+  expect(saved.text).toContain('Rc5 2. Rd7 Rc2 3. a4 Ra2 4. Kg3');
+  expect(saved.textWas).toBeUndefined();
+  expect(errors).toEqual([]);
+});
+
 // A long variation with one word spoiled by the OCR («Na6» for 10...Na5): all of it is in the saved
 // game, the moves from the guessed one on carry «?», the moves before it do not (SCRUM-37).
 test('long variations of a scanned game are saved into the book, guessed moves with «?»', async ({ page }) => {
