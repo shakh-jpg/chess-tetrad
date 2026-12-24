@@ -43,7 +43,11 @@ export var P = {
   // diagram is reached) without a main-line word skipped; insStates readings tried per word, at most
   // insKeep made-up sequences per reading; a diagram reached pays back insRefund of their cost
   insProbe: 3, insStates: 3, insKeep: 6, insMargin: 6, insRefund: 1,
-  doubtWindow: 8, bareVar: 3, minGameNum: 6, varBeam: 6, msPerGame: 8000, debug: false,
+  doubtWindow: 8, bareVar: 3, minGameNum: 6,
+  // variations: readings kept, moves that must read after a move put in, what a diagram met gives,
+  // looks at the words not read, places tried for each way to read the first number, what a place
+  // other than the nearest costs, the least a reading with a guessed first number must be worth
+  varBeam: 6, varFar: 1.4, varProbe: 2, varHit: 3, varPasses: 4, varFroms: 4, varPlace: 1.5, varGuess: 1, msPerGame: 8000, debug: false,
   // a bare «1.» (no header) cuts a game also in a book with game headers
   bareCut: false
 };
@@ -75,7 +79,11 @@ export function splitBook(text) {
   var s = String(text || '').replace(/\(\s*([!?]{1,2})\s*\)/g, ' $1 ')
     // a black move's number with an ellipsis sign glued to the move («15…h6», «21….Nd5»), an ellipsis
     // alone («…e5»: the number is in the sentence) and a square glued to the next number («a613.»)
-    .replace(/(\d+)\s*\.?…[.…]*/g, '$1... ').replace(/…[.…]*/g, ' ').replace(/([a-h][1-8])(\d{1,3}\.)(?=\S)/g, '$1 $2 ');
+    .replace(/(\d+)\s*\.?…[.…]*/g, '$1... ').replace(/…[.…]*/g, ' ').replace(/([a-h][1-8])(\d{1,3}\.)(?=\S)/g, '$1 $2 ')
+    // a dash before a move number («—5...»), the sign of a novelty («exf4!N 8.»), two moves glued
+    // together («Rxe8Rxe8» with piece signs; «e8Q» is a promotion)
+    .replace(/(^|\s)[—–-]+(?=\d{1,3}\.)/g, '$1').replace(/([a-h][2-7][+#!?]*)N(?=[\s\d.,;)]|$)/g, '$1 ')
+    .replace(/([a-h][1-8][+#!?]*)(?=[♔♕♖♗♘ЛСФК][a-h1-8]?[x×:]?[a-h][1-8])/g, '$1 ');
   var out = [];
   s.split(/([ⓜⓥⓡ]|ⓗ(?:\{[^\s{}]*\})?|ⓓ\d+)/).forEach(function (part) {
     if (/^([ⓜⓥⓡ]|ⓗ(\{[^\s{}]*\})?|ⓓ\d+)$/.test(part)) { out.push(part); return; }
@@ -727,76 +735,168 @@ function firstNumber(moves, cls, fen) {
 /** @param {string} fen @param {number} num */
 function numbered(fen, num) { if (!num) return fen; var p = fen.split(' '); p[5] = String(num); return p.join(' '); }
 
+/** Half-moves from move 1: white's move n is 2n-2, black's 2n-1. @param {number} num @param {boolean} black */
+function plyOf(num, black) { return 2 * (num - 1) + (black ? 1 : 0); }
+/** @param {TNode} n */
+function plyAfter(n) { var x = nextMove(n); return plyOf(x.num, x.side === 'b'); }
+
 /**
- * Variation runs: words the main line did not use, cut at parentheses, results, headers, prose and
- * where the move numbers go back (a new variation). @param {Tok[]} cls @param {number} lo @param {number} hi @param {Object<number, boolean>} used
+ * Variation runs: words the main line did not use, cut at parentheses, results, headers, prose, «или»
+ * and where the move numbers start another variation (they go back, jump far ahead, or name a move
+ * already read: «9.Kg1 Qf6 9...Qh4»). @param {Tok[]} cls @param {number} lo @param {number} hi
+ * @param {Object<number, boolean>} used @param {Object<number, boolean>} [gone] words inside a variation already read
+ * @returns {Run[]}
  */
-function varRuns(cls, lo, hi, used) {
-  /** @type {{ toks: number[], lastNum: number, lastDots: boolean, moves: number }[]} */ var runs = [];
-  /** @type {any} */ var cur = null, gap = 0;
+function varRuns(cls, lo, hi, used, gone) {
+  /** @type {Run[]} */ var runs = [];
+  /** @type {any} */ var cur = null, gap = 0, since = 0, or = false;
+  function open() { if (!cur) { cur = { toks: [], lastNum: 0, lastDots: false, moves: 0, or: or }; since = 0; } or = false; }
   function close() { if (cur && cur.moves) runs.push(cur); cur = null; gap = 0; }
   for (var t = lo; t < hi; t++) {
     var c = cls[t];
-    if (used[t] || c.kind === 'open' || c.kind === 'close' || c.kind === 'result' || c.kind === 'head') { close(); continue; }
-    if (c.kind === 'prose') { if (cur && ++gap > 2) close(); continue; }
+    if (gone && gone[t]) continue;
+    if (used[t] || c.kind === 'open' || c.kind === 'close' || c.kind === 'result' || c.kind === 'head') { close(); or = false; continue; }
+    if (c.kind === 'prose') {
+      if (/^(или|либо|or|oder)$/i.test(c.t)) { or = (!!cur && !!cur.moves) || lastWordUsed(t); close(); }
+      else if (cur && ++gap > 2) close();
+      continue;
+    }
     if (c.kind === 'mark' || c.kind === 'ann' || c.kind === 'diag') continue;
     if (c.kind === 'num') {
       var n = numOf(c), dots = /\.{2,}|…/.test(c.t);
-      if (cur && cur.moves && (n < cur.lastNum || (n === cur.lastNum && (dots === cur.lastDots || !dots)))) close();
-      if (!cur) cur = { toks: [], lastNum: 0, lastDots: false, moves: 0 };
-      cur.lastNum = n; cur.lastDots = dots; cur.toks.push(t); gap = 0;
+      if (cur && cur.moves && (n < cur.lastNum || (n === cur.lastNum && (dots === cur.lastDots || !dots || since > 1)) || (cur.lastNum && n > cur.lastNum + 2 + (since >> 1)))) close();
+      open();
+      cur.lastNum = n; cur.lastDots = dots; cur.toks.push(t); gap = 0; since = 0;
       continue;
     }
-    if (!cur) cur = { toks: [], lastNum: 0, lastDots: false, moves: 0 };
-    cur.toks.push(t); cur.moves++; gap = 0;
+    open();
+    cur.toks.push(t); cur.moves++; gap = 0; since++;
   }
   close();
   return runs;
+  /** Is the last move word before t read already? @param {number} t */
+  function lastWordUsed(t) { for (var j = t - 1; j >= lo && j > t - 4; j--) if (cls[j].kind === 'move') return !!used[j]; return false; }
 }
 
 /**
- * Reads one variation run from a position: a small beam, no repairs (nothing checks a variation,
- * so only words that read well become moves). The first move must be read.
- * @param {Tok[]} cls @param {number[]} toks @param {string} fen @param {number} num expected move number of the first move (0 any)
- * @returns {{ moves: Mv[], score: number }|null}
+ * @typedef {{ toks: number[], lastNum: number, lastDots: boolean, moves: number, or: boolean }} Run
+ *   or: printed after «или»: another move instead of the last one read before it
+ * @typedef {{ want: string, sides: string[], at: number }} Goal a diagram printed in or right after the run
+ * @typedef {{ fen: string, cost: number, moves: Mv[], mn: number, started: boolean, last: number, fixes: number, fixAt: number, hits: number, hitAt: number }} RunState
+ *   last: index of the last word read; fixes: moves put in or read from a garbled word; fixAt / hitAt:
+ *   how many moves there were at the last of them / at the last diagram met
  */
-function readRun(cls, toks, fen, num) {
-  /** @type {{ fen: string, cost: number, moves: Mv[], mn: number, started: boolean }[]} */
-  var st = [{ fen: fen, cost: 0, moves: [], mn: num, started: false }];
-  for (var k = 0; k < toks.length; k++) {
-    var c = cls[toks[k]];
-    if (c.kind !== 'move' && c.kind !== 'junk') continue;
-    /** @type {typeof st} */ var nx = [];
+
+/**
+ * Reads one variation run from a position: a small beam, only words that read well become moves.
+ * The first move must be read. The printed numbers are trusted: a number ahead of the line means that
+ * plies were lost before it, the reading stops there unless one ply explains the gap — the garbled
+ * word right before («Bb8» for «Bb3»), or the only legal move after which the text reads on. Such a move
+ * is never sure and it is kept only if P.varProbe moves after it read (or a diagram confirms it).
+ * @param {Tok[]} cls @param {number[]} toks @param {string} fen @param {number} num expected move number of the first move (0 any)
+ * @param {{ strict: boolean, goals: Goal[] }} o strict: as said; else a number that disagrees only costs
+ * @returns {{ moves: Mv[], score: number, hits: number }|null}
+ */
+function readRun(cls, toks, fen, num, o) {
+  var ws = toks.filter(function (t) { return cls[t].kind === 'move' || cls[t].kind === 'junk'; });
+  /** @type {RunState[]} */
+  var st = [{ fen: fen, cost: 0, moves: [], mn: num, started: false, last: -1, fixes: 0, fixAt: 0, hits: 0, hitAt: 0 }];
+  /** @param {RunState} a @param {RunState} b */
+  function cheaper(a, b) { return (a.cost - a.moves.length) - (b.cost - b.moves.length); }
+  /** @param {RunState} s */
+  function havePly(s) { return s.mn ? plyOf(s.mn, s.fen.split(' ')[1] === 'b') : -1; }
+  /** Does the next printed number after word k agree with a line that has ply `ply` at word k? @param {number} k @param {number} ply */
+  function agreed(k, ply) {
+    for (var j = k + 1; j < ws.length; j++) { var c = cls[ws[j]]; if (c.num) { var d = plyOf(c.num, c.dots) - (ply + j - k); return d === 0 || (d === -1 && !c.dots); } }
+    return false;
+  }
+  /** @param {RunState} s @param {number} k @param {{ san: string, d: number }} cd @param {string} how @param {number} cost @param {{ san: string, d: number }[]} cands @returns {RunState|null} */
+  function step(s, k, cd, how, cost, cands) {
+    var fi = play(s.fen, cd.san), c = k >= 0 ? cls[ws[k]] : null, mover = s.fen.split(' ')[1];
+    if (!fi) return null;
+    var mn = s.mn || (c && c.num && c.dots === (mover === 'b') ? c.num : 0);
+    if (mn && mover === 'b') mn++;
+    /** @type {Mv} */ var m = { san: cd.san, ti: c ? ws[k] : -1, how: how, tok: c ? c.t : undefined, d: cd.d };
+    if (how === 'exact' || how === 'close') {
+      m.near = cands.filter(function (x) { return x !== cd && x.d <= 0.5; }).length;
+      if (cands.length > 1) m.alts = cands.filter(function (x) { return x !== cd; }).map(function (x) { return x.san; });
+    }
+    var fix = how === 'sub' || how === 'ins', n = s.moves.length + 1;
+    var r = { fen: fi, cost: s.cost + cost, moves: s.moves.concat([m]), mn: mn, started: true, last: k >= 0 ? k : s.last, fixes: s.fixes + (fix ? 1 : 0), fixAt: fix ? n : s.fixAt, hits: s.hits, hitAt: s.hitAt };
+    var from = k >= 0 ? ws[k] : -1, till = k >= 0 && k + 2 < ws.length ? ws[k + 2] : Infinity;
+    if (from >= 0 && o.goals.some(function (g) { return g.at > from && g.at < till && g.want === placement(fi) && g.sides.indexOf(fi.split(' ')[1]) >= 0; })) { r.hits++; r.hitAt = n; r.cost -= P.varHit; }
+    return r;
+  }
+  /** How many words from k on read one after another (at most `most`). @param {string} f @param {number} k @param {number} most */
+  function readsOn(f, k, most) {
+    for (var n = 0; n < most && k + n < ws.length; n++) {
+      var c = cls[ws[k + n]], cd = c.kind === 'move' ? candidates(f, c.vars, 0.5)[0] : null;
+      if (!cd || (c.num && c.dots && f.split(' ')[1] === 'w')) return n;
+      f = /** @type {string} */ (play(f, cd.san));
+    }
+    return n;
+  }
+  for (var k = 0; k < ws.length; k++) {
+    var c = cls[ws[k]];
+    /** @type {RunState[]} */ var nx = [];
+    /** @param {RunState|null} s */ var push = function (s) { if (s) nx.push(s); };
     st.forEach(function (s) {
       if (s.started) nx.push(Object.assign({}, s, { cost: s.cost + 0.3 }));
       if (c.kind !== 'move') return;
-      var mover = s.fen.split(' ')[1], cands = candidates(s.fen, c.vars, 1);
-      cands.forEach(function (cd, ci) {
+      var mover = s.fen.split(' ')[1], have = havePly(s), off = c.num && have >= 0 ? plyOf(c.num, c.dots) - have : 0;
+      var cands = candidates(s.fen, c.vars, 1), nc = 0, stop = false;
+      if (c.num) { if (s.mn && c.num !== s.mn) nc += 1.5; if (c.dots !== (mover === 'b')) nc += 0.5; }
+      if (!s.started && nc >= 1.5) return; // the run's number points elsewhere
+      // a number that is not the line's («12.» for «12...» is a common slip) and no later number says it is misread
+      if (o.strict && s.started && off && !(off === -1 && !c.dots) && !agreed(k, have)) stop = true;
+      if (!stop) cands.forEach(function (cd) {
         if (!s.started && cd.d > 0.5) return;
-        var fi = play(s.fen, cd.san);
-        if (!fi) return;
-        var nc = 0;
-        if (c.num) { if (s.mn && c.num !== s.mn) nc += 1.5; if (c.dots !== (mover === 'b')) nc += 0.5; }
-        if (!s.started && nc >= 1.5) return; // the run's number points elsewhere
-        var mn = s.mn || (c.num && c.dots === (mover === 'b') ? c.num : 0);
-        if (mn && mover === 'b') mn++;
-        nx.push({ fen: fi, cost: s.cost + (cd.d === 0 ? 0 : cd.d <= 0.5 ? 0.25 : 1) + nc, started: true, mn: mn,
-          moves: s.moves.concat([{ san: cd.san, ti: toks[k], how: cd.d === 0 ? 'exact' : 'close', tok: c.t, d: cd.d, near: cands.filter(function (x, xi) { return xi !== ci && x.d <= 0.5; }).length,
-            alts: cands.length > 1 ? cands.filter(function (x, xi) { return xi !== ci; }).map(function (x) { return x.san; }) : undefined }]) });
+        push(step(s, k, cd, cd.d === 0 ? 'exact' : 'close', (cd.d === 0 ? 0 : cd.d <= 0.5 ? 0.25 : P.varFar) + nc, cands));
       });
+      // one ply is missing before this word
+      if (!o.strict || !s.started || s.fixes > s.moves.length / 6 || (off ? off !== 1 : cands.length && cands[0].d <= 0.5)) return;
+      var prev = k > 0 && s.last === k - 2 ? cls[ws[k - 1]] : null;
+      if (prev) {
+        // (candidates reads near squares only past distance 1)
+        candidates(s.fen, prev.kind === 'move' ? prev.vars : prev.raw, 2.01).slice(0, 6).forEach(function (cd) {
+          var b = step(s, k - 1, cd, 'sub', 0.7 + cd.d, []);
+          if (b && readsOn(b.fen, k, 1)) { var w = candidates(b.fen, c.vars, 0.5); push(step(b, k, w[0], w[0].d === 0 ? 'exact' : 'close', w[0].d / 2, w)); }
+        });
+      } else if (s.last === k - 1) {
+        var best = 0, only = /** @type {any} */ (null);
+        lostPlies(s.fen, c, null, 1, 0.5, Infinity, '').forEach(function (x) {
+          var n = readsOn(x.fen, k, 6);
+          if (n > best) { best = n; only = x; } else if (n === best) only = null;
+        });
+        if (only && best >= P.varProbe) {
+          var bi = step(s, -1, { san: only.sans[0], d: 2 }, 'ins', P.insCost, []), wi = bi ? candidates(bi.fen, c.vars, 0.5) : [];
+          if (bi) push(step(bi, k, wi[0], wi[0].d === 0 ? 'exact' : 'close', wi[0].d / 2, wi));
+        }
+      }
     });
     if (!nx.length) break;
-    nx.sort(function (a, b) { return (a.cost - 0.5 * a.moves.length) - (b.cost - 0.5 * b.moves.length); });
-    st = nx.slice(0, P.varBeam);
+    nx.sort(cheaper);
+    // the same position read in several ways: the cheapest stays
+    /** @type {Object<string, boolean>} */ var seen = {};
+    st = nx.filter(function (s) { var id = s.fen + '|' + s.mn + '|' + (s.last === k); if (seen[id]) return false; seen[id] = true; return true; }).slice(0, P.varBeam);
     if (!st.some(function (s) { return s.started; })) return null;
   }
-  var best = st.filter(function (s) { return s.started; }).sort(function (a, b) { return (a.cost - 0.5 * a.moves.length) - (b.cost - 0.5 * b.moves.length); })[0];
+  var best = st.filter(function (s) { return s.started; }).sort(cheaper)[0];
   if (!best) return null;
-  // the moves after the last well-read one are dropped (a variation ends in prose)
   var ms = best.moves;
-  while (ms.length && ms[ms.length - 1].d !== undefined && /** @type {number} */ (ms[ms.length - 1].d) > 0.5) ms = ms.slice(0, -1);
+  // a move put in needs moves after it (or a diagram)
+  if (best.fixes && best.hitAt < best.fixAt && ms.slice(best.fixAt).filter(function (m) { return m.d === 0; }).length < P.varProbe) ms = ms.slice(0, best.fixAt - 1);
+  // the next number is ahead of the line: the words between the last number and it may stand on either
+  // side of the plies lost, they are read on their own later
+  if (o.strict && best.last >= 0 && best.hits === 0) {
+    var j = best.last + 1, ply = havePly(best);
+    while (j < ws.length && !cls[ws[j]].num) j++;
+    if (j < ws.length && ply >= 0 && plyOf(cls[ws[j]].num, cls[ws[j]].dots) - ply > j - best.last - 1) while (ms.length > 1 && ms[ms.length - 1].ti >= 0 && !cls[ms[ms.length - 1].ti].num) ms = ms.slice(0, -1);
+  }
+  // the moves after the last well-read one are dropped (a variation ends in prose)
+  while (ms.length && (ms[ms.length - 1].how === 'sub' || ms[ms.length - 1].how === 'ins' || /** @type {number} */ (ms[ms.length - 1].d) > 0.5)) ms = ms.slice(0, -1);
   if (!ms.length) return null;
-  return { moves: ms, score: ms.reduce(function (a, m) { return a + (m.d === 0 ? 2 : 1); }, 0) - best.cost };
+  return { moves: ms, score: ms.reduce(function (a, m) { return a + (m.d === 0 ? 2 : 1); }, 0) - best.cost, hits: best.hits };
 }
 
 /**
@@ -806,57 +906,142 @@ function readRun(cls, toks, fen, num) {
  */
 function alone(m) { return (m.d === 0 && !m.near) || (m.d !== undefined && m.d <= 0.5 && !m.near && !(m.alts && m.alts.length)); }
 /** Is a variation move sure (nothing checks it)? @param {Mv} m */
-function varSure(m) { return alone(m); }
+function varSure(m) { return m.how !== 'sub' && m.how !== 'ins' && alone(m); }
 
 /**
- * Adds the variations of the run tokens to the tree.
+ * Adds the variations of the run tokens to the tree. A variation may stand on another one that is
+ * printed later, or be read only in part (the rest starts a variation of its own): the words not
+ * read are looked at again while the tree grows (P.varPasses); the numbers count strictly then. The
+ * last pass takes what is left more freely, as moves near the place in the text.
  * @param {Tok[]} cls @param {TNode[]} roots @param {number} lo @param {number} hi @param {Object<number, boolean>} used
  */
 function addVariations(cls, roots, lo, hi, used) {
-  var runs = varRuns(cls, lo, hi, used), added = 0;
-  runs.forEach(function (run) {
-    var first = run.toks.find(function (t) { return cls[t].kind === 'move' || cls[t].kind === 'junk'; });
-    if (first === undefined) return;
-    var fc = cls[first], start = run.toks[0];
+  var added = 0;
+  /** @type {Object<number, boolean>} */ var gone = {};
+  for (var pass = 0; pass < P.varPasses; pass++) {
+    var n = variationPass(cls, roots, lo, hi, used, gone, true, pass > 0);
+    added += n;
+    if (!n) break;
+  }
+  var free = variationPass(cls, roots, lo, hi, used, gone, false, true);
+  if (free) added += variationPass(cls, roots, lo, hi, used, gone, true, true);
+  return added + free;
+}
+
+/**
+ * @typedef {{ first: number, from: TNode[], cost: number, num: number, least: number }} Way
+ *   one way to place a run: read from word `first` on, from one of the positions `from`, at `cost`;
+ *   num: the number of its first move (0 any); least: how many moves must read
+ */
+
+/**
+ * @param {Tok[]} cls @param {TNode[]} roots @param {number} lo @param {number} hi @param {Object<number, boolean>} used
+ * @param {Object<number, boolean>} gone @param {boolean} strict @param {boolean} again a later look: what it finds is not sure by itself
+ */
+function variationPass(cls, roots, lo, hi, used, gone, strict, again) {
+  var added = 0;
+  varRuns(cls, lo, hi, used, gone).forEach(function (run) {
+    var words = run.toks.filter(function (t) { return cls[t].kind === 'move' || cls[t].kind === 'junk'; });
+    var fc = cls[words[0]], start = run.toks[0], end = words[words.length - 1];
     /** @type {TNode[]} */ var nodes = [];
     roots.forEach(function (r) { walk(r, function (n) { nodes.push(n); }); });
-    /** @type {TNode[]} */ var froms = [];
+    /** @type {TNode|null} */ var last = null;
+    nodes.forEach(function (n) { if (n.ti >= 0 && n.ti < start && (!last || n.ti > last.ti)) last = n; });
+    var lastRead = /** @type {TNode|null} */ (/** @type {any} */ (last));
+    // where the variation may start: by its first number; «12.» may be a «12...» with its dots lost;
+    // a first word without a number: counted back from the next number
+    /** @type {Way[]} */ var ways = [], late = 0;
+    /** @param {number} ply @param {number} cost @param {number} least @param {number} [first] the first word read */
+    function way(ply, cost, least, first) { ways.push({ first: first || start, from: nearest(nodes.filter(function (n) { return plyAfter(n) === ply; })), cost: cost, num: Math.floor(ply / 2) + 1, least: least }); }
+    var next = words.findIndex(function (t, i) { return i > 0 && !!cls[t].num; });
+    var back = next > 0 && next < 5 ? plyOf(cls[words[next]].num, cls[words[next]].dots) - next : -1;
     if (fc.num) {
-      var side = fc.dots ? 'b' : 'w';
-      froms = nodes.filter(function (n) { var x = nextMove(n); return x.num === fc.num && x.side === side; });
-    } else {
+      var ply = plyOf(fc.num, fc.dots);
+      way(ply, 0, 1);
+      if (strict && !fc.dots) way(ply + 1, 0.5, 1);
+      if (strict && back >= 0 && back !== ply && back !== ply + 1) way(back, 1, 3);
+    } else if (strict) {
+      if (run.or && lastRead) ways.push({ first: start, from: [lastRead.parent || lastRead], cost: 0, num: 0, least: 1 });
+      if (back >= 0) way(back, 0.5, 2);
+      // … or the words before the number are no moves («the square f7 7...Ng4»)
+      if (next > 0) { late = words[next]; way(plyOf(cls[late].num, cls[late].dots), 0.3 * next, 1, late); if (!cls[late].dots) way(plyOf(cls[late].num, true), 0.5 + 0.3 * next, 1, late); }
+    } else if (lastRead) {
       // no number: another move instead of the last one read before the run, or the move after it
-      var last = null;
-      nodes.forEach(function (n) { if (n.ti >= 0 && n.ti < start && (!last || n.ti > last.ti)) last = n; });
-      if (last) { froms = [last.parent || last, last]; }
+      ways.push({ first: start, from: nearest([lastRead.parent || lastRead, lastRead]), cost: 0, num: 0, least: 1 });
     }
-    // the place closest before the run first
-    froms = froms.filter(Boolean).sort(function (a, b) { return dist(a) - dist(b); }).slice(0, 4);
+    /** The places closest before the run first. @param {TNode[]} list */
+    function nearest(list) { return list.map(function (n) { return { n: n, d: dist(n) }; }).sort(function (a, b) { return a.d - b.d; }).slice(0, P.varFroms).map(function (x) { return x.n; }); }
     /** @param {TNode} n */
     function dist(n) {
-      var ti = n.kids.length ? n.kids[0].ti : n.ti;
-      return (ti < 0 ? 9999 : ti <= start ? start - ti : 2 * (ti - start) + 50) + (n.kids.length && n.kids[0].main ? 0 : 30);
+      var ti = n.kids.length && n.kids[0].ti >= 0 ? n.kids[0].ti : n.ti;
+      return (ti < 0 ? 9999 : ti <= start ? start - ti : 2 * (ti - start) + 50) + (n.kids.length && n.kids[0].main ? 0 : 30) + (n.ti >= 0 && n.ti < start && cls[n.ti].depth > cls[start].depth ? 30 : 0);
     }
+    var near = nearDiagrams(cls, lo, hi, words[0], end);
     /** @type {any} */ var best = null;
-    froms.forEach(function (n) {
-      var r = readRun(cls, run.toks, n.fen, fc.num || 0);
-      if (r && (!best || r.score > best.r.score)) best = { r: r, n: n };
-    });
+    /** @param {Way} w */
+    var tryWay = function (w) {
+      var toks = w.first === start ? run.toks : run.toks.filter(function (t) { return t >= w.first; });
+      w.from.forEach(function (n, i) {
+        var r = readRun(cls, toks, n.fen, w.num, { strict: strict, goals: near.goals });
+        if (!r || r.moves.length < w.least) return;
+        var at = near.before.some(function (g) { return g.want === placement(n.fen) && g.sides.indexOf(n.fen.split(' ')[1]) >= 0; });
+        var score = r.score - w.cost + (at ? P.varHit : 0) - (i ? P.varPlace : 0);
+        // a guess at the first number needs a reading that is worth it
+        if (w.cost > 0 && score < P.varGuess) return;
+        if (!best || score > best.score) best = { r: r, n: n, score: score, doubt: w.cost > 0 && !(w.first === late && cls[late].dots) };
+      });
+    };
+    ways.forEach(tryWay);
+    // a diagram printed after the words that this reading does not reach: one from a later number on may
+    // («8...Ng4 9.Kg1 ...»: 9.Kg1 goes on from the move printed before 8...Ng4)
+    if (strict && near.goals.length && (!best || !best.r.hits)) {
+      var was = best;
+      words.forEach(function (t, i) {
+        var c = cls[t];
+        if (!i || !c.num || (best && best.r.hits)) return;
+        ways = []; best = null;
+        way(plyOf(c.num, c.dots), 0, 1, t);
+        if (!c.dots) way(plyOf(c.num, true), 0.5, 1, t);
+        ways.forEach(tryWay);
+        if (!best || !best.r.hits) best = was;
+      });
+    }
     if (!best) return;
-    var at = /** @type {TNode} */ (best.n);
-    best.r.moves.forEach(function (/** @type {Mv} */ m) {
+    var at = /** @type {TNode} */ (best.n), read = /** @type {number[]} */ ([]);
+    best.r.moves.forEach(function (/** @type {Mv} */ m, /** @type {number} */ i) {
       var k = at.kids.find(function (x) { return x.san === m.san; });
       if (!k) {
         var fi = play(at.fen, m.san);
         if (!fi) return;
-        k = { san: m.san, fen: fi, parent: at, kids: [], ti: m.ti, how: m.how, sure: varSure(m), main: false, line: at.line, d: m.d, near: m.near, tok: m.tok };
+        // text outside the brackets does not go on from a move inside them: the place is a guess
+        var out = i === 0 && at.ti >= 0 && !at.main && m.ti > at.ti && cls[at.ti].depth > cls[m.ti].depth;
+        // a few bare moves do not go on from a variation once the game itself has gone on after it
+        var stale = i === 0 && at.ti >= 0 && !at.main && best.r.moves.length <= P.bareVar && nodes.some(function (n) { return n.main && n.ti > at.ti && n.ti < m.ti; });
+        var sure = varSure(m) && !out && !stale && !(i === 0 && (best.doubt || again));
+        k = { san: m.san, fen: fi, parent: at, kids: [], ti: m.ti, how: m.how, sure: sure, main: false, line: at.line, d: m.d, near: m.near, tok: m.tok };
         at.kids.push(k); added++;
-      }
-      used[m.ti] = true;
+      } else if (!k.main && k.ti < 0 && m.ti >= 0) { k.ti = m.ti; k.how = m.how; k.tok = m.tok; k.d = m.d; k.near = m.near; } // put in before, printed here
+      if (m.ti >= 0) { used[m.ti] = true; read.push(m.ti); }
       at = k;
     });
+    // the words the reading left out between its moves are no variation of their own
+    for (var t = read[0]; t < read[read.length - 1]; t++) if (!used[t]) gone[t] = true;
   });
   return added;
+}
+
+/**
+ * The diagrams printed with a run of words: right before it (the variation starts in their position)
+ * and inside or right after it (it leads there).
+ * @param {Tok[]} cls @param {number} lo @param {number} hi @param {number} first @param {number} end
+ */
+function nearDiagrams(cls, lo, hi, first, end) {
+  /** @type {Goal[]} */ var before = [], goals = [];
+  /** @param {number} j @param {Goal[]} list */
+  function add(j, list) { var d = cls[j].diag; if (cls[j].kind === 'diag' && d && chainable(d)) list.push({ want: placement(d.fen), sides: hitSides(cls, j), at: j }); }
+  for (var j = first - 1; j >= lo && cls[j].kind !== 'move' && cls[j].kind !== 'head'; j--) add(j, before);
+  for (j = first; j < hi && (j <= end || (cls[j].kind !== 'move' && cls[j].kind !== 'head')); j++) add(j, goals);
+  return { before: before, goals: goals };
 }
 
 /**
@@ -1097,7 +1282,8 @@ function buildGame(cls, lo, hi, lines, kind, main, verified, used, id) {
       if (n !== r && bad && !/** @type {any} */ (n).ver && n.sure) { n.sure = false; /** @type {any} */ (n).why = 'prop'; }
       var why = /** @type {any} */ (n).why;
       var nb = n !== r && !/** @type {any} */ (n).ver && (bad || (!n.sure && (!n.main || why === 'ins' || why === 'sub' || why === 'amb' || why === 'odd')));
-      n.kids.forEach(function (k) { down(k, nb); });
+      // (the main line itself goes on: its later moves were read against its diagrams)
+      n.kids.forEach(function (k) { down(k, nb || (n !== r && n.main && !k.main && !n.sure)); });
     })(r, false);
   });
   // a few bare moves named in the comments («with the threat 8...Be6») easily lands at the wrong
