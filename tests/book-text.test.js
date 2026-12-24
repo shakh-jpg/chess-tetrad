@@ -126,6 +126,9 @@ describe('text-games: games on the scan results', function () {
     // read again (nothing changed): cached, still accepted
     var again = await readTextGames(b.pages, b.R, state);
     expect(again.read).toBe(0);
+    // a scan saved by a version with older reading rules (its keys had no version) is read again
+    var stale = { tcache: Object.fromEntries(Object.entries(state.tcache).map(function (e) { return [e[0].replace(/^\d+\./, ''), e[1]]; })) };
+    expect((await readTextGames(b.pages, b.R, stale)).read).toBe(res.read);
     applyTextGames(b.R, again.games, [0, 1]);
     expect(scanGroups(b.R)[0].merged).toBe(true);
     splitGroup(scanGroups(b.R)[0]);

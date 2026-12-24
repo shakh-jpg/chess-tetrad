@@ -1404,9 +1404,13 @@ export function readBookGames(pages, diagrams, opts) {
   return out;
 }
 
+// The version of the reading rules: raise it when a release changes them, or the review of a scan
+// saved earlier goes on showing the readings made by the old rules (no version: before 2026-12-24).
+export var READING = 2;
+
 /**
  * The stream and its game segments, each with a key of everything its reading depends on (the
- * words, its diagrams and the coach's decisions about them): a segment whose key did not change
+ * rules, the words, its diagrams and the coach's decisions about them): a segment whose key did not change
  * need not be read again (the review screen keeps the readings).
  * @param {{ page: number, text: string }[]} pages @param {Diagram[]} diagrams
  */
@@ -1418,7 +1422,7 @@ export function bookPlan(pages, diagrams) {
       var c = cls[t], d = c.diag;
       parts.push(d ? DIAG + d.id + ':' + d.fen + ':' + (d.sideKnown === false ? '?' : '') + (chainable(d) ? 'c' : 'x') + (d.join || '') : c.t + (c.tags ? JSON.stringify(c.tags) : '') + (c.layer ? '\u00b9' : ''));
     }
-    return hash(parts.join(' '));
+    return READING + '.' + hash(parts.join(' '));
   });
   return { cls: cls, segs: segs, keys: keys };
 }
