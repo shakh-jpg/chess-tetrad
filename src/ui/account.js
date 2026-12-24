@@ -19,6 +19,7 @@ import { renderParentReport } from './coach-report.js';
 import { tipsSteps, tipsHTML, TIPS_KEY, LESSON_FLAG } from './coach-tips.js';
 import { makeCloudBackup, parseCloudBackup, backupToData, backupSetsToBooks } from '../coach/backup.js';
 import { countLabel } from './plural.js';
+import { itemDoubtCount, doubtBadgeHTML, doubtSummary, doubtWarningText } from './assign-doubt.js';
 import { ensureBook } from './record.js';
 import { setCloudCopy } from './data-dialog.js';
 import { nav } from './shell.js';
@@ -825,7 +826,7 @@ export function initAccount(ctx) {
         '<p class="hint-note" id="as-count">Выбрано: 0 из ' + book.items.length + '</p>' +
       '</div>' +
       '<div class="acc-pick">' + book.items.map(function (it, i) {
-        return '<div class="pv-row" data-pv="' + i + '"><label class="chk"><input type="checkbox" data-i="' + i + '"> <span class="acc-num">' + (i + 1) + '.</span> ' + esc(it.title) + '</label>' +
+        return '<div class="pv-row" data-pv="' + i + '"><label class="chk"><input type="checkbox" data-i="' + i + '"> <span class="acc-num">' + (i + 1) + '.</span> ' + esc(it.title) + doubtBadgeHTML(itemDoubtCount(it)) + '</label>' +
           '<button type="button" class="pv-eye" data-eye="' + i + '" aria-label="Показать позицию № ' + (i + 1) + '" title="Показать позицию" aria-describedby="pv-pop"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7S18.5 19 12 19 1.5 12 1.5 12z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="3.2" fill="currentColor"/></svg></button></div>';
       }).join('') + '</div>' +
       (group ? '<p class="as-who">Кому: <b id="as-who"></b></p>' : '<p class="hint-note">Кому:</p>') + '<div class="' + (group ? 'gr-pick' : 'seg wrap') + '">' + who.map(function (s) {
@@ -835,6 +836,7 @@ export function initAccount(ctx) {
       '<label class="chk"><input type="checkbox" id="as-sol"> Разрешить показ решения</label>' +
       '<p class="hint-note">Без этой галочки ученик не видит решение и не может включить движок, пока не решит задачу сам; вместо «Показать решение» у него кнопка «Пропустить» (задача попадёт в «не решено»).</p>' +
       '<p class="hint-note">Отправляются позиции, ходы и варианты. Комментарии — только если это ваш собственный текст, не текст книги. Источник («' + esc(book.name) + '») подставится сам.</p>' +
+      '<div class="as-doubt-warn status warn" id="as-doubt-warn" role="status" hidden><span id="as-doubt-text"></span><button type="button" class="btn" id="as-drop-doubt">Снять записи с «?»</button></div>' +
       '<div class="seg wrap"><button class="btn primary" id="as-go">Назначить</button><button class="btn" id="as-cancel">Отмена</button></div><p id="as-st" class="status" role="status"></p></div>';
     var sent = { key: '', plan: {} }; // the set of the last press, so that a retry goes on with it without a duplicate
     if (group) {
@@ -846,12 +848,21 @@ export function initAccount(ctx) {
       countWho();
     }
     var boxes = Array.prototype.slice.call(panel.querySelectorAll('[data-i]'));
+    var doubtWarn = panel.querySelector('#as-doubt-warn'), doubtText = panel.querySelector('#as-doubt-text');
     function recount() {
-      var n = boxes.filter(function (c) { return c.checked; }).length;
-      panel.querySelector('#as-count').textContent = 'Выбрано: ' + n + ' из ' + boxes.length;
+      var picked = [];
+      boxes.forEach(function (c, i) { if (c.checked) picked.push(book.items[i]); });
+      panel.querySelector('#as-count').textContent = 'Выбрано: ' + picked.length + ' из ' + boxes.length;
+      var ds = doubtSummary(picked);
+      if (ds.records > 0) { doubtText.textContent = doubtWarningText(ds.records, ds.moves); doubtWarn.hidden = false; }
+      else { doubtText.textContent = ''; doubtWarn.hidden = true; }
     }
     function mark(pred) { boxes.forEach(function (c, i) { c.checked = pred(i); }); recount(); }
     panel.querySelector('.acc-pick').addEventListener('change', recount);
+    panel.querySelector('#as-drop-doubt').addEventListener('click', function () {
+      boxes.forEach(function (c, i) { if (itemDoubtCount(book.items[i]) > 0) c.checked = false; });
+      recount();
+    });
     // a small board of the task's position: hover, long press or a tap on the eye (ui/preview.js)
     if (panel._pv) panel._pv.destroy();
     panel._pv = attachPreview(panel.querySelector('.acc-pick'), function (i) { return book.items[i]; });

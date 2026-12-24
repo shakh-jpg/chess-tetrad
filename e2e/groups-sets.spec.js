@@ -260,3 +260,109 @@ test('a group\'s page has one lesson button; «Все ученики» and an em
   await expect(common).toBeVisible();
   clean();
 });
+
+test('assigning records with «?» warns, updates on selection, unchecks only «?», and still allows assigning — group, student, and topics (SCRUM-43)', async ({ page }) => {
+  const { body, modal, clean } = await start(page, {}, PHONE);
+  // Seed an invented book with clean and doubtful («?») records in IndexedDB, then select it
+  await page.evaluate(async () => {
+    const FEN = '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1';
+    const book = {
+      id: 'b-doubt-test', name: 'Выдуманный сборник', created: Date.now() + 1000,
+      items: [
+        { id: 'it-ok', type: 'puzzle', title: 'Задача чистая', fen: FEN, text: '1. Rd8#' },
+        { id: 'it-d1', type: 'puzzle', title: 'Задача с 1 вопросом', fen: FEN, text: '1. Rd8#', doubt: [{ line: 0, path: ['Rd8#'] }] },
+        { id: 'it-d3', type: 'puzzle', title: 'Задача с 3 вопросами', fen: FEN, text: '1. Rd8#', doubt: [{ line: 0, path: ['a'] }, { line: 0, path: ['b'] }, { line: 0, path: ['c'] }] }
+      ]
+    };
+    await new Promise((res, rej) => {
+      const rq = indexedDB.open('shakhmatnaya-tetrad', 1);
+      rq.onsuccess = () => {
+        const tx = rq.result.transaction('books', 'readwrite');
+        tx.objectStore('books').put(book);
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      };
+      rq.onerror = () => rej(rq.error);
+    });
+  });
+  await page.reload();
+  await expect(page.locator('#items .item').first()).toBeAttached();
+  // Select the invented book in «Тетрадь»
+  await goSection(page, 'tetrad');
+  const libTab = page.locator('.tab[data-pane="lib"]');
+  if (await libTab.isVisible()) await libTab.click();
+  await page.locator('#books .book-main', { hasText: 'Выдуманный сборник' }).click();
+
+  // 1. Group assignment modal (375 px)
+  await page.evaluate(() => { location.hash = '#/students/g-a'; });
+  await expect(body.locator('#gp-assign')).toBeVisible();
+  await body.locator('#gp-assign').click();
+  await expect(modal.locator('.as-doubt-tag')).toHaveCount(2);
+  await expect(modal.locator('.pv-row[data-pv="0"] .as-doubt-tag')).toHaveCount(0);
+  await expect(modal.locator('.pv-row[data-pv="1"] .as-doubt-tag')).toContainText('? 1');
+  await expect(modal.locator('.pv-row[data-pv="1"] .as-doubt-tag .sr-only')).toContainText('не проверено: 1 ход');
+  await expect(modal.locator('.pv-row[data-pv="2"] .as-doubt-tag')).toContainText('? 3');
+  await expect(modal.locator('.pv-row[data-pv="2"] .as-doubt-tag .sr-only')).toContainText('не проверено: 3 хода');
+  await expect(modal.locator('#as-doubt-warn')).toBeHidden();
+
+  // Clean item only -> no warning
+  await modal.locator('input[data-i="0"]').check();
+  await expect(modal.locator('#as-doubt-warn')).toBeHidden();
+
+  // Add 1-doubt item -> warning appears; add 3-doubt item -> counts update
+  await modal.locator('input[data-i="1"]').check();
+  await expect(modal.locator('#as-doubt-warn')).toBeVisible();
+  await expect(modal.locator('#as-doubt-text')).toHaveText('В 1 выбранной записи не проверен 1 ход (помечен «?»). Ученик увидит его как верный.');
+  await modal.locator('input[data-i="2"]').check();
+  await expect(modal.locator('#as-doubt-text')).toHaveText('В 2 выбранных записях не проверено 4 хода (помечены «?»). Ученик увидит их как верные.');
+
+  // Phone layout check: «Снять записи с «?»» >= 44 px and no horizontal overflow
+  const dropBox = await modal.locator('#as-drop-doubt').boundingBox();
+  expect(dropBox.height).toBeGreaterThanOrEqual(43.5);
+  expect(await modal.evaluate((m) => m.scrollWidth - m.clientWidth)).toBeLessThanOrEqual(0);
+
+  // «Снять записи с «?»» keeps clean item checked and hides warning
+  await modal.locator('#as-drop-doubt').click();
+  await expect(modal.locator('input[data-i="0"]')).toBeChecked();
+  await expect(modal.locator('input[data-i="1"]')).not.toBeChecked();
+  await expect(modal.locator('input[data-i="2"]')).not.toBeChecked();
+  await expect(modal.locator('#as-doubt-warn')).toBeHidden();
+
+  // Re-check a doubtful item and assign anyway -> succeeds (no block)
+  await modal.locator('input[data-i="1"]').check();
+  await expect(modal.locator('#as-doubt-warn')).toBeVisible();
+  await modal.locator('#as-title').fill('Набор с вопросом');
+  await modal.locator('#as-go').click();
+  await expect(modal).toHaveCount(0);
+  await expect(page.locator('#toast')).toContainText('Назначено: 2 записи');
+
+  // 2. Single student card («Назначить набор») shows the exact same warning and button
+  await page.evaluate(() => { location.hash = '#/students/s1'; });
+  await expect(body.locator('#cv-assign')).toBeVisible();
+  await body.locator('#cv-assign').click();
+  await body.locator('#as-all').click();
+  await expect(body.locator('#as-doubt-warn')).toBeVisible();
+  await expect(body.locator('#as-doubt-text')).toContainText('В 2 выбранных записях не проверено 4 хода');
+  await body.locator('#as-drop-doubt').click();
+  await expect(body.locator('#as-doubt-warn')).toBeHidden();
+  await expect(body.locator('input[data-i="0"]')).toBeChecked();
+  await body.locator('#as-cancel').click();
+
+  // 3. «Темы» («Назначить ученику») shows the exact same warning and button
+  await goSection(page, 'topics');
+  await page.locator('#topics-body .tp-open', { hasText: 'Мат на последней горизонтали' }).click();
+  await page.locator('.tp-card [data-tp="pickitems"]').click();
+  await page.locator('#tp-q').fill('Задача с 1 вопросом');
+  await page.locator('#tp-pick input[type="checkbox"]').first().check();
+  await page.locator('#tp-addsel').click();
+  await page.locator('.tp-card [data-tp="assign"]').click();
+  const tpModal = page.locator('.modal', { has: page.locator('#tp-assign') });
+  await expect(tpModal.locator('.as-doubt-tag')).toContainText('? 1');
+  await tpModal.locator('#as-all').click();
+  await expect(tpModal.locator('#as-doubt-warn')).toBeVisible();
+  await expect(tpModal.locator('#as-doubt-text')).toContainText('В 1 выбранной записи не проверен 1 ход');
+  await tpModal.locator('#as-drop-doubt').click();
+  await expect(tpModal.locator('#as-doubt-warn')).toBeHidden();
+  await page.keyboard.press('Escape');
+  clean();
+});

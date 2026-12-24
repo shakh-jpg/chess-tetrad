@@ -659,6 +659,12 @@ a.btn { text-decoration: none; color: inherit; }
 .as-modal { width: min(640px, 100%); }
 .as-modal .acc-card { padding: 0; border: 0; background: none; margin: 0; }
 .as-modal .chk { min-height: 44px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.as-doubt-tag { flex: none; display: inline-flex; align-items: center; margin-left: 6px; padding: 2px 7px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.as-doubt-warn { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.as-doubt-warn[hidden] { display: none; }
+.as-doubt-warn > span { flex: 1 1 220px; min-width: 0; }
+.as-doubt-warn .btn { flex: none; min-height: 44px; color: var(--ink); }
 .as-modal .acc-pick, .as-modal .gr-pick { max-height: 32vh; }
 .as-modal .pv-eye { min-width: 44px; min-height: 44px; }
 .as-modal .acc-range input, .as-modal .fld input[type=text] { min-height: 44px; }
