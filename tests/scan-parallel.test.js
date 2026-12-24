@@ -145,7 +145,7 @@ vi.mock('tesseract.js', () => ({
     const w = { id: T.made.length, langs: [].concat(langs).join('+'), busy: 0, dead: false, set: {}, reads: 0 };
     T.made.push(w);
     await T.on.load?.(w, opts);
-    return { setParameters: async (p) => { Object.assign(w.set, p); }, terminate: async () => { w.dead = true; },
+    return { setParameters: async (p) => { Object.assign(w.set, p); }, worker: { terminate: () => { w.dead = true; } },
       recognize: async () => { if (w.busy) throw new Error('two pages on one worker'); w.busy++; w.reads++; try { return { data: await T.on.read(w) }; } finally { w.busy--; } } };
   }
 }));

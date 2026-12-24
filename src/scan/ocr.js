@@ -57,7 +57,9 @@ function closeEngine(e, why) {
   engines = engines.filter(function (x) { return x !== e; });
   idle = idle.filter(function (x) { return x !== e; });
   if (!engines.length) lead = null;
-  [e.first, e.chess, e.latin, e.russian].forEach(function (p) { if (p) p.then(function (w) { return w.terminate(); }).catch(function () { /* never started */ }); });
+  // (the Worker itself, not w.terminate(): that one forgets the Worker, and a picture of a page being read,
+  // sent a moment later, would throw on the page; a stopped Worker takes no messages and says nothing)
+  [e.first, e.chess, e.latin, e.russian].forEach(function (p) { if (p) p.then(function (w) { return w.worker.terminate(); }).catch(function () { /* never started */ }); });
   e.kill(why || new Error('ocr closed'));
 }
 
