@@ -252,3 +252,172 @@ export function walkText(fen, text, fn, rg, ln) {
     prev = cur; cur = { fen: c.fen(), path };
   }
 }
+
+// ---------- books of other types (24.12): no bold type, full notation, tables, endings, short games
+
+/** Kinds of books of makeTypeBook. */
+export const TYPES = ['soviet', 'mini', 'plain', 'columns', 'endings', 'modern'];
+
+/** A random sparse position (kings, a rook or a minor piece each, a few pawns), the side to move not in check. */
+export function randomEnding(r) {
+  const files = 'abcdefgh';
+  for (;;) {
+    const at = {}, put = (p, lo, hi) => { for (let k = 0; k < 20; k++) { const sq = pick(r, files.split('')) + (lo + Math.floor(r() * (hi - lo + 1))); if (!at[sq]) { at[sq] = p; return; } } };
+    put('K', 1, 8); put('k', 1, 8);
+    if (r() < 0.7) { put(pick(r, ['R', 'R', 'B', 'N']), 1, 8); put(pick(r, ['r', 'r', 'b', 'n']), 1, 8); }
+    for (let i = 1 + Math.floor(r() * 3); i > 0; i--) put('P', 2, 6);
+    for (let i = Math.floor(r() * 4); i > 0; i--) put('p', 3, 7);
+    const rows = [];
+    for (let y = 8; y >= 1; y--) { let s = '', n = 0; for (const f of files) { const p = at[f + y]; if (!p) n++; else { if (n) s += n; n = 0; s += p; } } if (n) s += n; rows.push(s); }
+    const side = r() < 0.6 ? 'w' : 'b', pos = rows.join('/'), c = new Chess(), o = new Chess();
+    if (!c.load(pos + ' ' + side + ' - - 0 1') || !o.load(pos + ' ' + (side === 'w' ? 'b' : 'w') + ' - - 0 1')) continue;
+    if (o.in_check() || c.moves().length < 3) continue;
+    return c.fen();
+  }
+}
+
+/** A move as the book prints it: pawn captures by two files («cd») in Russian short notation, «long» in full. */
+function printed(r, fen, san, notation, pawnFiles) {
+  const m = new Chess(fen).move(san);
+  if (pawnFiles && m.piece === 'p' && m.captured && !m.promotion && r() < 0.8) return m.from[0] + m.to[0] + (/[+#]$/.test(m.san) ? m.san.slice(-1) : '');
+  const t = writeMove(fen, san, notation === 'fig-ru' ? 'fig' : notation);
+  return notation === 'fig-ru' ? t.replace('x', ':') : t;
+}
+
+/** What the OCR does to a word of a book in full notation or in letters. Returns the words it becomes. */
+function damage(r, t, noise, long) {
+  if (!noise) return t;
+  const p = (x) => r() < x * noise;
+  if (p(0.012)) return '';
+  if (p(0.012)) return pick(r, ['Lff', 'se.', 'e.+.', 'L', '♔.6 ∞', 'e♔8∞']);
+  let s = t;
+  if (long) {
+    if (p(0.2)) s = s.replace(':', pick(r, [' ± ', ' : ', ': ', ' :', '+ ', '! ', '± ']));
+    if (p(0.12)) s = s.replace('—', pick(r, ['— ', '—−', '-', ' —', '']));
+    if (p(0.12) && /^[a-h]/.test(s)) s = pick(r, ['♘', '♘ ', '— ♘']) + s;
+    if (p(0.06)) s = '—' + s;
+  }
+  if (p(0.12)) s = s.replace(/^К(?=[a-h:])/, 'K');
+  if (p(0.02)) s = s.replace(/^[ФЛСК♔♕♖♗♘]/, pick(r, ['', 'W', '2', 'Q', '♔К']));
+  if (p(0.015)) s = s.replace(/c/, 'e'); if (p(0.01)) s = s.replace(/3/, '8');
+  if (p(0.08)) s += pick(r, ['!', '?', '!?', '??', '!!']);
+  return s;
+}
+
+/**
+ * A book of one type, spoiled as the OCR spoils it; the text goes in lines, each with the type mark
+ * the bold check gives (in a book without bold type: regular, now and then bold by mistake).
+ *   soviet   main line in full Russian notation (e2—e4, Кg1—f3), comments in short notation, headers, few diagrams
+ *   mini     short games one after another («N 25. 1. e2—e4 …»), no headers, no diagrams
+ *   plain    short Russian letters without bold type, variations in brackets, «cd» for a pawn capture
+ *   columns  the moves in two columns, one move pair per line, «7. ....» before a black move after a comment
+ *   endings  diagrams, each followed by moves numbered from «1.» in its position
+ *   modern   figurines, the main line bold, «cd» for a pawn capture, words lost
+ *   theory   no games at all: prose with single moves and short examples of openings
+ * Returns { pages, diagrams, games: [{ startFen, main, diagrams }], main: Set, vars: Set } (keys «placement side|san»).
+ */
+export function makeTypeBook(seed, type, opts = {}) {
+  const r = rng(seed * 7 + 3), o = Object.assign({ noise: 1, games: type === 'mini' ? 9 : type === 'endings' ? 8 : 3, varRate: 0.15 }, opts), noise = o.noise;
+  const bold = type === 'modern' || (type === 'endings' && r() < 0.5), long = type === 'soviet' || type === 'mini' || type === 'columns';
+  const short = type === 'modern' || type === 'endings' ? 'fig-ru' : 'ru', files = type === 'modern' || type === 'plain' || long;
+  const lines = [], diagrams = [], book = { games: [], main: new Set(), vars: new Set() };
+  let cur = [], curFlag = '', did = 0;
+  const flush = () => { if (cur.length) lines.push({ flag: curFlag, text: cur.join(' ') }); cur = []; };
+  const put = (t, flag) => { if (t === '') return; if (flag !== curFlag || cur.length >= 6) { flush(); curFlag = flag; } cur.push(t); };
+  const diagram = (fen, extra) => { flush(); const d = Object.assign({ id: 'd' + did++, fen, side: fen.split(' ')[1], sideKnown: r() < 0.6, valid: true, status: 'new', task: false }, extra); diagrams.push(d); lines.push({ diag: d }); return d; };
+  const prose = (n, flag) => { for (let i = 0; i < n; i++) put(pick(r, PROSE.ru), flag); };
+  const key = (fen, san) => fen.split(' ').slice(0, 2).join(' ') + '|' + san.replace(/[+#]/g, '');
+  const number = (n, white) => {
+    if (noise && r() < 0.015 * noise) return pick(r, ['', '.' + String(n).slice(-1) + '.', n + ',']);
+    return white ? n + '.' : n + (r() < 0.5 ? '...' : pick(r, ['..', '….', '.…..', '. ...']));
+  };
+  const variation = (fen, avoid, brackets) => {
+    const alts = new Chess(fen).moves().filter((m) => m !== avoid); if (!alts.length) return;
+    const first = pick(r, alts), c = new Chess(fen); c.move(first);
+    const rest = randomLine(r, c.fen(), Math.floor(r() * 5)), vs = [first].concat(rest.sans), fens = [fen].concat(rest.fens);
+    if (brackets && !(noise && r() < 0.06 * noise)) put('(', 'v'); else prose(1, 'v');
+    vs.forEach((san, k) => {
+      const white = fens[k].split(' ')[1] === 'w', n = +fens[k].split(' ')[5];
+      if (white || !k) put(number(n, white), 'v');
+      put(damage(r, printed(r, fens[k], san, short, files), noise, false), 'v');
+      book.vars.add(key(fens[k], san));
+    });
+    if (brackets && !(noise && r() < 0.06 * noise)) put(')', 'v'); else prose(1, 'v');
+  };
+  /** The main line from a position. */
+  const game = (startFen, sans, diagramsOf) => {
+    const g = { startFen, main: sans, diagrams: diagramsOf }, c = new Chess(startFen);
+    let fresh = true;
+    const at = new Set(); if (type !== 'mini' && type !== 'endings') for (let i = 1 + Math.floor(r() * 2); i > 0; i--) at.add(8 + Math.floor(r() * Math.max(1, sans.length - 10)));
+    sans.forEach((san, i) => {
+      const fen = c.fen(), white = c.turn() === 'w', n = +fen.split(' ')[5];
+      if (white || fresh) { if (type === 'columns') flush(); put(number(n, white), 'm'); }
+      fresh = false;
+      put(damage(r, printed(r, fen, san, long ? 'ru-long' : short, files && !long), noise, long), 'm');
+      book.main.add(key(fen, san)); c.move(san);
+      if (at.has(i)) { const d = diagram(c.fen()); g.diagrams.push(d.id); fresh = true; }
+      if (r() < o.varRate) { variation(fen, san, type === 'plain' || type === 'endings' || (type === 'mini' && r() < 0.6)); fresh = true; }
+      else if (r() < 0.06) { prose(1 + Math.floor(r() * 3), 'v'); fresh = true; }
+    });
+    book.games.push(g);
+    flush();
+  };
+  for (let g = 0; g < o.games; g++) {
+    if (type === 'theory') {
+      prose(8, 'v'); if (r() < 0.6) variation(START, '', false); prose(5, 'v');
+      const l = randomLine(r, START, 12); variation(l.fens[l.fens.length - 1], '', r() < 0.5); prose(6, 'v');
+      if (r() < 0.5) diagram(randomEnding(r), {});
+      continue;
+    }
+    if (type === 'endings') {
+      const fen = randomEnding(r), l = randomLine(r, fen, 5 + Math.floor(r() * 16));
+      if (r() < 0.5) { flush(); lines.push({ flag: '', text: HEAD }); }
+      put(5 + '.' + (10 + g), 'v'); const d = diagram(fen, { sideKnown: r() < 0.8 });
+      game(fen, l.sans, [d.id]); prose(3, 'v'); flush();
+      continue;
+    }
+    if (type === 'mini') { let l; do l = randomLine(r, START, 13 + Math.floor(r() * 14)); while (l.sans.length < 12); flush(); if (r() < 0.8) put('N ' + (20 + g) + '.', 'v'); game(START, l.sans, []); if (r() < 0.6) put('×.', 'v'); prose(2, 'v'); flush(); continue; }
+    let l; do l = randomLine(r, START, 40 + Math.floor(r() * 40)); while (l.sans.length < 36);
+    if (r() < 0.8) { flush(); lines.push({ flag: '', text: HEAD }); }
+    game(START, l.sans, []);
+    if (r() < 0.5) { flush(); lines.push({ flag: '', text: RESULT }); } else prose(4, 'v');
+    flush();
+  }
+  flush();
+  const pages = [], per = 38 + Math.floor(r() * 12);
+  let page = 0, k = 0, buf = [];
+  lines.forEach((ln) => {
+    if (ln.diag) { ln.diag.page = page; ln.diag.index = k++; buf.push('ⓓ' + ln.diag.index); }
+    else {
+      const seen = bold ? ln.flag : noise && r() < 0.1 ? 'm' : ln.flag && 'v';
+      buf.push((seen === 'm' ? MAIN + ' ' : seen === 'v' ? VAR + ' ' : '') + ln.text);
+    }
+    if (buf.length >= per) { pages.push({ page, text: buf.join(' ') }); buf = []; page++; k = 0; }
+  });
+  if (buf.length) pages.push({ page, text: buf.join(' ') });
+  return Object.assign(book, { pages, diagrams, type });
+}
+
+/** A reading of makeTypeBook compared with the truth, move by move (the position and the move must be the book's). */
+export function scoreType(book, games) {
+  const out = { main: book.main.size, mainOk: 0, mainSure: 0, mainNear: 0, vars: book.vars.size, varOk: 0, wrongSure: 0, wrongUnsure: 0, truthGames: book.games.length, games: games.length, falseGames: 0 };
+  const seen = new Map(), key = (fen, san) => fen.split(' ').slice(0, 2).join(' ') + '|' + san.replace(/[+#]/g, '');
+  games.forEach((g) => {
+    let ok = 0, all = 0;
+    g.lines.forEach((ln) => walkText(ln.fen, ln.text, (fen, san, sure) => {
+      const k = key(fen, san); all++;
+      if (book.main.has(k) || book.vars.has(k)) { ok++; seen.set(k, seen.get(k) || sure); } else if (sure) out.wrongSure++; else out.wrongUnsure++;
+    }, g, ln));
+    if (ok * 2 < all) out.falseGames++;
+  });
+  book.main.forEach((k) => { if (seen.has(k)) { out.mainOk++; if (seen.get(k)) out.mainSure++; } });
+  book.vars.forEach((k) => { if (seen.has(k) && !book.main.has(k)) out.varOk++; });
+  // the main line as the coach reads it: the book's move at its number, even past a move put in wrongly
+  book.games.forEach((g) => {
+    let best = 0;
+    const c = new Chess(g.startFen), want = new Set(g.main.map((san) => { const k = c.fen().split(' ')[5] + c.turn() + san.replace(/[+#]/g, ''); c.move(san); return k; }));
+    games.forEach((x) => x.lines.forEach((ln) => { let n = 0; if (ln.fen.split(' ')[0] === g.startFen.split(' ')[0]) walkText(ln.fen, ln.text, (fen, san, sure, path, main) => { if (main && want.has(numKey(fen, san))) n++; }, x, ln); best = Math.max(best, n); }));
+    out.mainNear += best;
+  });
+  return out;
+}

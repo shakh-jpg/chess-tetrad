@@ -20,6 +20,7 @@ import { classify, candidates, play, legal, placementDiff, DIAG } from './segmen
 import { Chess } from '../core/chess.js';
 import { tokenize, MAIN, VAR } from './moves.js';
 import { reachable } from './same-game.js';
+import { bookType, tidyText, isLong, longForm, pawnFiles } from './book-type.js';
 import { Core } from '../core/index.js';
 
 export var RESULT = 'ⓡ', HEAD = 'ⓗ';
@@ -36,13 +37,15 @@ export var P = {
   // a regular-type word that goes on with the reading's own move number (the OCR misreads the type
   // of main-line moves): read at this cost; a diagram after regular type that a reading reaches pays
   // back hitVar (it does not cost the readings that miss it)
-  varReadNum: 0.25, hitVar: 1.5, numCost: 1, dotsCost: 0.25,
+  // (in a book whose comments are told by their short notation: skipped at noteSkip, read at noteRead)
+  noteSkip: 0.1, noteRead: 1, varReadNum: 0.25, hitVar: 1.5, numCost: 1, dotsCost: 0.25, dotsWhite: 1,
   miss: 3, missVar: 0, resync: 2.5, resyncVar: 3.5, pend: 2,
   insCost: 1.5, maxRepairs: 3, usedBonus: 0.2, ambig: 0.75, steer: 0.1,
   // lost plies: made-up half-moves are kept only if the next insProbe words read as moves (or a
   // diagram is reached) without a main-line word skipped; insStates readings tried per word, at most
   // insKeep made-up sequences per reading; a diagram reached pays back insRefund of their cost
-  insProbe: 3, insStates: 3, insKeep: 6, insMargin: 6, insRefund: 1,
+  // (insAhead: words looked at after the lost plies to choose among them; gapKeep: for one ply lost by the numbers)
+  insProbe: 3, insStates: 3, insKeep: 6, insAhead: 14, gapKeep: 10, insMargin: 6, insRefund: 1,
   doubtWindow: 8, bareVar: 3, minGameNum: 6,
   // variations: readings kept, moves that must read after a move put in, what a diagram met gives,
   // looks at the words not read, places tried for each way to read the first number, what a place
@@ -50,14 +53,17 @@ export var P = {
   // best readings a lost or garbled move is looked for in
   varBeam: 6, varFar: 1.4, varProbe: 2, varHit: 3, varPasses: 4, varFroms: 4, varPlace: 1.5, varGuess: 1, varFixes: 3, msPerGame: 8000, debug: false,
   // a bare «1.» (no header) cuts a game also in a book with game headers
-  bareCut: false
+  bareCut: false, signCost: 0.2,
+  // without bold type a bare «1.» starts a game when this many words read on from it (an example
+  // of an opening in the text is shorter); a game no diagram is in needs as many main-line moves read
+  exampleMax: 8, looseMin: 10
 };
 
 /**
  * @typedef {{ id: string, page: number, index: number, fen: string, side?: string, sideKnown?: boolean,
  *   task?: boolean, valid?: boolean, status?: string, join?: string }} Diagram
  * @typedef {{ t: string, kind: string, flag: string, num: number, dots: boolean, vars: string[], raw: string[],
- *   depth: number, page: number, diag: Diagram|null, layer?: boolean, tags?: Object<string, string> }} Tok
+ *   depth: number, page: number, diag: Diagram|null, layer?: boolean, bp?: number, own?: boolean, hole?: boolean, loose?: boolean, tags?: Object<string, string> }} Tok
  * @typedef {{ san: string, ti: number, how: string, tok?: string, d?: number, near?: number, alts?: string[], brk?: Diagram, fen?: string, sure?: boolean, odd?: boolean, skip?: boolean }} Mv
  *   odd: read from a variation's words, or right after a main-line word was skipped
  * @typedef {{ m: Mv, prev: Chain|null, n: number }} Chain
@@ -110,9 +116,9 @@ export function splitBook(text) {
 export function bookStream(pages, diagrams) {
   /** @type {Object<string, Diagram>} */ var dmap = {};
   diagrams.forEach(function (d) { dmap[d.page + ':' + d.index] = d; });
-  var toks = [], where = [];
+  var toks = [], where = [], type = bookType(pages.map(function (pg) { return pg.text; }).join('\n'));
   pages.forEach(function (pg) {
-    splitBook(pg.text).forEach(function (t) {
+    splitBook(tidyText(pg.text, type)).forEach(function (t) {
       var m = /^ⓓ(\d+)$/.exec(t), tags = null;
       // a header with its tags («ⓗ{White=..&Black=..}», scan/page-text.js): the word is the mark alone
       if (t.charAt(0) === HEAD) { tags = parseTags(t.slice(1)); t = HEAD; }
@@ -132,15 +138,28 @@ export function bookStream(pages, diagrams) {
     c.vars = c.vars.filter(function (v) { return letters === 'en' ? v[0] !== 'N' : v[0] !== 'K'; });
     if (!c.vars.length) c.kind = 'junk';
   });
+  typeWords(cls, type);
   cls.forEach(function (c, i) {
     c.page = where[i].page; c.diag = where[i].diag; c.layer = where[i].layer;
     if (where[i].tags) c.tags = where[i].tags;
   });
+  // «8... 9.Кf3»: the move between the two numbers is lost, so the one after them may stand on
+  // another move than the last one read
+  var bare = 0, holed = false;
+  cls.forEach(function (c) {
+    if (c.kind === 'num') { var p = 2 * numOf(c) + (/\.{2,}|…/.test(c.t) ? 1 : 0); c.hole = bare > 0 && p === bare + 1; bare = p; }
+    else if (c.kind === 'move') { if (c.num && holed) c.hole = true; bare = 0; }
+    else if (c.kind === 'diag' || c.kind === 'junk') bare = 0;
+    if (c.kind === 'num' || c.kind === 'move') holed = c.kind === 'num' && !!c.hole;
+  });
   // a header that no game follows is a reference to another game inside the author's text: not a cut
   cls.forEach(function (c, i) { if (c.t === HEAD && !headStarts(cls, i)) c.t = '·'; });
+  mendBrackets(cls, type.bold);
   cls.forEach(function (c, i) {
     // a «)» the OCR lost: a parenthesis closes by itself at a new page or after P.parenMax words
     if (depth && ((P.parenPage && c.page !== cls[opened].page) || i - opened > P.parenMax)) depth = 0;
+    // (where the notation tells the main line, a main-line move closes the comment before it)
+    if (depth && type.contrast && c.flag === 'm' && (c.kind === 'num' || isLong(c.t))) depth = 0;
     if (c.t === '(') { if (!depth) opened = i; depth++; c.kind = 'open'; }
     else if (c.t === ')') c.kind = 'close';
     else if (c.t === RESULT || isResult(c.t)) c.kind = 'result';
@@ -151,6 +170,96 @@ export function bookStream(pages, diagrams) {
     if (c.kind === 'diag' && !c.diag) c.kind = 'prose';
   });
   return cls;
+}
+
+/**
+ * Without bold type the brackets are what tells a variation, and one lost sign turns the rest of the
+ * game into it. The move numbers show the loss: a variation goes on from its first number, so a
+ * number that goes back while no «)» follows is the text around the bracket again; a «)» without its
+ * «(» closes the variation that began where the numbers went back. The lost sign is put in.
+ * With bold type a bold move number is the sign that the main line goes on after a lost «)».
+ * @param {Tok[]} cls @param {boolean} bold
+ */
+function mendBrackets(cls, bold) {
+  /** @param {Tok} c */
+  var ply = function (c) { var n = c.kind === 'num' && !/^\d+\.\d/.test(c.t) ? numOf(c) : 0; return n > 0 && n < 200 ? 2 * n + (/\.{2,}|…/.test(c.t) ? 1 : 0) : 0; };
+  /** @type {Tok[]} */ var out = [], /** @type {number[]} */ last = [0];
+  /** @param {string} t @param {Tok} by @returns {Tok} */
+  var sign = function (t, by) { return Object.assign({}, by, { t: t, raw: [], vars: [], kind: 'prose', num: 0, dots: false, diag: null, tags: undefined }); };
+  // the «(» that have their «)»
+  /** @type {number[]} */ var wait = [];
+  /** @type {Object<number, boolean>} */ var pair = {};
+  /** @type {{ lost: boolean, first: number }[]} */ var open = [];
+  cls.forEach(function (c, i) {
+    if (c.t === HEAD || c.t === RESULT) wait = [];
+    else if (c.t === '(') wait.push(i);
+    else if (c.t === ')' && wait.length && i - wait[wait.length - 1] <= P.parenMax) pair[/** @type {number} */ (wait.pop())] = true;
+  });
+  cls.forEach(function (c, i) {
+    var p = ply(c), top = last.length - 1;
+    if (c.t === HEAD || c.t === RESULT) { last = [0]; open = []; }
+    else if (c.t === '(') { last.push(0); open.push({ lost: !pair[i], first: 0 }); }
+    else if (c.t === ')') {
+      if (top) { last.pop(); open.pop(); }
+      else if (!bold) {
+        // where the numbers went back last
+        var seen = 0, at = -1;
+        for (var j = out.length - 1; j >= 0 && out.length - j < P.parenMax && at < 0; j--) {
+          if (out[j].t === '(' || out[j].t === ')' || out[j].t === HEAD || out[j].t === RESULT || out[j].kind === 'diag') break;
+          var q = ply(out[j]);
+          if (!q) continue;
+          if (seen && q >= out[seen].bp) at = seen;
+          out[j].bp = q; seen = j;
+        }
+        if (at > 0) { last[0] = ply(out[at]); out.splice(at, 0, sign('(', out[at])); }
+      }
+    } else if (p) {
+      // … or a black move with a number of its own right after the white one («(5. Кf3 5... Кf6»)
+      while (top && open[top - 1].lost && last[top] && (bold ? c.flag === 'm' && p > last[0] : p <= last[top] || (p % 2 && last[top] === p - 1 && open[top - 1].first === p - 1))) { out.push(sign(')', c)); last.pop(); open.pop(); top--; if (p > last[top]) break; }
+      last[top] = p;
+      if (top && !open[top - 1].first) open[top - 1].first = p;
+    }
+    // where the variation ends is not known: nothing in it is sure
+    if (!bold && open.some(function (o) { return o.lost; })) c.loose = true;
+    out.push(c);
+  });
+  cls.length = 0;
+  out.forEach(function (c) { delete c.bp; cls.push(c); });
+}
+
+/**
+ * What the type of the book says about its words: a full move is read by its two squares; «cd» is a
+ * pawn capture; a capture may have lost its sign; and which words are the main line — in a book
+ * where only the main line is in full notation, the notation says it; without bold type and without
+ * that, nothing does: the brackets and the move numbers have to.
+ * @param {Tok[]} cls @param {import('./book-type.js').BookType} type
+ */
+function typeWords(cls, type) {
+  /** @type {any} */ (cls)._type = type;
+  cls.forEach(function (c, i) {
+    if (c.kind !== 'move' && c.kind !== 'junk' && c.kind !== 'prose') return;
+    var pf = pawnFiles(c.t), a = i - 1, b = i + 1;
+    while (pf && a > 0 && cls[a].kind === 'mark') a--;
+    while (pf && b < cls.length - 1 && cls[b].kind === 'mark') b++;
+    if (pf && (c.num || (cls[a] && cls[a].kind === 'move') || (cls[b] && cls[b].kind === 'num'))) { c.kind = 'move'; c.vars = [pf]; return; }
+    if (c.kind !== 'move') return;
+    var lf = isLong(c.t) ? longForm(c.t, c.vars) : [];
+    if (lf.length) { c.vars = lf; return; }
+    c.vars.slice().forEach(function (v) { var m = /^([KQRBN*][a-h1-8]?)([a-h][1-8])$/.exec(v); if (m) c.vars.push(m[1] + ':' + m[2]); });
+  });
+  if (type.bold && !type.contrast) return;
+  // a full move with one of its squares damaged («К1—f3», «e24e4»)
+  var half = /[a-h1-8][—–−-][a-h][1-8]|[a-h][1-8][—–−-][a-h1-8]|[a-h]\d+[a-h][1-8]/;
+  cls.forEach(function (c) {
+    if (c.kind === 'mark') return;
+    var was = type.bold ? c.flag : 'v', castle = c.vars[0] && c.vars[0][0] === 'O';
+    c.flag = !type.contrast ? '' : c.kind !== 'move' ? was : isLong(c.t) ? 'm' : castle || half.test(c.t) ? (type.bold ? c.flag : '') : was;
+  });
+  // a number is of the kind of its move
+  cls.forEach(function (c, i) {
+    if (c.kind !== 'num') return;
+    for (var j = i + 1; j < cls.length && j <= i + 3; j++) if (cls[j].kind === 'move') { c.flag = cls[j].flag; return; } else if (cls[j].kind === 'num') return;
+  });
 }
 
 /**
@@ -179,6 +288,73 @@ function startsGame(cls, i) {
   }
   return false;
 }
+/**
+ * How many words from token i on read one after another from a position (at most `most`), numbers,
+ * marks and brackets skipped. @param {Tok[]} cls @param {number} i @param {string} fen @param {number} most
+ */
+function runFrom(cls, i, fen, most) {
+  var fens = [fen], n = 0;
+  for (var j = i; j < cls.length && n < most; j++) {
+    var c = cls[j];
+    if (c.kind === 'diag' || c.kind === 'head' || c.kind === 'result') break;
+    if (c.kind !== 'move' || (c.depth > 0 && n)) continue;
+    /** @type {string[]} */ var next = [];
+    for (var k = 0; k < fens.length && next.length < 6; k++) candidates(fens[k], c.vars, 0.5).forEach(function (cd) { var f = play(fens[k], cd.san); if (f && next.indexOf(f) < 0) next.push(f); });
+    if (!next.length) break;
+    fens = next; n++;
+  }
+  return n;
+}
+
+/**
+ * Does the text after the diagram at i begin a game or an ending in its position? Its first move
+ * number is «1.» (or «1...») and the moves read from the diagram, better than from the start.
+ * A label («5.12») is no move number. @param {Tok[]} cls @param {number} i @returns {number} the place of that number, -1 none
+ */
+function startsAtDiagram(cls, i) {
+  var d = cls[i].diag;
+  if (!d || !d.valid || d.status === 'skipped') return -1;
+  for (var j = i + 1; j < cls.length && j <= i + 40; j++) {
+    var c = cls[j];
+    if (c.kind === 'diag' || c.kind === 'head' || c.kind === 'result') return -1;
+    if (c.kind !== 'num') continue;
+    if (cls[j + 1] && /^\d+$/.test(cls[j + 1].t)) { j++; continue; }
+    if (numOf(c) !== 1) return -1;
+    var n = 0, side = c.dots || /\.{2,}/.test(c.t) ? 'b' : 'w';
+    hitSides(cls, i).forEach(function (s) { if (s === side) n = runFrom(cls, j, withSide(/** @type {Diagram} */ (d).fen, s), 4); });
+    return n > 0 && n >= runFrom(cls, j, START_FEN, 4) ? j : -1;
+  }
+  return -1;
+}
+
+/** May the reading stand on this diagram mark? @param {Tok} c */
+function usable(c) { return chainable(c.diag) || !!c.own; }
+
+/**
+ * Is the diagram at i an exercise («?») whose solution is printed right after it, numbered from
+ * «1.»? It is read as an ending of its own. (Not when the numbers of the game around it go on after it.)
+ * @param {Tok[]} cls @param {number} i @param {number} num the last move number of the game before it, 0 none
+ */
+function taskGame(cls, i, num) {
+  var d = cls[i].diag;
+  if (!d || !d.task || !d.valid || startsAtDiagram(cls, i) < 0) return false;
+  for (var j = i + 1, last = 0; num && j < cls.length; j++) {
+    var c = cls[j];
+    if (c.kind === 'diag' || c.kind === 'head' || c.kind === 'result') break;
+    if (c.kind !== 'num' || c.depth) continue;
+    var n = numOf(c);
+    if (n >= num && n <= num + 2 && n > last + 2) return false;
+    last = n;
+  }
+  return true;
+}
+
+/** Is the «1.» at i printed after the number of a game («№ 27. 1. …»)? @param {Tok[]} cls @param {number} i */
+function labelled(cls, i) {
+  for (var j = i - 1; j >= 0 && j >= i - 6; j--) { if (cls[j].t === '№') return true; if (cls[j].kind === 'move' || cls[j].kind === 'num') return false; }
+  return false;
+}
+
 /** Does a part reach move P.minGameNum (outside parentheses)? @param {Tok[]} cls @param {number} lo @param {number} hi */
 function longPart(cls, lo, hi) {
   for (var i = lo; i < hi; i++) if (cls[i].kind === 'num' && cls[i].depth === 0 && numOf(cls[i]) >= P.minGameNum && numOf(cls[i]) < 200) return true;
@@ -199,7 +375,7 @@ function headStarts(cls, i) {
   for (var j = i + 1; j < cls.length && j <= i + 60; j++) {
     var c = cls[j];
     if (c.t === HEAD || c.t === RESULT || isResult(c.t)) return false;
-    if (c.kind === 'diag') { if (c.diag && chainable(c.diag)) return true; continue; }
+    if (c.kind === 'diag') { if (c.diag && usable(c)) return true; continue; }
     if (c.kind === 'num') { if (/^\d+\.\d/.test(c.t) || (cls[j + 1] && /^\d+$/.test(cls[j + 1].t))) { j++; continue; } return numOf(c) <= 2; }
     if ((c.kind === 'move' || c.kind === 'junk') && ++loose > 3) return false;
   }
@@ -232,23 +408,28 @@ function parseTags(s) {
  * between them. @param {Tok[]} cls @returns {number[][]} [lo, hi) per segment
  */
 export function segments(cls) {
-  var cuts = [0], maxNum = 0, heads = hasHeads(cls);
+  var cuts = [0], maxNum = 0, heads = hasHeads(cls), type = /** @type {any} */ (cls)._type || {}, seenDiag = false;
+  // where the notation tells the main line, a «1.» in full notation is a game's, never an example's
+  var sure = !!type.contrast;
   for (var i = 0; i < cls.length; i++) {
     var c = cls[i];
     if (c.kind === 'result') { if (!innerResult(cls, i)) { cuts.push(i + 1); maxNum = 0; } }
     else if (c.kind === 'head') { cuts.push(i); maxNum = 0; }
-    else if (c.kind === 'diag' && c.diag && c.diag.join === 'no' && chainable(c.diag)) { cuts.push(i); maxNum = 0; }
+    else if (c.kind === 'diag' && c.diag && c.diag.join === 'no' && usable(c)) { cuts.push(i); maxNum = 0; }
+    // an ending printed from its diagram on, the moves numbered from 1 again
+    else if (c.kind === 'diag' && taskGame(cls, i, maxNum)) { c.own = true; cuts.push(i); maxNum = 0; seenDiag = true; }
+    else if (c.kind === 'diag' && usable(c)) { if ((maxNum || seenDiag) && startsAtDiagram(cls, i) >= 0) { cuts.push(i); maxNum = 0; } seenDiag = true; }
     // in a book with game headers a game starts at its header: a bare «1.» is an example in the text
-    else if (c.kind === 'num' && c.depth === 0 && c.flag !== 'v' && !(heads && !P.bareCut)) {
+    else if (c.kind === 'num' && c.depth === 0 && c.flag !== 'v' && !(heads && !P.bareCut && !sure)) {
       var n = numOf(c);
-      if (n === 1 && !c.dots && maxNum >= P.minGameNum && startsGame(cls, i)) { cuts.push(i); maxNum = 0; }
+      if (n === 1 && !c.dots && (maxNum >= (sure ? 3 : P.minGameNum) || (maxNum && labelled(cls, i))) && startsGame(cls, i) && (type.bold || sure || runFrom(cls, i, START_FEN, P.exampleMax) >= P.exampleMax)) { cuts.push(i); maxNum = 0; }
       if (n > maxNum && n < 200) maxNum = n;
     }
   }
   // joined by the coach: no cut between the previous chainable diagram and this one
   var prev = -1;
   for (i = 0; i < cls.length; i++) {
-    if (cls[i].kind !== 'diag' || !chainable(cls[i].diag)) continue;
+    if (cls[i].kind !== 'diag' || !usable(cls[i])) continue;
     var d = /** @type {Diagram} */ (cls[i].diag);
     if (d.join === 'yes' && prev >= 0) { var a = prev, b = i; cuts = cuts.filter(function (x) { return x <= a || x > b; }); }
     prev = i;
@@ -312,7 +493,7 @@ function inVariation(cls, at) {
  */
 
 var lostBoard = new Chess();
-/** @type {Map<string, { sans: string[], fen: string, d: number, ahead: boolean, san: string, gd?: number }[]>} */
+/** @type {Map<string, { sans: string[], fen: string, d: number, ahead: number, san: string, gd?: number }[]>} */
 var lostCache = new Map();
 
 /**
@@ -320,24 +501,28 @@ var lostCache = new Map();
  * the word reads as a move (distance <= maxD). Two plies: the word's own side moved first and the
  * other side answered — the first move must make the word possible (or the answer lands on the
  * square the word captures on).
- * @param {string} fen @param {Tok} c @param {Tok|null} nextTok the next move word (lookahead) @param {number} plies @param {number} maxD
+ * @param {string} fen @param {Tok} c @param {Tok[]} next the main-line words after it (lookahead) @param {number} plies @param {number} maxD
  * @param {number} cap at most this many (the old number gap keeps them all)
  * @param {string} goal the placement of the next diagram ('' none): the sequences closer to it first
+ * @param {boolean} [whole] a whole move is missing by the numbers though the word reads: any two plies
  */
-function lostPlies(fen, c, nextTok, plies, maxD, cap, goal) {
-  var key = fen + '|' + c.vars.join(',') + '|' + (nextTok ? nextTok.vars.join(',') : '') + '|' + plies + '|' + maxD + '|' + cap + '|' + goal;
+function lostPlies(fen, c, next, plies, maxD, cap, goal, whole) {
+  var key = fen + '|' + c.vars.join(',') + '|' + next.map(function (x) { return x.vars[0]; }).join(',') + '|' + plies + '|' + maxD + '|' + cap + '|' + goal + (whole ? '|w' : '');
   var hit = lostCache.get(key);
   if (hit) return hit;
-  /** @type {{ sans: string[], fen: string, d: number, ahead: boolean, san: string, gd?: number }[]} */ var out = [];
+  /** @type {{ sans: string[], fen: string, d: number, ahead: number, san: string, gd?: number }[]} */ var out = [];
   /** @param {string[]} sans @param {string} f */
   var tryWord = function (sans, f) {
     var cd = candidates(f, c.vars, maxD);
-    if (cd.length) out.push({ sans: sans, fen: f, d: cd[0].d, ahead: false, san: cd[0].san });
+    if (cd.length) out.push({ sans: sans, fen: f, d: cd[0].d, ahead: 0, san: cd[0].san });
   };
   // the squares the word goes to (as scan/segment.js candidates reads them): a cheap filter first
   // (read closely, the piece too: «N» a knight, a file letter a pawn, «*» an unreadable sign)
   var byPiece = maxD < 1, sqs = /** @type {Object<string, boolean>|null} */ ({});
   c.vars.forEach(function (v) {
+    // full notation: the square it comes from too
+    var full = /^([KQRBN*]?)@([a-h][1-8])([a-h][1-8])/.exec(v);
+    if (full && sqs) { sqs[(byPiece ? '*' + full[2] : '') + full[3]] = true; return; }
     var m = v.match(/[a-h][1-8]/g);
     if (!m) { sqs = null; return; }
     var pc = /^[KQRBN]/.test(v) ? v[0].toLowerCase() : /^[a-h]/.test(v) ? 'p' : '*';
@@ -346,14 +531,23 @@ function lostPlies(fen, c, nextTok, plies, maxD, cap, goal) {
     if (sqs) sqs[(byPiece ? pc + (fr ? fr[1] : '') : '') + m[m.length - 1]] = true;
   });
   var sq = (/[x:]([a-h][1-8])/.exec(c.vars.join(' ')) || [])[1] || '';
-  lostBoard.load(fen);
+  lostBoard.load_raw(fen);
   /** @type {{ moves: { from: string, to: string, promotion?: string }[], fen: string }[]} */
-  var seqs = /** @type {any} */ (lostBoard).lost_raw(plies, sqs, sq, byPiece);
+  var seqs = /** @type {any} */ (lostBoard).lost_raw(plies, sqs, sq, byPiece, !!whole);
   // a capped search checks only the sequences closest to the next diagram
   if (cap < Infinity && seqs.length > 3 * cap) {
     if (goal) {
       seqs.forEach(function (x) { /** @type {any} */ (x).gd = placementDiff(x.fen, goal); });
       seqs.sort(function (x, y) { return /** @type {any} */ (x).gd - /** @type {any} */ (y).gd; });
+    }
+    // no diagram ahead: the first move by what the text reads on after it, then the best of them with every answer
+    else if (whole) {
+      /** @type {Object<string, any[]>} */ var by = {};
+      seqs.forEach(function (x) { var k = x.moves[0].from + x.moves[0].to; (by[k] = by[k] || []).push(x); });
+      /** @param {any} x */
+      var far = function (x) { if (x.far === undefined) x.far = readsAhead(x.fen, [c].concat(next)); return x.far; };
+      var firsts = Object.keys(by).map(function (k) { var l = by[k]; return { l: l, n: Math.max(far(l[0]), far(l[l.length >> 1])) }; }).sort(function (x, y) { return y.n - x.n; }).slice(0, 5);
+      seqs = [].concat.apply([], /** @type {any} */ (firsts.map(function (x) { return x.l; }))).sort(function (/** @type {any} */ x, /** @type {any} */ y) { return far(y) - far(x); });
     }
     seqs = seqs.slice(0, 3 * cap);
   }
@@ -367,11 +561,11 @@ function lostPlies(fen, c, nextTok, plies, maxD, cap, goal) {
     }
     tryWord(sans, f);
   });
-  // a capped search: the ones after which the next word reads too first, then the closest to the next diagram
+  // a capped search: the ones after which the most words read on first (the square a piece comes from
+  // or goes to later tells the lost move), then the closest to the next diagram
   if (cap < Infinity) {
-    var nt = nextTok;
-    out.forEach(function (x) { var after = play(x.fen, x.san); x.ahead = !!after && !!nt && candidates(after, nt.vars, 0.5).length > 0; x.gd = goal && after ? placementDiff(after, goal) : 0; });
-    out.sort(function (x, y) { return (x.ahead === y.ahead ? 0 : x.ahead ? -1 : 1) || x.gd - y.gd || x.d - y.d; });
+    out.forEach(function (x) { var after = play(x.fen, x.san); x.ahead = after ? readsAhead(after, next) : 0; x.gd = goal && after ? placementDiff(after, goal) : 0; });
+    out.sort(function (x, y) { return y.ahead - x.ahead || x.gd - y.gd || x.d - y.d; });
     out = out.slice(0, cap);
   }
   if (lostCache.size > 2000) lostCache.clear();
@@ -379,23 +573,69 @@ function lostPlies(fen, c, nextTok, plies, maxD, cap, goal) {
   return out;
 }
 
+/** @type {Map<string, boolean>} */ var checkCache = new Map();
+/** Is the side to move in check? @param {string} fen */
+function inCheck(fen) {
+  var hit = checkCache.get(fen);
+  if (hit === undefined) { lostBoard.load_raw(fen); hit = lostBoard.in_check(); if (checkCache.size > 4000) checkCache.clear(); checkCache.set(fen, hit); }
+  return hit;
+}
+/**
+ * What the signs of a word say against a move: a check printed where the move gives none, a capture
+ * sign in a full move that takes nothing (or a dash in one that takes). Little, enough to choose between two
+ * moves the word fits equally. @param {Tok} c @param {string} san @param {string} after the position after the move
+ */
+function signCost(c, san, after) {
+  var cost = /[1-8O0]\+/.test(c.t) && !inCheck(after) ? P.signCost : 0;
+  if (/[1-8]-[a-h]/.test(c.t) ? san.indexOf('x') >= 0 : /[1-8]:[a-h]/.test(c.t) && san.indexOf('x') < 0) cost += P.signCost;
+  return cost;
+}
+
+/**
+ * How many of the words read one after another from a position (a little less where a sign disagrees).
+ * @param {string} fen @param {Tok[]} next
+ */
+function readsAhead(fen, next) {
+  var at = [{ f: fen, c: 0 }], off = 0;
+  for (var n = 0; n < next.length; n++) {
+    /** @type {{ f: string, c: number }[]} */ var to = [];
+    for (var k = 0; k < at.length && to.length < 3; k++) {
+      var cds = candidates(at[k].f, next[n].vars, 0.5);
+      for (var i = 0; i < cds.length && i < 2; i++) { var f = play(at[k].f, cds[i].san); if (f) to.push({ f: f, c: at[k].c + signCost(next[n], cds[i].san, f) }); }
+    }
+    if (!to.length) break;
+    at = to; off = to.reduce(function (a, x) { return Math.min(a, x.c); }, Infinity);
+  }
+  return n - off;
+}
+
 /**
  * How many plies the OCR lost before word c for reading s (0: none to look for). The move number
  * printed with the word says it when the line knows its number; a word without a number is a black
  * move (a white move lost its number with it). Only a word that does not read is looked at, except
  * the old number gap of one ply («7.Bg5 8.f3»: a black move lost; «7...Bb7 8...h6»: a white one).
- * @param {State} s @param {Tok} c @param {boolean} reads
+ * A whole move lost («5…Кf6 7.Кf3») is believed though the word reads, when the next number agrees.
+ * @param {State} s @param {Tok} c @param {boolean} reads @param {() => boolean} agreed does the next main-line number go on from this one?
  */
-function lostCount(s, c, reads) {
+function lostCount(s, c, reads, agreed) {
   var turn = s.fen.split(' ')[1];
   if (c.num && s.mn) {
     if ((turn === 'b' && !c.dots && c.num === s.mn + 1) || (turn === 'w' && c.dots && c.num === s.mn)) return 1;
-    if (!reads && ((turn === 'w' && !c.dots && c.num === s.mn + 1) || (turn === 'b' && c.dots && c.num === s.mn + 1))) return 2;
+    // the number stands before the black move, the white one between them is lost («5. … Кg8—f6»)
+    if (!reads && turn === 'w' && !c.dots && c.num === s.mn) return 1;
+    if (((turn === 'w' && !c.dots) || (turn === 'b' && c.dots)) && c.num === s.mn + 1 && (!reads || (c.flag !== 'v' && !c.depth && agreed()))) return 2;
     return 0;
   }
   if (reads) return 0;
   var mover = c.num ? (c.dots ? 'b' : 'w') : 'b';
   return mover === turn ? 2 : 1;
+}
+
+/** The main-line words from token t on (at most `most`, up to the next diagram that starts a line). @param {Tok[]} cls @param {number} t @param {number} hi @param {number} most */
+function mainAhead(cls, t, hi, most) {
+  /** @type {Tok[]} */ var out = [];
+  for (; t < hi && out.length < most; t++) if (cls[t].kind === 'move' && !cls[t].depth && cls[t].flag !== 'v') out.push(cls[t]);
+  return out;
 }
 
 /** @param {Chain|null} tail @returns {Mv[]} */
@@ -407,11 +647,11 @@ function listOf(tail) { var out = []; for (var x = tail; x; x = x.prev) out.push
  * @param {{ prefix?: string[], deadline?: number, startDiag?: Diagram|null, trace?: (t: number, s: State[]) => void }} opts
  */
 export function readMain(cls, from, hi, starts, num, opts) {
-  var B = P.beam;
+  var B = P.beam, type = /** @type {any} */ (cls)._type || {}, sureNotes = !!type.contrast && !type.bold;
   // the next chainable diagram ahead of each token: a little steering toward it
   /** @type {string[]} */ var ahead = new Array(hi + 1);
   var nxt = '';
-  for (var i = hi - 1; i >= from; i--) { if (cls[i].kind === 'diag' && chainable(cls[i].diag) && cls[i].diag !== opts.startDiag) nxt = placement(/** @type {Diagram} */ (cls[i].diag).fen); ahead[i] = nxt; }
+  for (var i = hi - 1; i >= from; i--) { if (cls[i].kind === 'diag' && usable(cls[i]) && cls[i].diag !== opts.startDiag) nxt = placement(/** @type {Diagram} */ (cls[i].diag).fen); ahead[i] = nxt; }
   /** @type {State[]} */
   var states = starts.map(function (f) { return { fen: f, cost: 0, tail: null, n: 0, mn: num || 0, repairs: 0, repBase: 0, last: from, used: 0, amb: null, pend: null, hits: [], misses: [] }; });
   // the coach's moves first
@@ -448,17 +688,25 @@ export function readMain(cls, from, hi, starts, num, opts) {
       next.set(key, win);
     };
     var paren = c.depth > 0;
-    var skip = (paren ? P.parenSkip : P.skip[c.flag]) * (c.kind === 'junk' ? P.junkSkip : 1);
+    // (the notation is a surer sign of a comment than regular type)
+    var note = sureNotes && c.flag === 'v', skip = (paren ? P.parenSkip : note ? P.noteSkip : P.skip[c.flag]) * (c.kind === 'junk' ? P.junkSkip : 1);
     var vword = !paren && c.flag === 'v';
     // a main-line word: skipping it fails the trial of made-up plies
     var mainWord = c.kind === 'move' && !paren && c.flag !== 'v';
     var wordPly = c.num ? 2 * (c.num - 1) + (c.dots ? 1 : 0) : -1;
     var repaired = 0, tried = 0, triedNew = 0;
     // the previous and the next move word (a reading in step read the previous one)
-    var prevMv = -1, prevMv2 = -1, nextTok = null;
+    var prevMv = -1, prevMv2 = -1, prevMain = -1, nextToks = /** @type {Tok[]|null} */ (null);
     for (var pj = t - 1; pj >= from; pj--) if (cls[pj].kind === 'move' || cls[pj].kind === 'junk') { if (prevMv < 0) prevMv = pj; else { prevMv2 = pj; break; } }
-    for (var nj = t + 1; nj < hi && nj <= t + 6; nj++) if (cls[nj].kind === 'move') { nextTok = cls[nj]; break; }
+    // (after a variation: the main-line word before it)
+    for (pj = t - 1; pj >= from && t - pj < 200; pj--) if (cls[pj].kind === 'move' && !cls[pj].depth && cls[pj].flag !== 'v') { prevMain = pj; break; }
     var mostUsed = states.reduce(function (m, x) { return Math.max(m, x.used); }, 0), stepReads = -1;
+    /** Did the reading read the word before, or (after a variation) the main-line word before it? @param {State} x */
+    var inStep = function (x) { return x.last === prevMv || (prevMain >= 0 && x.last >= prevMain); };
+    var agreed = function () {
+      for (var j = t + 1, n = 0; j < hi && n < 6; j++) if (cls[j].kind === 'move' && !cls[j].depth && cls[j].flag !== 'v') { n++; if (cls[j].num === c.num + 1 || (cls[j].num === c.num && cls[j].dots && !c.dots)) return true; }
+      return false;
+    };
     /** One reading of this word from b (first: b is a reading of the beam, not made-up plies). @param {State} b @param {boolean} first @param {boolean} canRepair */
     var readFrom = function (b, first, canRepair) {
       var bt = b.fen.split(' ')[1];
@@ -484,8 +732,8 @@ export function readMain(cls, from, hi, starts, num, opts) {
         // a variation replacing the move printed before it, nor after a regular-type word read
         // without that: the rest of a variation)
         var corr = vword && !b.skipM && !b.vx && (c.num ? !!b.mn && c.num === b.mn && c.dots === (bt === 'b') : !!b.vc && b.last === prevMv);
-        var readCost = paren ? P.parenRead : vword ? (corr ? P.varReadNum : P.varRead) : 0;
-        var cost = (cd.d <= 0.5 ? cd.d / 2 : cd.d) + readCost + numCost(b, c, bt);
+        var readCost = paren ? P.parenRead : note ? P.noteRead : vword ? (corr ? P.varReadNum : P.varRead) : 0;
+        var cost = (cd.d <= 0.5 ? cd.d / 2 : cd.d) + readCost + numCost(b, c, bt) + signCost(c, cd.san, fi2);
         /** @type {Mv} */ var mv = { san: cd.san, ti: t, how: cd.d === 0 ? 'exact' : 'close', tok: c.t, d: cd.d, odd: paren || c.flag === 'v' || !!b.skipM, skip: !!b.skipM,
           near: cands.filter(function (x, xi) { return xi !== ci && x.d <= 0.5; }).length };
         if (cands.length > 1) mv.alts = cands.filter(function (x, xi) { return xi !== ci; }).slice(0, 3).map(function (x) { return x.san; });
@@ -514,32 +762,35 @@ export function readMain(cls, from, hi, starts, num, opts) {
       return Object.assign(b, { repairs: s.repairs + 1, last: t, probe: P.insProbe, insRun: (s.insRun || 0) + x.sans.length, insPaid: (s.insPaid || 0) + P.insCost * x.sans.length });
     };
     // made-up plies beyond the old number gap, of all readings: only the best insKeep are read
-    /** @type {{ b: State, ahead: boolean, gd: number }[]} */ var pool = [];
+    /** @type {{ b: State, ahead: number, gd: number }[]} */ var pool = [];
     for (var si = 0; si < states.length; si++) {
       var s = states[si];
       // a reading that read about as many words as any is in step when it read the last word or the
       // one before (a stray word skipped), however far back in the text that was
       var high = s.used >= mostUsed - 2;
-      var canRepair = s.repairs < P.maxRepairs + Math.floor((s.n - s.repBase) / 6) && (s.last >= t - 6 || (high && (s.last === prevMv || s.last === prevMv2))) && repaired < B && !paren;
+      var canRepair = s.repairs < P.maxRepairs + Math.floor((s.n - s.repBase) / 6) && (s.last >= t - 6 || (high && (s.last === prevMv || s.last === prevMv2 || (prevMain >= 0 && s.last >= prevMain)))) && repaired < B && !paren && !note;
       /** @type {State[]} */ var bases = [s];
       // lost plies: the best readings and the ones in step with the words (a reading the beam ranks
       // low may be the one that read every word so far)
-      if (canRepair && c.kind === 'move' && tried < P.insStates && (si < 8 || (high && s.last === prevMv))) {
+      if (canRepair && c.kind === 'move' && tried < P.insStates && (si < 8 || (high && inStep(s)))) {
         var reads = candidates(s.fen, c.vars, 0.5).length > 0;
-        var k = lostCount(s, c, reads), gap1 = k === 1 && !!c.num && !!s.mn;
+        var k = lostCount(s, c, reads, agreed), gap1 = k === 1 && !!c.num && !!s.mn;
         // at most 2 made-up plies on trial at a time (two gaps of one ply each, or one of two)
         if ((s.insRun || 0) + k > 2) k = 0;
         // beyond the old one-ply number gap: one reading per word, in step with the words, that read
         // about as many as any, not far behind the best, and without a number gap only on the main line
-        if (k && !gap1 && !(!triedNew && high && s.last === prevMv && s.cost <= states[0].cost + P.insMargin && (c.num && s.mn || c.flag !== 'v'))) k = 0;
+        if (k && !gap1 && !(!triedNew && high && inStep(s) && s.cost <= states[0].cost + P.insMargin && (c.num && s.mn || c.flag !== 'v'))) k = 0;
+        // (a whole move is missing by the numbers only if no reading in step has this number next)
+        if (k && reads && !gap1 && states.some(function (x) { return inStep(x) && x.mn === c.num && (x.fen.split(' ')[1] === 'b') === c.dots; })) k = 0;
         // … and only where no reading in step reads the word (a clean text never makes plies up)
-        if (k && !gap1) {
-          if (stepReads < 0) stepReads = states.some(function (x) { return x.last === prevMv && candidates(x.fen, c.vars, 0.5).length > 0; }) ? 1 : 0;
+        if (k && !gap1 && !reads) {
+          if (stepReads < 0) stepReads = states.some(function (x) { return inStep(x) && candidates(x.fen, c.vars, 0.5).length > 0; }) ? 1 : 0;
           if (stepReads) k = 0;
         }
         if (k) {
           tried++; repaired++; if (!gap1) triedNew++;
-          var found = lostPlies(s.fen, c, nextTok, k, gap1 ? 1 : 0.5, gap1 ? Infinity : P.insKeep, ahead[t] || '');
+          if (!nextToks) nextToks = mainAhead(cls, t + 1, hi, P.insAhead);
+          var found = lostPlies(s.fen, c, nextToks, k, gap1 ? 1 : 0.5, gap1 ? P.gapKeep : P.insKeep, ahead[t] || '', reads && !gap1);
           if (gap1) found.forEach(function (x) { bases.push(madeUp(s, x)); });
           else found.forEach(function (x) { pool.push({ b: madeUp(/** @type {State} */ (s), x), ahead: x.ahead, gd: x.gd || 0 }); });
         }
@@ -547,7 +798,7 @@ export function readMain(cls, from, hi, starts, num, opts) {
       for (var bi = 0; bi < bases.length; bi++) readFrom(bases[bi], bi === 0, canRepair);
     }
     // the closest to the next diagram first (then the cheapest)
-    pool.sort(function (x, y) { return (x.ahead === y.ahead ? 0 : x.ahead ? -1 : 1) || x.gd - y.gd || x.b.cost - y.b.cost; });
+    pool.sort(function (x, y) { return y.ahead - x.ahead || x.gd - y.gd || x.b.cost - y.b.cost; });
     pool.slice(0, P.insKeep).forEach(function (x) { readFrom(x.b, false, false); });
     var all = Array.from(next.values());
     all.forEach(function (x) { rank(x, t); });
@@ -663,7 +914,8 @@ function numCost(s, c, mover) {
   if (!c.num) return 0;
   var cost = 0;
   if (s.mn && c.num !== s.mn) cost += P.numCost;
-  if (c.dots !== (mover === 'b')) cost += P.dotsCost;
+  // («12.» for «12...» is a common slip, the other way round it is not)
+  if (c.dots !== (mover === 'b')) cost += c.dots ? P.dotsWhite : P.dotsCost;
   return cost;
 }
 
@@ -870,7 +1122,7 @@ function readRun(cls, toks, fen, num, o) {
         });
       } else if (s.last === k - 1 && k + 1 < ws.length && cls[ws[k + 1]].kind === 'move') {
         var best = 0, only = /** @type {any} */ (null);
-        lostPlies(s.fen, c, null, 1, 0.5, Infinity, '').forEach(function (x) {
+        lostPlies(s.fen, c, [], 1, 0.5, Infinity, '').forEach(function (x) {
           var n = readsOn(x.fen, k, 6);
           if (n > best) { best = n; only = x; } else if (n === best) only = null;
         });
@@ -1033,7 +1285,7 @@ function variationPass(cls, roots, lo, hi, used, gone, seen, strict, again) {
         var out = i === 0 && at.ti >= 0 && !at.main && m.ti > at.ti && cls[at.ti].depth > cls[m.ti].depth;
         // a few bare moves do not go on from a variation once the game itself has gone on after it
         var stale = i === 0 && at.ti >= 0 && !at.main && best.r.moves.length <= P.bareVar && nodes.some(function (n) { return n.main && n.ti > at.ti && n.ti < m.ti; });
-        var sure = varSure(m) && !out && !stale && !(i === 0 && (best.doubt || again));
+        var sure = varSure(m) && !out && !cls[m.ti].loose && !(i === 0 && cls[m.ti].hole) && !stale && !(i === 0 && (best.doubt || again));
         k = { san: m.san, fen: fi, parent: at, kids: [], ti: m.ti, how: m.how, sure: sure, main: false, line: at.line, d: m.d, near: m.near, tok: m.tok };
         at.kids.push(k); added++;
       } else if (!k.main && k.ti < 0 && m.ti >= 0) { k.ti = m.ti; k.how = m.how; k.tok = m.tok; k.d = m.d; k.near = m.near; } // put in before, printed here
@@ -1127,17 +1379,21 @@ export function readTextSegment(plan, i, opts) {
  */
 export function gameStart(cls, lo, hi) {
   /** @type {number[]} */ var diags = [];
-  for (var i = lo; i < hi; i++) if (cls[i].kind === 'diag' && chainable(cls[i].diag)) diags.push(i);
+  for (var i = lo; i < hi; i++) if (cls[i].kind === 'diag' && usable(cls[i])) diags.push(i);
   // in a book with game headers a game from move 1 begins at its header; a «1.» in a part without
   // one is an example in the author's text (except the first part: its header may be on a page
   // before the scanned ones)
   // (a part right after the result of a game, long enough to be a game, is not without one: a game
   // without a header follows; a short example of an opening is still no game)
   var afterResult = lo > 0 && cls[lo - 1].kind === 'result' && longPart(cls, lo, hi);
-  var bare = lo > 0 && cls[lo].kind !== 'head' && !afterResult && hasHeads(cls);
+  var type = /** @type {any} */ (cls)._type || {};
+  var bare = lo > 0 && cls[lo].kind !== 'head' && !afterResult && hasHeads(cls) && !type.contrast;
+  // the moves numbered from 1 start in the position of the part's first diagram
+  if (diags.length && startsAtDiagram(cls, diags[0]) >= 0) bare = true;
   for (i = lo; i < hi && !bare; i++) {
     var c = cls[i];
     if (c.kind !== 'num' || numOf(c) !== 1 || c.dots || c.depth > 0 || c.flag === 'v' || !startsGame(cls, i)) continue;
+    if (!type.bold && !type.contrast && cls[lo].kind !== 'head' && longPart(cls, lo, i) && runFrom(cls, i, START_FEN, P.exampleMax) < P.exampleMax) continue;
     var before = diags.filter(function (x) { return x < i; });
     if (before.every(function (x) { return reachable(START_FEN, /** @type {Diagram} */ (cls[x].diag).fen).ok; })) return { kind: 'start', at: i, from: i, fens: [START_FEN], diag: null };
     break;
@@ -1155,7 +1411,7 @@ export function gameStart(cls, lo, hi) {
   if (!bare && (cls[lo].kind === 'head' || afterResult)) {
     for (i = lo; i < hi; i++) {
       var v = cls[i];
-      if (v.kind === 'diag' && chainable(v.diag)) break;
+      if (v.kind === 'diag' && usable(v)) break;
       if (v.kind !== 'num') continue;
       if (numOf(v) === 1 && !v.dots && v.depth === 0 && startsGame(cls, i)) return { kind: 'start', at: i, from: i, fens: [START_FEN], diag: null };
       break;
@@ -1232,6 +1488,7 @@ function gameId(cls, st) { return st.diag ? st.diag.id : 'start@' + cls[st.at].p
  */
 function buildGame(cls, lo, hi, lines, kind, main, verified, used, id) {
   /** @type {TNode[]} */ var roots = [];
+  var type = /** @type {any} */ (cls)._type || {};
   lines.forEach(function (ln, li) {
     var num = kind === 'start' && li === 0 ? 1 : firstNumber(ln.moves, cls, ln.fen) || 1;
     var root = rootNode(numbered(ln.fen, num), li), at = root;
@@ -1240,11 +1497,13 @@ function buildGame(cls, lo, hi, lines, kind, main, verified, used, id) {
       if (!fi) return;
       var k = ln.idx[j];
       // unconfirmed: only a word read exactly, that nothing else reads as, in the main text right after the last move
-      var sure = m.how === 'coach' || (m.how !== 'ins' && m.how !== 'sub' && !main.amb[k] && (verified[k] ? true : alone(m) && !m.odd && !m.skip && !(li > 0 && kind !== 'fresh')));
+      // (a word of a comment in another notation is no sure move of the main line)
+      var note = !!type.contrast && !type.bold && m.ti >= 0 && cls[m.ti].flag === 'v';
+      var sure = m.how === 'coach' || (!note && m.how !== 'ins' && m.how !== 'sub' && !main.amb[k] && (verified[k] ? true : alone(m) && !m.odd && !m.skip && !(li > 0 && kind !== 'fresh')));
       /** @type {TNode} */ var node = { san: m.san, fen: fi, parent: at, kids: [], ti: m.ti, how: m.how, sure: sure, main: true, line: li, d: m.d, near: m.near, tok: m.tok };
       /** @type {any} */ (node).amb = !!main.amb[k];
       /** @type {any} */ (node).ver = !!verified[k] && sure;
-      /** @type {any} */ (node).why = sure ? '' : m.how === 'ins' || m.how === 'sub' ? m.how : main.amb[k] ? 'amb' : m.how !== 'exact' ? 'close' : m.near ? 'near' : m.odd ? 'odd' : m.skip ? 'skip' : '?';
+      /** @type {any} */ (node).why = sure ? '' : m.how === 'ins' || m.how === 'sub' ? m.how : note ? 'odd' : main.amb[k] ? 'amb' : m.how !== 'exact' ? 'close' : m.near ? 'near' : m.odd ? 'odd' : m.skip ? 'skip' : '?';
       at.kids.push(node); at = node;
     });
     roots.push(root);
@@ -1257,7 +1516,7 @@ function buildGame(cls, lo, hi, lines, kind, main, verified, used, id) {
   /** @type {number[]} */ var missAt = [];
   for (var t = lo; t < hi; t++) {
     var c = cls[t];
-    if (c.kind !== 'diag' || !chainable(c.diag)) continue;
+    if (c.kind !== 'diag' || !usable(c)) continue;
     var d = /** @type {Diagram} */ (c.diag);
     if (members.indexOf(d) >= 0) continue;
     var ln = lines.findIndex(function (x) { return x.rid === d.id; });
@@ -1322,7 +1581,9 @@ function buildGame(cls, lo, hi, lines, kind, main, verified, used, id) {
   roots.forEach(function (r) { walk(r, function (n) { if (n === r) return; if (n.main) mainCount++; else varMoves++; if (!n.sure) { unsure++; doubt.push({ line: n.line, path: pathOf(n) }); } }); });
   // a game needs a diagram, and moves from move 1 or several positions (one diagram with its
   // moves stays a position with moves, as before)
-  if (!members.length || (members.length < 2 && !(kind === 'start' && mainCount))) return null;
+  // (a game from move 1 in the text alone: enough moves read, hardly any made up)
+  if (!members.length) { if (kind !== 'start' || !looseGame(lines[0].moves)) return null; }
+  else if (members.length < 2 && !mainCount) return null;
   /** @type {any[]} */ var dbg = [];
   if (P.debug) roots.forEach(function (r) { walk(r, function (n) { if (n !== r) dbg.push({ line: n.line, path: pathOf(n).join(' '), san: n.san, sure: n.sure, how: n.how, main: n.main, ver: !!/** @type {any} */ (n).ver, ti: n.ti, tok: n.tok, d: n.d, near: n.near, why: /** @type {any} */ (n).why || (n.main ? '' : 'var') }); }); });
   members.sort(function (a, b) { return a.page - b.page || a.index - b.index; });
@@ -1342,6 +1603,12 @@ function buildGame(cls, lo, hi, lines, kind, main, verified, used, id) {
     clean: layer && kind === 'start' && endsClear && !repaired,
     dbg: P.debug ? dbg : undefined
   };
+}
+
+/** Is a reading no diagram checks a game and not an example in the text? @param {Mv[]} moves */
+function looseGame(moves) {
+  var read = moves.filter(function (m) { return m.ti >= 0 && m.how !== 'sub' && (m.d || 0) <= 0.5; }).length;
+  return read >= P.looseMin && read >= 0.8 * moves.length;
 }
 
 /** @param {string[]} fens @param {Mv[]} moves */

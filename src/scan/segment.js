@@ -85,7 +85,7 @@ export function classify(tokens) {
 
 /** @typedef {{ san: string, forms: string[], from: string, to: string, promotion?: string, after?: string }} Legal */
 /** @type {Map<string, Legal[]>} */
-var formCache = new Map();
+var formCache = new Map(), /** @type {Map<string, Legal[]>} */ formOld = new Map();
 var board = new Chess();
 /**
  * Legal moves of a position with their spellings (cached: positions repeat across states). SAN is
@@ -94,9 +94,9 @@ var board = new Chess();
  * @param {string} fen @returns {Legal[]}
  */
 export function legal(fen) {
-  var hit = formCache.get(fen);
-  if (hit) return hit;
-  board.load(fen);
+  var hit = formCache.get(fen) || formOld.get(fen);
+  if (hit) { if (!formCache.has(fen)) formCache.set(fen, hit); return hit; }
+  board.load_raw(fen);
   var raw = board.moves_raw();
   hit = raw.map(function (m) {
     var san;
@@ -117,7 +117,7 @@ export function legal(fen) {
     var mv = Object.assign({}, m, { san: san });
     return { san: san, forms: moveForms(mv), from: m.from, to: m.to, promotion: m.promotion };
   });
-  if (formCache.size > 4000) formCache.clear();
+  if (formCache.size > 3000) { formOld = formCache; formCache = new Map(); } // (the older half goes)
   formCache.set(fen, hit);
   return hit;
 }
@@ -141,6 +141,18 @@ export function ocrDist(a, b) {
 var candCache = new Map();
 /** Two squares one look-alike or one character apart. @param {string} a @param {string} b */
 function nearSquare(a, b) { return a[0] === b[0] || a[1] === b[1] || !!LOOKALIKE[a[0] + b[0]] || !!LOOKALIKE[a[1] + b[1]]; }
+/** How far the square read is from another one (0 the same, 0.5 a look-alike letter or digit). @param {string} a @param {string} b */
+function squareDist(a, b) {
+  return (a[0] === b[0] ? 0 : LOOKALIKE[a[0] + b[0]] ? 0.5 : 1) + (a[1] === b[1] ? 0 : LOOKALIKE[a[1] + b[1]] ? 0.5 : 1);
+}
+/**
+ * How far a move is from a word in full notation («N@g1f3», scan/book-type.js longForm): both squares
+ * say which move it is, a piece sign that disagrees costs little. @param {string} v @param {Legal} m
+ */
+function fullDist(v, m) {
+  var i = v.indexOf('@'), p = v.slice(0, i), pm = /^[KQRBN]/.test(m.san) ? m.san[0] : m.san[0] === 'O' ? 'K' : '', promo = v.slice(i + 5);
+  return squareDist(v.slice(i + 1, i + 3), m.from) + squareDist(v.slice(i + 3, i + 5), m.to) + (p === pm ? 0 : 0.5) + (m.promotion && (promo || 'Q') !== m.promotion.toUpperCase() ? 0.75 : 0);
+}
 /**
  * Legal moves a token may mean, closest first: [{ san, d }] with d <= maxD. Only moves to the
  * token's square or a near one are measured (the distance is the slow part); cached per position.
@@ -149,13 +161,14 @@ function nearSquare(a, b) { return a[0] === b[0] || a[1] === b[1] || !!LOOKALIKE
 export function candidates(fen, vars, maxD) {
   var key = fen + '|' + vars.join(',') + '|' + maxD, hit = candCache.get(key);
   if (hit) return hit;
-  var sqs = vars.map(function (v) { var m = v.match(/[a-h][1-8]/g); return m ? m[m.length - 1] : ''; });
+  var sqs = vars.map(function (v) { if (v.indexOf('@') >= 0) return v.substr(v.indexOf('@') + 3, 2); var m = v.match(/[a-h][1-8]/g); return m ? m[m.length - 1] : ''; });
   var any = sqs.some(function (q) { return !q; });
   var out = [];
   legal(fen).forEach(function (m) {
     if (!any && !sqs.some(function (q) { return q === m.to || (maxD > 1 && nearSquare(q, m.to)); }) && m.san[0] !== 'O') return;
     var d = Infinity;
-    m.forms.forEach(function (f) { vars.forEach(function (v) { d = Math.min(d, ocrDist(v, f)); }); });
+    // («cd», a pawn capture by its files: only another such capture is close to it)
+    m.forms.forEach(function (f, i) { vars.forEach(function (v) { if (v.indexOf('@') >= 0) { if (!i) d = Math.min(d, fullDist(v, m)); return; } if (Math.abs(v.length - f.length) > maxD) return; if (v.length === 2 && v[1] > '9' && !(f.length === 2 && f[1] > '9')) return; d = Math.min(d, ocrDist(v, f)); }); });
     if (d <= maxD) out.push({ san: m.san, d: d });
   });
   out.sort(function (a, b) { return a.d - b.d; });
@@ -169,7 +182,7 @@ export function play(fen, san) {
   var m = legal(fen).find(function (x) { return x.san === san; });
   if (!m) return null;
   if (!m.after) {
-    board.load(fen);
+    board.load_raw(fen);
     board.play_raw(m.from, m.to, m.promotion);
     m.after = board.fen();
   }

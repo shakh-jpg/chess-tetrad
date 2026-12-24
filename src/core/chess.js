@@ -1299,8 +1299,43 @@ var Chess = function(fen) {
       }
       return out
     },
+    /* load() for those searches: the same position, without the SetUp/FEN headers (load() writes a
+     * FEN for every piece it puts). Returns false, the position unchanged, when the FEN is not valid.
+     */
+    load_raw: function(fen) {
+      if (!validate_fen(fen).valid) return false
+      var tokens = fen.split(' '), position = tokens[0], square = 0
+      board = new Array(128)
+      kings = { w: EMPTY, b: EMPTY }
+      history = []
+      header = {}
+      for (var i = 0; i < position.length; i++) {
+        var ch = position.charAt(i)
+        if (ch === '/') square += 8
+        else if (is_digit(ch)) square += parseInt(ch, 10)
+        else {
+          var color = ch < 'a' ? WHITE : BLACK, type = ch.toLowerCase()
+          if (type !== KING || kings[color] === EMPTY) {
+            board[square] = { type: type, color: color }
+            if (type === KING) kings[color] = square
+          }
+          square++
+        }
+      }
+      turn = tokens[1]
+      var c = tokens[2]
+      castling = {
+        w: (c.indexOf('K') > -1 ? BITS.KSIDE_CASTLE : 0) | (c.indexOf('Q') > -1 ? BITS.QSIDE_CASTLE : 0),
+        b: (c.indexOf('k') > -1 ? BITS.KSIDE_CASTLE : 0) | (c.indexOf('q') > -1 ? BITS.QSIDE_CASTLE : 0)
+      }
+      ep_square = tokens[3] === '-' ? EMPTY : SQUARES[tokens[3]]
+      half_moves = parseInt(tokens[4], 10)
+      move_number = parseInt(tokens[5], 10)
+      return true
+    },
+    /* the move must be legal (one of moves_raw) */
     play_raw: function(from, to, promotion) {
-      var ugly = generate_moves({ legal: true })
+      var ugly = generate_moves({ legal: false })
       for (var i = 0; i < ugly.length; i++) {
         var m = ugly[i]
         if (algebraic(m.from) === from && algebraic(m.to) === to && (!m.promotion || m.promotion === promotion)) {
@@ -1316,9 +1351,9 @@ var Chess = function(fen) {
      * any piece), each with the FEN it leads to. Two
      * plies: the first move must let its own side reach them (not in reach before it; the reply not
      * counted), or the reply
-     * lands on `capSq`. A cheap filter by squares only, without SAN or FEN; the caller checks the rest.
+     * lands on `capSq` (`any`: no such demand, the word can be in reach before). A cheap filter by squares only, without SAN or FEN; the caller checks the rest.
      */
-    lost_raw: function(plies, sqs, capSq, byPiece) {
+    lost_raw: function(plies, sqs, capSq, byPiece, any) {
       var us = turn, out = []
       function reaches() {
         var ms = generate_moves({ legal: true })
@@ -1339,7 +1374,7 @@ var Chess = function(fen) {
         else {
           var them = turn
           turn = us
-          var free = !before && reaches()
+          var free = any || (!before && reaches())
           turn = them
           var second = generate_moves({ legal: true })
           for (var j = 0; j < second.length; j++) {

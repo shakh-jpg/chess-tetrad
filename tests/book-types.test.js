@@ -1,0 +1,120 @@
+// Books of every type (scan/book-type.js), on invented games: the text of the pages says how the
+// book prints its main line, and the reading follows it. No text of real books here.
+import { describe, it, expect } from 'vitest';
+import { Chess } from '../src/core/chess.js';
+import { readBookGames, P } from '../src/scan/book-text.js';
+import { bookType, tidyText, longForm, pawnFiles } from '../src/scan/book-type.js';
+import { markedPage } from '../src/scan/page-text.js';
+import { makeTypeBook, scoreType } from './synth-book.js';
+
+P.msPerGame = 60000; // the readings here are not cut short by a slow machine
+
+/** Reads `n` invented books of a type from seed `from` and adds up the scores. */
+function run(type, from, n) {
+  const sum = {};
+  for (let i = from; i < from + n; i++) { const b = makeTypeBook(i, type, { noise: 1 }), s = scoreType(b, readBookGames(b.pages, b.diagrams)); for (const k in s) if (typeof s[k] === 'number') sum[k] = (sum[k] || 0) + s[k]; }
+  return sum;
+}
+/** The main line of a reading, as SAN without check signs. */
+function main(g) { return g.lines[0].text.replace(/\{[^}]*\}|\([^()]*\)/g, ' ').replace(/\d+\.+/g, ' ').split(/\s+/).filter((x) => x && !/^[$*]/.test(x)).map((x) => x.replace(/[+#]/g, '')); }
+/** A line of play from random legal moves; the same for the same seed. */
+function game(seed, n, start) {
+  const c = new Chess(start || undefined), out = []; let s = seed;
+  for (let i = 0; i < n; i++) { const ms = c.moves({ verbose: true }); if (!ms.length) break; s = (s * 48271 + 11) % 2147483647; const m = ms[s % ms.length]; c.move(m.san); out.push(Object.assign({}, m, { fen: c.fen() })); }
+  return out;
+}
+const LET = { k: 'Кр', q: 'Ф', r: 'Л', b: 'С', n: 'К', p: '' };
+const long = (m) => /^O/.test(m.san) ? m.san.replace(/O/g, '0').replace(/[+#]/g, '') : LET[m.piece] + m.from + (m.captured ? ':' : '—') + m.to + (m.promotion ? LET[m.promotion] : '');
+const short = (m) => /^O/.test(m.san) ? m.san.replace(/O/g, '0').replace(/[+#]/g, '') : LET[m.piece] + (m.captured ? (m.piece === 'p' ? m.from[0] : '') + ':' : '') + m.to;
+const numbered = (ms, f, from = 0) => ms.map((m, i) => ((i + from) % 2 ? '' : (i + from) / 2 + 1 + '. ') + f(m)).join(' ');
+const sans = (ms) => ms.map((m) => m.san.replace(/[+#]/g, ''));
+
+describe('books of every type', () => {
+  // [type, main-line share at least, variations share at least]
+  [['soviet', 0.7, 0.7], ['mini', 0.6, 0.6], ['plain', 0.5, 0.5], ['columns', 0.7, 0.7], ['endings', 0.75, 0.7]].forEach(([type, m, v]) => {
+    it(type + ': most of the main line and of the variations, hardly a wrong move without «?»', () => {
+      const s = run(type, 31, 2);
+      expect(s.mainOk / s.main).toBeGreaterThan(m);
+      expect(s.varOk / s.vars).toBeGreaterThan(v);
+      expect(s.wrongSure).toBeLessThanOrEqual(0.02 * s.main);
+      expect(s.games).toBeGreaterThanOrEqual(0.8 * s.truthGames);
+    }, 60000);
+  });
+  it('pages without games make hardly any', () => {
+    expect(run('theory', 31, 6).games).toBeLessThanOrEqual(3);
+  });
+});
+
+describe('the type of a book from its text', () => {
+  const g = game(5, 40), h = game(9, 40);
+  it('bold: the bold move numbers go on; a few words read as bold by mistake are no bold type', () => {
+    expect(bookType('ⓜ ' + numbered(g, short)).bold).toBe(true);
+    expect(bookType('ⓥ ' + numbered(g, short)).bold).toBe(false);
+    expect(bookType('ⓥ ' + numbered(g.slice(0, 20), short) + ' ⓜ 9. e4 ⓥ d5 ⓜ 3. d4 ⓥ c5 ⓜ 14. e4 ⓥ d5 ⓜ 5. e4 ⓥ d5 ⓜ 30. e4 ⓥ d5 ⓜ 21. e4').bold).toBe(false);
+  });
+  it('full notation, and the comments told from it by the short one', () => {
+    expect(bookType('ⓥ ' + numbered(g, long))).toMatchObject({ long: true, contrast: false, letters: true });
+    expect(bookType('ⓥ ' + numbered(g, long) + ' ⓥ сильнее ' + numbered(h.slice(0, 8), short))).toMatchObject({ long: true, contrast: true });
+    expect(bookType('ⓥ ' + numbered(g, short)).long).toBe(false);
+  });
+  it('a full move broken over a line, with a wrong sign or a stray figurine, is one word again', () => {
+    const t = { bold: false, long: true, contrast: true, letters: true };
+    expect(tidyText('ⓥ 5. Кg1— ⓥ f3 d7 ± d5 ♘ e2—e4', t).replace(/\s+/g, ' ')).toContain('Кg1-f3 d7:d5 e2-e4');
+    expect(tidyText('6. 0 —0 Сf8—e7', t)).toContain('0-0 ');
+    expect(tidyText('N 25. 1. e2—e4', t)).toMatch(/№\s+1\. e2/);
+    // two moves, a check between them
+    expect(tidyText('Лe1—e8+ g7—g6', t)).toMatch(/e8\+? +g7/);
+    // two moves printed without a space; the number of a game with its «1.» lost
+    expect(tidyText('Лe1:e8+Крf8:e8', t)).toContain('e8+ Крf8');
+    expect(tidyText('№ ⓥ d2—d4', t)).toContain('1. d2');
+  });
+  it('a full move is compared by its two squares; «cd» is a capture by the files', () => {
+    expect(longForm('b7—b8Ф', ['b7-b8Q'])).toEqual(['@b7b8Q']);
+    expect(longForm('Кg1—f3', ['Ng1-f3'])).toEqual(['N@g1f3']);
+    expect(pawnFiles('cd')).toBe('cd');
+    expect(pawnFiles('e:d+')).toBe('ed');
+    expect(pawnFiles('ah')).toBe('');
+  });
+});
+
+describe('what the types need, one by one', () => {
+  it('a game without diagrams, numbered «№ 7», main line in full notation, a comment that starts with the same number', () => {
+    const g = game(21, 24), alt = game(77, 5);
+    const text = 'ⓥ № 7. ' + numbered(g.slice(0, 3), long) + ' ⓥ лучше ' + numbered(alt, short) + ' ⓥ 2... ' + long(g[3]) + ' ' + numbered(g.slice(4), long, 4) + ' № 8. ' + numbered(game(33, 24), long);
+    const gs = readBookGames([{ page: 0, text }], []);
+    expect(gs.length).toBe(2);
+    expect(main(gs[0])).toEqual(sans(g));
+  });
+  it('two endings, each from its own diagram with the numbers from 1', () => {
+    const A = '8/8/4k3/8/4P3/4K3/8/6R1 w - - 0 1', B = '8/5k2/8/3b4/8/2N5/4K3/8 w - - 0 1';
+    const a = game(4, 8, A), b = game(6, 8, B), d = (index, fen) => ({ id: '0:' + index, page: 0, index, fen, side: 'w', sideKnown: true, valid: true, status: 'new', task: false });
+    const gs = readBookGames([{ page: 0, text: 'ⓓ0 ⓜ ' + numbered(a, short) + ' ⓓ1 ⓜ ' + numbered(b, short) }], [d(0, A), d(1, B)]);
+    expect(gs.map(main)).toEqual([sans(a), sans(b)]);
+    expect(gs.map((x) => x.members)).toEqual([['0:0'], ['0:1']]);
+  });
+  it('an exercise with its solution from «1.» is read as an ending of its own', () => {
+    const A = '8/8/4k3/8/4P3/4K3/8/6R1 w - - 0 1', a = game(4, 8, A);
+    const gs = readBookGames([{ page: 0, text: 'ⓓ0 ⓜ ' + numbered(a, short) }], [{ id: '0:0', page: 0, index: 0, fen: A, side: 'w', sideKnown: true, valid: true, status: 'new', task: true }]);
+    expect(gs.map(main)).toEqual([sans(a)]);
+  });
+  it('without bold type a lost «)» does not turn the rest of the game into the variation', () => {
+    const g = game(12, 40), alt = game(12, 6).slice(0, 6), c = new Chess(alt[5].fen), more = c.moves({ verbose: true })[0]; c.move(more.san);
+    const d = [{ id: '0:0', page: 0, index: 0, fen: g[29].fen, side: 'w', sideKnown: true, valid: true, status: 'new', task: false }];
+    const other = new Chess(g[5].fen).moves({ verbose: true }).find((m) => m.san !== g[6].san);
+    const text = 'ⓥ ' + numbered(g.slice(0, 7), short) + ' ( 4. ' + short(other) + ' ⓥ 3... лучше 4... ' + short(g[7]) + ' ' + numbered(g.slice(8, 30), short, 8) + ' ⓓ0 ' + numbered(g.slice(30), short, 30);
+    const gs = readBookGames([{ page: 0, text }], d);
+    expect(main(gs[0])).toEqual(sans(g));
+  });
+  it('a move after a lost one («7... 8. X») never stands without «?»', () => {
+    const g = game(12, 30), d = [{ id: '0:0', page: 0, index: 0, fen: g[29].fen, side: 'w', sideKnown: true, valid: true, status: 'new', task: false }];
+    const v = new Chess(g[13].fen).moves({ verbose: true }).filter((m) => m.san !== g[14].san)[0];
+    const text = 'ⓜ ' + numbered(g.slice(0, 14), short) + ' ⓥ 7... 8. ' + short(v) + ' ⓜ ' + numbered(g.slice(14), short, 14) + ' ⓓ0';
+    const x = readBookGames([{ page: 0, text }], d)[0];
+    expect(main(x)).toEqual(sans(g));
+    x.lines.forEach(() => { const vs = x.vars; if (vs) expect(x.doubt.length).toBeGreaterThan(0); });
+  });
+  it('stretches printed on one line keep their order though their boxes differ in height', () => {
+    const spans = [{ x0: 10, y0: 100, x1: 80, y1: 130 }, { x0: 100, y0: 96, x1: 180, y1: 126 }, { x0: 10, y0: 150, x1: 80, y1: 176 }];
+    expect(markedPage(['a', 'b', 'c'], spans, [], [], [{ x0: 0, x1: 200, y0: 0, y1: 300 }])).toBe('a b c');
+  });
+});

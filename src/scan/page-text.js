@@ -231,6 +231,12 @@ export function markedPage(parts, spans, boards, marks, cols) {
   var items = spans.map(function (s, i) { return { col: col(s.x0, s.x1, (s.y0 + s.y1) / 2), y: (s.y0 + s.y1) / 2, text: parts[i], o: i }; });
   boards.forEach(function (b, k) { items.push({ col: col(b.x, b.x + b.w, b.y + b.h / 2), y: b.y + b.h / 2, text: DIAG + k, o: -1 }); });
   marks.forEach(function (m) { items.push({ col: col(m.x0, m.x1, (m.y0 + m.y1) / 2), y: (m.y0 + m.y1) / 2, text: m.text, o: m.text.charAt(0) === HEAD ? -2 : 1e6 }); });
+  // the stretches come in reading order: the ones printed on one line keep it (their boxes differ in
+  // height by a letter with a tail, and the middle of the box would swap them)
+  for (var i = 1; i < spans.length; i++) {
+    var p = spans[i - 1], s = spans[i], over = Math.min(p.y1, s.y1) - Math.max(p.y0, s.y0);
+    if (items[i].col === items[i - 1].col && s.x0 >= p.x0 && over > 0.5 * Math.min(p.y1 - p.y0, s.y1 - s.y0)) items[i].y = items[i - 1].y;
+  }
   items.sort(function (a, b) { return a.col - b.col || a.y - b.y || a.o - b.o; });
   return items.map(function (x) { return x.text; }).join(' ');
 }
