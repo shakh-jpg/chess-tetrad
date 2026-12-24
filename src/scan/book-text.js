@@ -39,7 +39,8 @@ export var P = {
   // back hitVar (it does not cost the readings that miss it)
   // (in a book whose comments are told by their short notation: skipped at noteSkip, read at noteRead)
   noteSkip: 0.1, noteRead: 1, varReadNum: 0.25, hitVar: 1.5, numCost: 1, dotsCost: 0.25, dotsWhite: 1,
-  miss: 3, missVar: 0, resync: 2.5, resyncVar: 3.5, pend: 2,
+  // (nearHit: paid back of the miss when only one square differs, a piece of the diagram misread)
+  miss: 3, nearHit: 2, missVar: 0, resync: 2.5, resyncVar: 3.5, pend: 2,
   insCost: 1.5, maxRepairs: 3, usedBonus: 0.2, ambig: 0.75, steer: 0.1,
   // lost plies: made-up half-moves are kept only if the next insProbe words read as moves (or a
   // diagram is reached) without a main-line word skipped; insStates readings tried per word, at most
@@ -878,6 +879,17 @@ function resolveMiss(s) {
 }
 
 /**
+ * The position differs from the diagram in one square alone: no move does that, one piece of the
+ * diagram is misread. It confirms nothing (the coach is asked), but it is no other position either.
+ * @param {State} s
+ */
+function nearHit(s) {
+  var p = s.pend;
+  if (p.soft || p.sides.indexOf(s.fen.split(' ')[1]) < 0 || placementDiff(s.fen, p.want) !== 1) return null;
+  return Object.assign({}, s, { cost: s.cost - P.nearHit, diff: undefined, pend: null, misses: s.misses.concat([{ d: p.d, at: p.at, n: s.n }]) });
+}
+
+/**
  * A diagram on the way: readings in its position now (or within P.pend moves: the move printed
  * under a diagram often led to it) hit it; the others will pay when the window closes. A reading
  * may also restart at the diagram (a break), at a price.
@@ -915,7 +927,8 @@ function checkpoint(states, cls, at) {
     if (before(s)) return hit(s, d, at, s.n - 1);
     // the miss costs at once, the same for every reading; a hit in the next moves pays it back
     var cost = v ? P.missVar : P.miss;
-    return Object.assign({}, s, { cost: s.cost + cost, diff: undefined, pend: { d: d, at: at, want: want, sides: hs, left: P.pend, v: v, refund: cost } });
+    s = Object.assign({}, s, { cost: s.cost + cost, diff: undefined, pend: { d: d, at: at, want: want, sides: hs, left: P.pend, v: v, refund: cost } });
+    return nearHit(s) || s;
   });
   var live = out.filter(function (s) { return !s.dead; });
   out = live.length ? live : out.map(function (s) { return Object.assign({}, s, { dead: false, probe: 0, insRun: 0 }); });
@@ -966,8 +979,9 @@ function advance(s, m, fen, mover, cost, c) {
   var r = { fen: fen, cost: s.cost + cost, tail: { m: m, prev: s.tail, n: s.n + 1 }, n: s.n + 1, mn: mn, repairs: s.repairs, repBase: s.repBase,
     last: m.ti >= 0 ? m.ti : s.last, used: s.used + (m.ti >= 0 ? 1 : 0), amb: s.amb, pend: s.pend, hits: s.hits, misses: s.misses, skipM: false, probe: s.probe || 0, insRun: s.insRun || 0, insPaid: s.insPaid || 0, pfen: s.fen };
   if (r.pend) {
-    var p = r.pend;
+    var p = r.pend, near = /** @type {State|null} */ (null);
     if (placement(fen) === p.want && p.sides.indexOf(fen.split(' ')[1]) >= 0) { r = hit(r, p.d, p.at); r.cost -= p.refund; }
+    else if ((near = nearHit(r))) r = near;
     else if (p.left <= 1) r = resolveMiss(r);
     else r.pend = Object.assign({}, p, { left: p.left - 1 });
   }
