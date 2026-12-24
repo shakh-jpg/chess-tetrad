@@ -39,6 +39,11 @@ describe('moves of a single diagram', () => {
     expect(r.movesDoubt).toHaveLength(4);
     expect(old.movesList.every((m) => m.sure)).toBe(true);
   });
+  it('a check on the way does not hide the «?» of the moves after it', () => {
+    const r = diagram({ fen: B, side: 'b', moves: '', movesList: [] }), text = '1... Rd2 2. Rxd2 g5 3. Rd7 Kf6 4. Rd6+ Ke5 5. Rh6', path = ['Rd2', 'Rxd2', 'g5', 'Rd7', 'Kf6', 'Rd6', 'Ke5'];
+    applyTextGames([r], [{ id: '3:0', start: 'diagram', members: ['3:0'], keys: {}, lines: [{ fen: B, text }], doubt: [{ line: 0, path }] }], [3]);
+    expect(r.movesList.filter((m) => !m.sure).map((m) => m.san)).toEqual(['Ke5']);
+  });
   it('the second reading finds nothing to change and is not made again', async () => {
     const r = diagram({}), state = {}, pages = [{ page: 3, text: TEXT }];
     applyTextGames([r], (await readTextGames(pages, [r], state)).games, [3]);

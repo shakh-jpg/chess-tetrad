@@ -10,6 +10,7 @@
 // whose words, diagrams and the coach's decisions did not change is not read again (state.tcache).
 import { bookPlan, readTextSegment, chainable } from './book-text.js';
 import { Chess } from '../core/chess.js';
+import { bare } from '../core/key-lines.js';
 
 /**
  * @typedef {{ games: any[], fix: string }} CacheEntry
@@ -115,9 +116,9 @@ function positionMoves(r, g) {
   var ln = g.lines[0], at = ln.fen.split(' '), own = String(r.fen).split(' ');
   if (at[0] !== own[0] || (at[1] !== own[1] && r.sideKnown !== false)) return '';
   /** @type {Object<string, boolean>} */ var doubt = {};
-  g.doubt.forEach(function (/** @type {any} */ d) { doubt[d.path.join(' ')] = true; });
+  g.doubt.forEach(function (/** @type {any} */ d) { doubt[d.path.map(bare).join(' ')] = true; });
   var c = new Chess(ln.fen), path = /** @type {string[]} */ ([]), list = [];
-  mainOf(ln.text).some(function (san) { var m = c.move(san, { sloppy: true }); if (!m) return true; path.push(m.san); list.push({ san: m.san, sure: !doubt[path.join(' ')] }); return false; });
+  mainOf(ln.text).some(function (san) { var m = c.move(san, { sloppy: true }); if (!m) return true; path.push(bare(m.san)); list.push({ san: m.san, sure: !doubt[path.join(' ')] }); return false; });
   if (!list.length) return '';
   var was = r.movesList || [], sure = r.status === 'confirmed';
   // a reading unsure of its first move may have begun in the middle of the line

@@ -104,7 +104,7 @@ export function pathNode(root, path) {
 }
 
 /** SAN without check and mate signs (readers write them differently). @param {string} san */
-function bare(san) { return String(san || '').replace(/[+#!?]+$/, ''); }
+export function bare(san) { return String(san || '').replace(/[+#!?]+$/, ''); }
 
 /** Is key k inside a variation of its line (not on the main line)? @param {any} item @param {number} k */
 export function offMain(item, k) {
