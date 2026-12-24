@@ -31,7 +31,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   variation printed without brackets stays a variation when the game could go on with its next number too; the number of
   a game is told by the numbers after it when its «№» is lost, so short games no longer run together; two squares beside
   a full move are a capture that lost its «:»; a diagram with one misread piece no longer breaks the game (the coach is
-  still asked about it). Scans made earlier get this when their review is opened again.
+  still asked about it). A game that misses a diagram is read once more without the guess about variations, and the
+  reading that reaches more diagrams stays. Scans made earlier get this when their review is opened again.
+- Scan: a rare text on which no reading of a game could go on stopped the reading of the whole book with an error.
 - Scan: after an update of the site the new model that reads the moves is taken at once; a visitor who had scanned just
   before the update could stay on the old one.
 - Scan: moves printed on one line could change places in the page text (a letter with a tail made the line look lower),

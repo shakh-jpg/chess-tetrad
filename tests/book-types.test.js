@@ -193,6 +193,15 @@ describe('what the types need, one by one', () => {
       expect(s.wrongName).toBeLessThanOrEqual(1);
     });
   }, 60000);
+  it('a game that misses its diagram is read once more by the type marks alone', () => {
+    // many lines in the wrong type: the guess what is a variation without brackets fails here
+    const b = makeTypeBook(2023, 'modern', { noise: 1, games: 1, flip: 0.3, reader: 'clean' }), gs = readBookGames(b.pages, b.diagrams);
+    expect(gs.some((g) => Object.values(g.keys).some((x) => x.path.length))).toBe(true);
+  });
+  it('readings that all fail on one word go on without it', () => {
+    const b = makeTypeBook(2040, 'modern', { noise: 1, games: 1, flip: 0.3, reader: 'clean' });
+    expect(readBookGames(b.pages, b.diagrams).length).toBeGreaterThan(0);
+  });
   it('stretches printed on one line keep their order though their boxes differ in height', () => {
     const spans = [{ x0: 10, y0: 100, x1: 80, y1: 130 }, { x0: 100, y0: 96, x1: 180, y1: 126 }, { x0: 10, y0: 150, x1: 80, y1: 176 }];
     expect(markedPage(['a', 'b', 'c'], spans, [], [], [{ x0: 0, x1: 200, y0: 0, y1: 300 }])).toBe('a b c');

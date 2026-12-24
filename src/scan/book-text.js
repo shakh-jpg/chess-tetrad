@@ -840,6 +840,8 @@ export function readMain(cls, from, hi, starts, num, opts) {
     // the closest to the next diagram first (then the cheapest)
     pool.sort(function (x, y) { return y.ahead - x.ahead || x.gd - y.gd || x.b.cost - y.b.cost; });
     pool.slice(0, P.insKeep).forEach(function (x) { readFrom(x.b, false, false); });
+    // every reading was on trial and failed it at this word: they go on without the word
+    if (!next.size) { states = states.map(function (s) { return Object.assign({}, s, { cost: s.cost + skip, dead: false, probe: 0, insRun: 0, diff: undefined }); }); continue; }
     var all = Array.from(next.values());
     all.forEach(function (x) { rank(x, t); });
     all.sort(function (a, b) { return rank(a, t) - rank(b, t); });
