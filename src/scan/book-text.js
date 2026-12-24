@@ -215,7 +215,7 @@ function mendBrackets(cls, bold) {
       }
     } else if (p) {
       // … or a black move with a number of its own right after the white one («(5. Кf3 5... Кf6»)
-      while (top && open[top - 1].lost && last[top] && (bold ? c.flag === 'm' && p > last[0] : p <= last[top] || (p % 2 && last[top] === p - 1 && open[top - 1].first === p - 1))) { out.push(sign(')', c)); last.pop(); open.pop(); top--; if (p > last[top]) break; }
+      while (top && open[top - 1].lost && last[top] && (bold ? c.flag === 'm' && p > last[0] && p <= last[0] + 2 : p <= last[top] || (p % 2 && last[top] === p - 1 && open[top - 1].first === p - 1))) { out.push(sign(')', c)); last.pop(); open.pop(); top--; if (p > last[top]) break; }
       last[top] = p;
       if (top && !open[top - 1].first) open[top - 1].first = p;
     }
@@ -408,7 +408,7 @@ function parseTags(s) {
  * between them. @param {Tok[]} cls @returns {number[][]} [lo, hi) per segment
  */
 export function segments(cls) {
-  var cuts = [0], maxNum = 0, heads = hasHeads(cls), type = /** @type {any} */ (cls)._type || {}, seenDiag = false;
+  var cuts = [0], maxNum = 0, heads = hasHeads(cls), type = /** @type {any} */ (cls)._type || {}, seenDiag = false, own = false;
   // where the notation tells the main line, a «1.» in full notation is a game's, never an example's
   var sure = !!type.contrast;
   for (var i = 0; i < cls.length; i++) {
@@ -417,12 +417,18 @@ export function segments(cls) {
     else if (c.kind === 'head') { cuts.push(i); maxNum = 0; }
     else if (c.kind === 'diag' && c.diag && c.diag.join === 'no' && usable(c)) { cuts.push(i); maxNum = 0; }
     // an ending printed from its diagram on, the moves numbered from 1 again
-    else if (c.kind === 'diag' && taskGame(cls, i, maxNum)) { c.own = true; cuts.push(i); maxNum = 0; seenDiag = true; }
-    else if (c.kind === 'diag' && usable(c)) { if ((maxNum || seenDiag) && startsAtDiagram(cls, i) >= 0) { cuts.push(i); maxNum = 0; } seenDiag = true; }
+    else if (c.kind === 'diag' && taskGame(cls, i, maxNum)) { c.own = true; cuts.push(i); maxNum = 0; seenDiag = own = true; }
+    else if (c.kind === 'diag' && usable(c)) {
+      // (own: the numbers of this part count from its diagram)
+      if (startsAtDiagram(cls, i) >= 0) { if (maxNum || seenDiag) { cuts.push(i); maxNum = 0; } own = true; }
+      seenDiag = true;
+    }
     // in a book with game headers a game starts at its header: a bare «1.» is an example in the text
     else if (c.kind === 'num' && c.depth === 0 && c.flag !== 'v' && !(heads && !P.bareCut && !sure)) {
       var n = numOf(c);
       if (n === 1 && !c.dots && (maxNum >= (sure ? 3 : P.minGameNum) || (maxNum && labelled(cls, i))) && startsGame(cls, i) && (type.bold || sure || runFrom(cls, i, START_FEN, P.exampleMax) >= P.exampleMax)) { cuts.push(i); maxNum = 0; }
+      // after a position numbered from its diagram: a game from move 1, of which this many words read
+      else if (n === 1 && !c.dots && own && maxNum && startsGame(cls, i) && runFrom(cls, i, START_FEN, P.exampleMax) >= (type.bold ? P.exampleMax / 2 : P.exampleMax)) { cuts.push(i); maxNum = 0; own = false; }
       if (n > maxNum && n < 200) maxNum = n;
     }
   }
@@ -1501,7 +1507,7 @@ function buildGame(cls, lo, hi, lines, kind, main, verified, used, id) {
       var note = !!type.contrast && !type.bold && m.ti >= 0 && cls[m.ti].flag === 'v';
       var sure = m.how === 'coach' || (!note && m.how !== 'ins' && m.how !== 'sub' && !main.amb[k] && (verified[k] ? true : alone(m) && !m.odd && !m.skip && !(li > 0 && kind !== 'fresh')));
       /** @type {TNode} */ var node = { san: m.san, fen: fi, parent: at, kids: [], ti: m.ti, how: m.how, sure: sure, main: true, line: li, d: m.d, near: m.near, tok: m.tok };
-      /** @type {any} */ (node).amb = !!main.amb[k];
+      /** @type {any} */ (node).amb = !!main.amb[k] || note; // (a diagram does not make a word of the comments sure)
       /** @type {any} */ (node).ver = !!verified[k] && sure;
       /** @type {any} */ (node).why = sure ? '' : m.how === 'ins' || m.how === 'sub' ? m.how : note ? 'odd' : main.amb[k] ? 'amb' : m.how !== 'exact' ? 'close' : m.near ? 'near' : m.odd ? 'odd' : m.skip ? 'skip' : '?';
       at.kids.push(node); at = node;
@@ -1583,7 +1589,9 @@ function buildGame(cls, lo, hi, lines, kind, main, verified, used, id) {
   // moves stays a position with moves, as before)
   // (a game from move 1 in the text alone: enough moves read, hardly any made up)
   if (!members.length) { if (kind !== 'start' || !looseGame(lines[0].moves)) return null; }
-  else if (members.length < 2 && !mainCount) return null;
+  else if (!mainCount) return null;
+  // (a few first moves that no diagram confirms are an example of an opening, not a game)
+  else if (kind === 'start' && mainCount < P.exampleMax && !Object.keys(keys).some(function (id) { return keys[id].path.length; })) return null;
   /** @type {any[]} */ var dbg = [];
   if (P.debug) roots.forEach(function (r) { walk(r, function (n) { if (n !== r) dbg.push({ line: n.line, path: pathOf(n).join(' '), san: n.san, sure: n.sure, how: n.how, main: n.main, ver: !!/** @type {any} */ (n).ver, ti: n.ti, tok: n.tok, d: n.d, near: n.near, why: /** @type {any} */ (n).why || (n.main ? '' : 'var') }); }); });
   members.sort(function (a, b) { return a.page - b.page || a.index - b.index; });

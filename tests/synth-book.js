@@ -320,7 +320,7 @@ export function makeTypeBook(seed, type, opts = {}) {
   const r = rng(seed * 7 + 3), o = Object.assign({ noise: 1, games: type === 'mini' ? 9 : type === 'endings' ? 8 : 3, varRate: 0.15 }, opts), noise = o.noise;
   const bold = type === 'modern' || (type === 'endings' && r() < 0.5), long = type === 'soviet' || type === 'mini' || type === 'columns';
   const short = type === 'modern' || type === 'endings' ? 'fig-ru' : 'ru', files = type === 'modern' || type === 'plain' || long;
-  const lines = [], diagrams = [], book = { games: [], main: new Set(), vars: new Set() };
+  const lines = [], diagrams = [], book = { games: [], main: new Set(), vars: new Set(), names: new Set() };
   let cur = [], curFlag = '', did = 0;
   const flush = () => { if (cur.length) lines.push({ flag: curFlag, text: cur.join(' ') }); cur = []; };
   const put = (t, flag) => { if (t === '') return; if (flag !== curFlag || cur.length >= 6) { flush(); curFlag = flag; } cur.push(t); };
@@ -340,7 +340,7 @@ export function makeTypeBook(seed, type, opts = {}) {
       const white = fens[k].split(' ')[1] === 'w', n = +fens[k].split(' ')[5];
       if (white || !k) put(number(n, white), 'v');
       put(damage(r, printed(r, fens[k], san, short, files), noise, false), 'v');
-      book.vars.add(key(fens[k], san));
+      book.vars.add(key(fens[k], san)); book.names.add(numKey(fens[k], san));
     });
     if (brackets && !(noise && r() < 0.06 * noise)) put(')', 'v'); else prose(1, 'v');
   };
@@ -354,7 +354,7 @@ export function makeTypeBook(seed, type, opts = {}) {
       if (white || fresh) { if (type === 'columns') flush(); put(number(n, white), 'm'); }
       fresh = false;
       put(damage(r, printed(r, fen, san, long ? 'ru-long' : short, files && !long), noise, long), 'm');
-      book.main.add(key(fen, san)); c.move(san);
+      book.main.add(key(fen, san)); book.names.add(numKey(fen, san)); c.move(san);
       if (at.has(i)) { const d = diagram(c.fen()); g.diagrams.push(d.id); fresh = true; }
       if (r() < o.varRate) { variation(fen, san, type === 'plain' || type === 'endings' || (type === 'mini' && r() < 0.6)); fresh = true; }
       else if (r() < 0.06) { prose(1 + Math.floor(r() * 3), 'v'); fresh = true; }
@@ -400,13 +400,15 @@ export function makeTypeBook(seed, type, opts = {}) {
 
 /** A reading of makeTypeBook compared with the truth, move by move (the position and the move must be the book's). */
 export function scoreType(book, games) {
-  const out = { main: book.main.size, mainOk: 0, mainSure: 0, mainNear: 0, vars: book.vars.size, varOk: 0, wrongSure: 0, wrongUnsure: 0, truthGames: book.games.length, games: games.length, falseGames: 0 };
+  const out = { main: book.main.size, mainOk: 0, mainSure: 0, mainNear: 0, vars: book.vars.size, varOk: 0, wrongSure: 0, wrongUnsure: 0, wrongName: 0, truthGames: book.games.length, games: games.length, falseGames: 0 };
   const seen = new Map(), key = (fen, san) => fen.split(' ').slice(0, 2).join(' ') + '|' + san.replace(/[+#]/g, '');
+  // wrongName: sure moves the book does not have at that number at all (the others are its moves in a position one move off)
+  const names = book.names;
   games.forEach((g) => {
     let ok = 0, all = 0;
     g.lines.forEach((ln) => walkText(ln.fen, ln.text, (fen, san, sure) => {
       const k = key(fen, san); all++;
-      if (book.main.has(k) || book.vars.has(k)) { ok++; seen.set(k, seen.get(k) || sure); } else if (sure) out.wrongSure++; else out.wrongUnsure++;
+      if (book.main.has(k) || book.vars.has(k)) { ok++; seen.set(k, seen.get(k) || sure); } else if (sure) { out.wrongSure++; if (!names.has(numKey(fen, san))) out.wrongName++; } else out.wrongUnsure++;
     }, g, ln));
     if (ok * 2 < all) out.falseGames++;
   });

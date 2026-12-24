@@ -40,6 +40,9 @@ describe('books of every type', () => {
       expect(s.games).toBeGreaterThanOrEqual(0.8 * s.truthGames);
     }, 60000);
   });
+  it('a short word of a comment taken for a lost move stays «?», also when a diagram is met later', () => {
+    expect(run('soviet', 901, 1).wrongName).toBe(0);
+  }, 60000);
   it('pages without games make hardly any', () => {
     expect(run('theory', 31, 6).games).toBeLessThanOrEqual(3);
   });
@@ -96,6 +99,18 @@ describe('what the types need, one by one', () => {
     const A = '8/8/4k3/8/4P3/4K3/8/6R1 w - - 0 1', a = game(4, 8, A);
     const gs = readBookGames([{ page: 0, text: 'ⓓ0 ⓜ ' + numbered(a, short) }], [{ id: '0:0', page: 0, index: 0, fen: A, side: 'w', sideKnown: true, valid: true, status: 'new', task: true }]);
     expect(gs.map(main)).toEqual([sans(a)]);
+  });
+  it('a few first moves in a text are an example of an opening, not a game', () => {
+    const g = game(5, 6), text = 'ⓥ Начнём так: ' + numbered(g, short) + ' и так далее. ⓓ0 ⓥ Подумайте сами, что будет потом.';
+    const d = { id: '0:0', page: 0, index: 0, fen: '8/5k2/8/3b4/8/2N5/4K3/8 w - - 0 1', side: 'w', sideKnown: true, valid: true, status: 'new', task: false };
+    expect(readBookGames([{ page: 0, text }], [d])).toHaveLength(0);
+  });
+  it('a game from move 1 printed after an ending is a game of its own', () => {
+    const fen = '8/5k2/8/3p4/3P4/8/1R3K2/8 w - - 0 1', e = game(3, 8, fen), g = game(21, 24);
+    const d = { page: 0, index: 0, fen, side: 'w', sideKnown: true, valid: true, low: [], alts: {} };
+    const r = readBookGames([{ page: 0, text: 'ⓓ0 ⓜ ' + numbered(e, short) + ' ⓥ и белые выигрывают. ⓜ ' + numbered(g, short) }], [d]);
+    expect(r.map((x) => x.start)).toEqual(['diagram', 'start']);
+    expect(main(r[1])).toEqual(sans(g));
   });
   it('without bold type a lost «)» does not turn the rest of the game into the variation', () => {
     const g = game(12, 40), alt = game(12, 6).slice(0, 6), c = new Chess(alt[5].fen), more = c.moves({ verbose: true })[0]; c.move(more.san);

@@ -18,8 +18,21 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rest); the tab «Задания» with the sets of the present students and the progress of each; «Начать урок» with the group
   ticked. A student added later gets only the next sets. More than 30 students for a lesson is said at once. The common
   «Начать онлайн-урок» is hidden on such a page. No new SQL.
+- Scan: games are read from books of every type, not only from books with a bold main line (SCRUM-37, stage 2). The text
+  itself tells how the book prints its moves: bold type, full notation («e2—e4») with comments in the short one, two
+  columns, or only brackets and move numbers. Read now too: short games one after another without diagrams, endings and
+  exercises numbered from «1.» at their diagram, a pawn capture written «cd», a move broken over a line or with a wrong
+  sign. The review screen has a block «Партии без диаграмм» with «Добавить в книгу»: such games come as unchecked
+  records. A position printed with its moves keeps the variations. Scans made earlier get this when their review is
+  opened again; the order of moves printed on one line (next entry) needs a new scan of the page.
 
 ### Fixed
+- Scan: moves printed on one line could change places in the page text (a letter with a tail made the line look lower),
+  and the rest of the game was lost.
+- Scan review: putting a wrong piece right on a diagram no longer fixes the side to move the scan had only guessed; the
+  diagram is found in the moves of the game again.
+- Scan: a move is «?» when the move printed before it was lost («8... 9.»), and a «)» lost by the OCR no longer turns
+  the rest of a game into a variation.
 - Scan: many more variations of a game are read from the text of a book (SCRUM-37). One word spoiled by the OCR, one lost
   move, two moves or numbers run together, «12.» for «12...» or a variation printed before the one it goes on from no
   longer end the variation. Whatever is guessed or cannot be placed for sure is «?», and more doubtful places get it:
