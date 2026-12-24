@@ -130,6 +130,33 @@ h2, h3 { margin: 0; font-family: var(--f-text); font-weight: 600; text-wrap: bal
   #app:has(> .ban:not([hidden])) .board-row { width: min(100%, calc(100dvh - 360px)); }
   #app:has(> .ban:not([hidden])) #pane-board:has(#banner:not(:empty)) .board-row { width: min(100%, calc(100dvh - 400px)); }
 }
+/* Laptop: the board takes all the height left by the title, the banner and the buttons, so it is as big
+   as it can be and the buttons stay on the screen. Browsers without container units keep the sizes above. */
+.board-box { display: contents; }
+@media (min-width: 900px) {
+  @supports (width: 1cqh) {
+    .board-box { display: block; flex: 0 1 auto; width: 100%; aspect-ratio: 1; min-height: 256px; container-type: size; }
+    #app #layout #pane-board .board-row { width: min(100cqw, calc(100cqh + 24px)); }
+  }
+  .stage { padding-block: 12px; gap: 8px; }
+}
+/* a long answer wraps inside the banner, beside its buttons: the banner keeps its height, so the board
+   does not change its size after a move */
+@media (min-width: 1440px) {
+  #banner .ban { flex-wrap: nowrap; min-height: 64px; }
+  #banner .ban-act { flex: none; flex-wrap: nowrap; }
+}
+/* a set from the coach on a small laptop: two buttons and a longer text */
+@media (min-width: 1181px) and (max-width: 1439px) {
+  #banner .ban:has([data-act="skip"]) { flex-wrap: nowrap; min-height: 104px; }
+  #banner .ban:has([data-act="skip"]) .ban-act { flex: none; }
+}
+/* a tablet on its side: the three buttons of a puzzle stay in one row, the height goes to the board */
+@media (min-width: 900px) and (max-width: 1180px) {
+  .stage { padding-block: 8px; gap: 6px; }
+  #banner .ban-act { gap: 4px; }
+  #banner .ban-act .btn { padding-inline: 6px; font-size: 13px; }
+}
 .evalbar { position: relative; background: #17212B; border-radius: 3px; overflow: hidden; }
 .evalbar i { position: absolute; left: 0; right: 0; bottom: 0; height: 50%; background: #F4F7FA; transition: height .35s; }
 .evalbar.flip i { bottom: auto; top: 0; }

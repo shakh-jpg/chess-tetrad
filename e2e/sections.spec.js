@@ -2,7 +2,7 @@
 // addresses in the hash, the browser's «Назад», who sees what. Plus design-review fixes that are
 // about moving around: dialogs close on a phone, focus stays in a dialog, «Вернуть» after deleting.
 import { test, expect } from '@playwright/test';
-import { openApp, goSection, tap, fakeCloud, openItem } from './helpers.js';
+import { openApp, goSection, tap, fakeCloud, openItem, move } from './helpers.js';
 
 const PHONE = { viewport: { width: 375, height: 812 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 const visibleTabs = (page) => page.locator('.secnav-i:visible');
@@ -297,6 +297,34 @@ test('tablet: toast does not overlap buttons of an open modal (SCRUM-42)', async
     expect(check.overlaps, `${width}px modal button overlaps`).toEqual([]);
     await page.keyboard.press('Escape');
     await expect(page.locator('.modal')).toHaveCount(0);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('laptop: the board fills the free height, the buttons under it stay on the screen, its size is steady while solving', async ({ page }) => {
+  const errors = await openApp(page);
+  const measure = () => page.evaluate(() => {
+    const pane = document.querySelector('#pane-board'), box = (q) => document.querySelector(q).getBoundingClientRect();
+    const board = box('#board svg');
+    return { board: Math.round(board.width), square: Math.abs(board.width - board.height), free: pane.getBoundingClientRect().bottom - box('.controls').bottom,
+      scroll: pane.scrollHeight - pane.clientHeight, over: document.documentElement.scrollWidth - innerWidth };
+  });
+  // [width, height, the smallest board]: before, a puzzle had 358, 356, 261, 331 and 581 px
+  for (const [width, height, least] of [[1024, 768, 355], [1280, 720, 350], [1366, 625, 295], [1536, 695, 385], [1920, 945, 635]]) {
+    await page.setViewportSize({ width, height });
+    await openItem(page, 'Задача 2'); await openItem(page, 'Задача 1');
+    await expect(page.locator('#banner')).toContainText('Найдите лучший ход.');
+    const start = await measure(), at = `${width}x${height}`;
+    expect(start.board, at).toBeGreaterThanOrEqual(least);
+    expect(start.square, at).toBeLessThan(1);
+    expect(start.scroll, `${at} the buttons are cut off`).toBeLessThanOrEqual(0);
+    expect(start.free, `${at} empty space under the buttons`).toBeLessThan(40);
+    expect(start.over, at).toBeLessThanOrEqual(0);
+    await move(page, 'd1', 'd2');
+    await expect(page.locator('#banner')).toContainText('Не тот ход.');
+    const wrong = await measure();
+    expect(Math.abs(wrong.board - start.board), `${at} the board jumped after a wrong move`).toBeLessThanOrEqual(2);
+    expect(wrong.scroll, at).toBeLessThanOrEqual(0);
   }
   expect(errors).toEqual([]);
 });
