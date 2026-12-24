@@ -31,6 +31,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and the rest of the game was lost.
 - Scan review: putting a wrong piece right on a diagram no longer fixes the side to move the scan had only guessed; the
   diagram is found in the moves of the game again.
+- Scan review: two unread moves in a row can be put in one after the other; the second one was refused.
 - Scan: a move is «?» when the move printed before it was lost («8... 9.»), and a «)» lost by the OCR no longer turns
   the rest of a game into a variation.
 - Scan: many more variations of a game are read from the text of a book (SCRUM-37). One word spoiled by the OCR, one lost

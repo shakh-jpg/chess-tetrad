@@ -120,6 +120,15 @@ describe('what the types need, one by one', () => {
     const gs = readBookGames([{ page: 0, text }], d);
     expect(main(gs[0])).toEqual(sans(g));
   });
+  it('an unreadable move that the next diagram gives away is put in with «?», the game stays one line', () => {
+    const g = game(11, 20), text = (t) => 'ⓜ ' + numbered(g.slice(0, 11), short) + ' ' + t + ' ' + numbered(g.slice(12, 13), short, 12) + ' ⓓ0 ⓜ ' + numbered(g.slice(13), short, 13).replace(/^/, '7... ');
+    const d = { id: '0:0', page: 0, index: 0, fen: g[12].fen, side: 'b', sideKnown: true, valid: true, status: 'new', task: false };
+    const r = readBookGames([{ page: 0, text: text('С%7') }], [d]);
+    expect(r).toHaveLength(1);
+    expect(r[0].lines).toHaveLength(1);
+    expect(main(r[0])).toEqual(sans(g));
+    expect(r[0].doubt.map((x) => x.path.length)).toContain(12);
+  });
   it('a move after a lost one («7... 8. X») never stands without «?»', () => {
     const g = game(12, 30), d = [{ id: '0:0', page: 0, index: 0, fen: g[29].fen, side: 'w', sideKnown: true, valid: true, status: 'new', task: false }];
     const v = new Chess(g[13].fen).moves({ verbose: true }).filter((m) => m.san !== g[14].san)[0];

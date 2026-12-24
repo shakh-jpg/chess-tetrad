@@ -129,6 +129,9 @@ export function fixTextMove(state, game, at, sans) {
   for (var i = 0; i < sans.length; i++) if (!c.move(sans[i], { sloppy: true })) return false;
   var ti = game.lines[0].ti, from = -1;
   for (var j = at; j >= 0 && from < 0; j--) if (ti[j] >= 0) from = ti[j] + 1;
+  // the move right after an earlier fix: no word was read since, so go on from the same place
+  var was = state.tfix && state.tfix[game.id];
+  if (from < 0 && was && at >= was.sans.length) from = was.from;
   if (from < 0) return false;
   state.tfix = state.tfix || {};
   state.tfix[game.id] = { sans: sans.slice(), from: from };

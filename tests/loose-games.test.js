@@ -2,7 +2,7 @@
 // reach the review screen and the book. Invented games only.
 import { describe, it, expect } from 'vitest';
 import { Chess } from '../src/core/chess.js';
-import { readTextGames, applyTextGames, looseGames } from '../src/scan/text-games.js';
+import { readTextGames, applyTextGames, looseGames, fixTextMove } from '../src/scan/text-games.js';
 import { looseItems, mergeScanItems, scanItemsFrom } from '../src/scan/to-items.js';
 
 function line(seed, n, start) {
@@ -50,5 +50,16 @@ describe('a position printed with its moves', () => {
     expect((await read(position({ task: true }))).r.movesList.length).toBe(8);
     expect((await read(position({ noMoves: true }))).r.movesList.length).toBe(0);
     expect((await read(position({ status: 'confirmed' }))).r.movesList.length).toBe(0);
+  });
+});
+
+describe('the coach fixes two moves one after the other', () => {
+  it('the second fix goes on from the place of the first one, an earlier move cannot be fixed that way', () => {
+    const state = {}, start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', game = (ti) => ({ id: 'g', lines: [{ fen: start, ti }] });
+    expect(fixTextMove(state, game([1, 2]), 2, ['e4', 'e5', 'Nf3'])).toBe(true);
+    expect(state.tfix.g.from).toBe(3);
+    expect(fixTextMove(state, game([-1, -1, -1]), 3, ['e4', 'e5', 'Nf3', 'Nc6'])).toBe(true);
+    expect(state.tfix.g).toEqual({ sans: ['e4', 'e5', 'Nf3', 'Nc6'], from: 3 });
+    expect(fixTextMove(state, game([-1, -1, -1, -1]), 1, ['e4', 'c5'])).toBe(false);
   });
 });

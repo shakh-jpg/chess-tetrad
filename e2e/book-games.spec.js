@@ -148,22 +148,22 @@ test('book diagrams of one game: suggested, merged on the review screen, one gam
 
 // «Text first» (05.12): the whole game is read from the page texts (as «Читать текст» stores them:
 // the moves with the places of the diagrams «ⓓk», variations in parentheses), the diagrams are
-// checkpoints anywhere in it — one stands inside a variation. Synthetic texts of a Ruy Lopez; one
-// main-line move is unreadable, so the reading restarts at the next diagram: the coach picks the
-// move and the game is read on as one line.
-test('game read from the text first: variations, a diagram inside a variation, one move fixed by the coach', async ({ page }) => {
+// checkpoints anywhere in it — one stands inside a variation. Synthetic texts of a Ruy Lopez; two
+// main-line moves in a row are unreadable (one alone the reading finds by the diagram after it), so
+// the reading restarts at the next diagram: the coach picks the two moves and the game is read on as one line.
+test('game read from the text first: variations, a diagram inside a variation, two moves fixed by the coach', async ({ page }) => {
   const errors = await openApp(page);
   const shots = process.env.SHOTS;
   const A2 = 'r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4';
   const B2 = 'r1bq1rk1/2p1bppp/p1np1n2/1p2p3/4P3/1BP2N2/PP1P1PPP/RNBQR1K1 w - - 1 9';
-  const D2 = 'r2q1rk1/2p1bppp/p1np1n2/1p2p3/3PP1b1/1BP2N2/PP3PPP/RNBQR1K1 w - - 1 10';
+  const D2 = 'r2q1rk1/2p1bppp/p1np1n2/1p2p3/P3P1b1/1BP2N2/1P1P1PPP/RNBQR1K1 w - - 1 10';
   const C2 = 'r2q1rk1/2pbbppp/p1np1n2/1p2p3/3PP3/1BP2N1P/PP3PP1/RNBQR1K1 b - d3 0 10';
   const pdf = imagePdf([0, 1, 2].map(pageGray));
   const name = 'Синтетическая книга с ходами.pdf', fp = name + '|' + pdf.length;
   const texts = [
     '1. e4 e5 2. Кf3 Кc6 3. Сb5 a6 ⓓ0 4. Сa4 Кf6 5. 0-0 Сe7 6. Лe1 b5 7. Сb3 d6',
-    '8. c3 0-0 ⓓ0 9. h3 ( 9. d4 Сg4 ⓓ1 ) 9... С%7',
-    '10. d4 ⓓ0 10... Лe8'];
+    '8. c3 0-0 ⓓ0 9. h3 ( 9. a4 Сg4 ⓓ1 ) 9... С%7',
+    '10. %% ⓓ0 10... Лe8'];
   const state = { fingerprint: fp, name, pages: 3, done: [0, 1, 2], updated: Date.now(), results: [res(0, 0, A2), res(1, 0, B2), res(1, 1, D2), res(2, 0, C2)] };
   await page.evaluate(([st, tx]) => new Promise((ok, bad) => {
     const rq = indexedDB.open('shakhmatnaya-tetrad-scan', 1);
@@ -192,11 +192,15 @@ test('game read from the text first: variations, a diagram inside a variation, o
   await expect(box).toContainText('Диаграмм в ходах: 3 из 4');
   const links = box.locator('#sr-links');
   // the variation with its diagram is in the game; the reading restarted at the last diagram
-  await expect(links.locator('.var')).toContainText('9.d4 Bg4');
+  await expect(links.locator('.var')).toContainText('9.a4 Bg4');
   await expect(links.locator('.kp')).toHaveCount(4);
   await expect(links).toContainText('Главная линия прервалась: ход 9 чёрных не прочитан');
   if (shots) await page.screenshot({ path: shots + '/8_text_first_review_to_fix.png' });
   await links.locator('select[data-tpick]').selectOption('Bd7');
+  await links.locator('[data-tfix]').click();
+  await expect(links).toContainText('Главная линия прервалась: ход 10 белых не прочитан');
+  await expect(page.locator('#sr-body')).not.toHaveAttribute('data-reading', '1'); // a click while the text is read again is not taken
+  await links.locator('select[data-tpick]').selectOption('d4');
   await links.locator('[data-tfix]').click();
   await expect(links).toContainText('9…Bd7 10.d4');
   await expect(links).not.toContainText('прервалась');
@@ -223,7 +227,7 @@ test('game read from the text first: variations, a diagram inside a variation, o
   await expect(page.locator('#board svg use.pc')).toHaveCount(pieces(A2));
   const kp = page.locator('#moves .kp');
   await expect(kp).toHaveCount(4);
-  await expect(page.locator('#moves .var')).toContainText('d4');
+  await expect(page.locator('#moves .var')).toContainText('a4');
   // the diagram inside the variation
   await kp.nth(2).click();
   await expect(page.locator('#itemsub')).toContainText('Позиция 3 из 4 · стр. 2');
