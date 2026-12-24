@@ -104,10 +104,10 @@ export async function fakeCloud(page, role, opts) {
     let members = (opts && opts.members) || [];
     ((opts && opts.moreStudents) || []).forEach((nick, i) => students.push({ id: 'm' + i, nick, bound_at: iso(now - 9 * DAY), last_seen_at: iso(now - i * DAY), has_password: true, consent_at: iso(now - 9 * DAY) }));
     const step = (name, ...a) => { if (window.__cloudFail === name) throw new TypeError('Failed to fetch'); log.push([name, ...a]); };
-    // «Назначить набор» of a group, as in sync/api.js: one set, nobody twice. window.__cloudFail:
+    // «Назначить набор», as in sync/api.js: one set, nobody twice. window.__cloudFail:
     // 'assignSet' — nothing arrives; 'assignSet:half' — the connection is lost after the first student;
     // 'assignSet:answer' — everything arrives, the answer is lost
-    const groupsApi = groups ? {
+    const assignApi = {
       assignSet: async (coachId, set, sids, plan) => {
         step('assignSet', set.title, set.rows.length, sids, !!set.allowSolution);
         const twin = sets.find((s) => s.title === set.title && s.source === set.source && !!s.allow_solution === !!set.allowSolution && items.filter((i) => i.set_id === s.id).length === set.rows.length);
@@ -124,7 +124,9 @@ export async function fakeCloud(page, role, opts) {
         if (window.__cloudFail === 'assignSet:answer') throw new TypeError('Failed to fetch');
         return { setId: plan.setId, already: sids.filter((x) => have.includes(x)) };
       },
-      setStudents: async (id) => { step('setStudents', id); return assignments.filter((a) => a.set_id === id).map((a) => a.student_id); },
+      setStudents: async (id) => { step('setStudents', id); return assignments.filter((a) => a.set_id === id).map((a) => a.student_id); }
+    };
+    const groupsApi = groups ? {
       createGroup: async (name) => { step('createGroup', name); const g = { id: 'n' + (groups.length + 1), name }; groups.push(g); return Object.assign({}, g); },
       renameGroup: async (id, name) => { step('renameGroup', id, name); const g = groups.find((x) => x.id === id); if (g) g.name = name; return !!g; },
       deleteGroup: async (id) => { step('deleteGroup', id); groups.splice(groups.findIndex((x) => x.id === id), 1); members = members.filter((m) => m.group_id !== id); return null; },
@@ -153,7 +155,7 @@ export async function fakeCloud(page, role, opts) {
       pushAttempts: async (rows) => { log.push(['attempts', rows]); return rows.length; },
       pushGames: async (rows) => { log.push(['games', rows]); return { ok: true, saved: rows.length, skipped: 0, limit: false }; },
       myStudentLogin: async () => null
-    }, groupsApi);
+    }, assignApi, groupsApi);
     window.__tetradCloudTest = { api };
     // a returning user: the app connects at start and learns the role (opts.signedOut: the sign-in screen)
     if (!(opts && opts.signedOut)) localStorage.setItem('st.cloud', 'true');

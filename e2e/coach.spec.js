@@ -295,7 +295,7 @@ test('coach: a double tap creates one student and assigns one set', async ({ pag
     // a slow cloud (a phone on a weak network)
     const slow = (f) => (...x) => new Promise((r) => setTimeout(() => r(f(...x)), 400));
     a.createStudent = slow(a.createStudent);
-    a.createSetAndAssign = slow(async (coachId, set, sids) => { log.push(['assign', set.rows.length, sids]); return 'set-new'; });
+    a.assignSet = slow(async (coachId, set, sids, plan) => { log.push(['assign', set.rows.length, sids]); return { setId: (plan && plan.setId) || 'set-new', already: [] }; });
   });
   const body = await openStudents(page);
   await body.locator('#acc-add').click();
@@ -313,6 +313,38 @@ test('coach: a double tap creates one student and assigns one set', async ({ pag
   await body.locator('#as-go').evaluate((b) => { b.click(); b.click(); });
   await expect(page.locator('#toast')).toContainText('Назначено');
   expect(await page.evaluate(() => window.__cloudLog.filter((x) => x[0] === 'assign').length)).toBe(1);
+  expect(errors).toEqual([]);
+  expect(cerr).toEqual([]);
+});
+
+test('coach: assigning the same set again in a student card makes no duplicate and survives a lost connection (SCRUM-38)', async ({ page }) => {
+  await fakeCloud(page, 'coach');
+  const cerr = consoleErrors(page);
+  const errors = await openApp(page);
+  const body = await openStudents(page);
+  await body.locator('.acc-row[data-sid="s1"]').click();
+  const cardSets = body.locator('.st-cardcol .cv-set');
+  await expect(cardSets).toHaveCount(2);
+
+  // First assignment with a lost connection before saving, then retry -> creates only one set
+  await body.locator('#cv-assign').click();
+  await body.locator('#as-puz').click();
+  await body.locator('#as-title').fill('Повтор');
+  await page.evaluate(() => { window.__cloudFail = 'assignSet'; });
+  await body.locator('#as-go').click();
+  await expect(body.locator('#as-st')).toContainText('Набор пока никому не назначен');
+  await page.evaluate(() => { window.__cloudFail = ''; });
+  await body.locator('#as-go').click();
+  await expect(page.locator('#toast')).toContainText('Назначено: 3 записи · 1 ученик');
+  await expect(cardSets).toHaveCount(3);
+
+  // Second identical assignment to the same student -> no duplicate set, clear toast
+  await body.locator('#cv-assign').click();
+  await body.locator('#as-puz').click();
+  await body.locator('#as-title').fill('Повтор');
+  await body.locator('#as-go').click();
+  await expect(page.locator('#toast')).toContainText('Этот набор уже есть у всех отмеченных');
+  await expect(cardSets).toHaveCount(3);
   expect(errors).toEqual([]);
   expect(cerr).toEqual([]);
 });

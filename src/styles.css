@@ -651,9 +651,10 @@ a.btn { text-decoration: none; color: inherit; }
 .gp-set[open] summary::after { transform: rotate(225deg); top: 22px; }
 .gp-set-t { font-weight: 600; overflow-wrap: anywhere; }
 .gp-set-who { list-style: none; margin: 0; padding: 0 14px 6px; }
-.gp-set-who li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
-.gp-set-who .cv-pbar { grid-column: 1 / -1; grid-row: 2; }
-.gp-set-n { min-width: 0; overflow-wrap: anywhere; }
+.gp-set-who li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.gp-set-who .cv-pbar { flex: 1 0 100%; order: 3; }
+.gp-set-n { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
+.gp-set-stat { min-width: 0; overflow-wrap: anywhere; }
 /* «Назначить набор» in a window for a group */
 .as-modal { width: min(640px, 100%); }
 .as-modal .acc-card { padding: 0; border: 0; background: none; margin: 0; }

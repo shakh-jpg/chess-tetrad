@@ -735,7 +735,7 @@ export function initAccount(ctx) {
     });
     // «Играть»: the challenge form with this student chosen
     el.querySelector('#cv-play').addEventListener('click', function () { if (playHooks.challenge) playHooks.challenge(sid); });
-    el.querySelector('#cv-assign').addEventListener('click', function () { renderAssign(panel, data, { only: sid }, function () { panel.innerHTML = ''; reload(); }); panel.scrollIntoView({ block: 'nearest' }); });
+    el.querySelector('#cv-assign').addEventListener('click', function () { renderAssign(panel, data, { only: sid, changed: reload }, function () { panel.innerHTML = ''; reload(); }); panel.scrollIntoView({ block: 'nearest' }); });
     el.querySelector('#cv-code').addEventListener('click', function () {
       panel.innerHTML = '<div class="acc-card"><h4>Вход ученика «' + esc(s.nick) + '»</h4>' +
         '<p class="hint-note">' + (row.has_password ? 'Ученик уже придумал логин и пароль: он входит с ними на любом устройстве. ' : 'Логина и пароля у ученика пока нет. ') +
@@ -836,7 +836,7 @@ export function initAccount(ctx) {
       '<p class="hint-note">Без этой галочки ученик не видит решение и не может включить движок, пока не решит задачу сам; вместо «Показать решение» у него кнопка «Пропустить» (задача попадёт в «не решено»).</p>' +
       '<p class="hint-note">Отправляются позиции, ходы и варианты. Комментарии — только если это ваш собственный текст, не текст книги. Источник («' + esc(book.name) + '») подставится сам.</p>' +
       '<div class="seg wrap"><button class="btn primary" id="as-go">Назначить</button><button class="btn" id="as-cancel">Отмена</button></div><p id="as-st" class="status" role="status"></p></div>';
-    var sent = { key: '', plan: {} }; // a group: the set of the last press, so that a retry goes on with it
+    var sent = { key: '', plan: {} }; // the set of the last press, so that a retry goes on with it without a duplicate
     if (group) {
       var countWho = function () {
         var n = panel.querySelectorAll('[data-s]:checked').length;
@@ -881,18 +881,12 @@ export function initAccount(ctx) {
       status(st, '', 'Отправляю…');
       try {
         var sess = await api.session();
-        if (group) {
-          var key = JSON.stringify(set);
-          if (sent.key !== key) sent = { key: key, plan: {} };
-          ctx.toast(await assignToGroup(sess.user.id, set, sids, sent.plan));
-          if (done) done();
-          return;
-        }
-        await api.createSetAndAssign(sess.user.id, set, sids);
-        ctx.toast('Назначено: ' + countLabel(items.length, 'запись', 'записи', 'записей') + ' · ' + countLabel(sids.length, 'ученик', 'ученика', 'учеников'));
-        panel._pv.destroy();
+        var key = JSON.stringify(set);
+        if (sent.key !== key) sent = { key: key, plan: {} };
+        ctx.toast(await assignToGroup(sess.user.id, set, sids, sent.plan));
+        if (panel._pv) panel._pv.destroy();
         if (done) done();
-      } catch (e) { go.disabled = false; if (e && e.partText) { status(st, 'bad', e.partText); st.scrollIntoView({ block: 'nearest' }); if (e.known && opts.changed) opts.changed(); return; } status(st, 'bad', /allow_solution/.test(String(e && e.message)) ? 'Показ решения ещё не включён в облаке (нужно обновление, см. инструкцию). Снимите галочку «Разрешить показ решения» или обновите облако.' : errMsg(e)); }
+      } catch (e) { go.disabled = false; if (e && e.partText) { status(st, 'bad', e.partText); st.scrollIntoView({ block: 'nearest' }); if (e.known && opts && opts.changed) opts.changed(); return; } status(st, 'bad', /allow_solution/.test(String(e && e.message)) ? 'Показ решения ещё не включён в облаке (нужно обновление, см. инструкцию). Снимите галочку «Разрешить показ решения» или обновите облако.' : errMsg(e)); }
     });
   }
 
@@ -908,7 +902,7 @@ export function initAccount(ctx) {
     } catch (e) {
       if (/allow_solution/.test(String(e && e.message))) throw e;
       var have = null;
-      if (plan.setId) { try { have = await api.setStudents(plan.setId); } catch (e2) { /* still no connection */ } } else have = [];
+      if (plan.setId && api.setStudents) { try { have = await api.setStudents(plan.setId); } catch (e2) { /* still no connection */ } } else if (!plan.setId) have = [];
       var why = groupError(e, errMsg);
       // a student or the group was deleted on another device: pressing again will not help
       var again = why === errMsg(e);
@@ -1026,7 +1020,7 @@ export function initAccount(ctx) {
           await ensure();
           if (nav.role() !== 'coach') { panel.innerHTML = '<p class="status warn">Назначать может только тренер, вошедший в облако.</p>'; return; }
           var got = lastGot || (lastGot = await loadCoachData());
-          renderAssign(panel, got.data, { book: book, title: title, topic: title }, function () { m.close(); });
+          renderAssign(panel, got.data, { book: book, title: title, topic: title, changed: function () { lastGot = null; } }, function () { lastGot = null; m.close(); });
           var c = panel.querySelector('#as-cancel'); if (c) c.addEventListener('click', function () { m.close(); });
         } catch (e) { panel.innerHTML = '<p class="status bad">' + esc(errMsg(e)) + '</p>'; }
       })();

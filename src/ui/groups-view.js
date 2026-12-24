@@ -67,6 +67,21 @@ export function groupCardsHTML(data, st, opts) {
 }
 
 /**
+ * One student's summary line for a set in «Задания» of a group.
+ * Uses the precomputed numbers from coach/stats.js; zero counters are omitted.
+ * @param {{solved: number, clean: number, failed: number, untouched: number, total: number}} row
+ */
+export function groupSetRowText(row) {
+  if (row.total > 0 && row.untouched === row.total) return 'не начинал';
+  var parts = ['решено ' + row.solved + ' из ' + row.total];
+  var withMistakes = Math.max(0, row.solved - row.clean);
+  if (row.clean) parts.push('сразу ' + row.clean);
+  if (withMistakes) parts.push('с ошибками ' + withMistakes);
+  if (row.failed) parts.push('не решено ' + row.failed);
+  return parts.join(' · ');
+}
+
+/**
  * «Задания» of a group: the sets of its present students, the newest first; a press opens the students.
  * @param {Data & {sets?: any[]}} data @param {{students: any[]}} st coachStats of the students of the group only
  */
@@ -78,7 +93,7 @@ export function groupSetsHTML(data, st) {
       '<ul class="gp-set-who">' + st.students.map(function (s) {
         var r = set.rows.filter(function (/** @type {any} */ x) { return x.student === s.id; })[0];
         return '<li><span class="gp-set-n">' + esc(s.nick) + '</span>' + (r
-          ? progressBar(r.row.solved, r.row.failed, r.row.total) + '<span class="hint-note">решено ' + r.row.solved + ' из ' + r.row.total + (r.row.failed ? ' · не решено ' + r.row.failed : '') + '</span>'
+          ? '<span class="hint-note gp-set-stat">' + esc(groupSetRowText(r.row)) + '</span>' + progressBar(r.row.solved, r.row.failed, r.row.total)
           : '<span class="hint-note">не назначен</span>') + '</li>';
       }).join('') + '</ul></details>';
   }).join('');
@@ -88,12 +103,12 @@ export function groupSetsHTML(data, st) {
 /** @param {{sets?: any[]}} data @param {{students: any[]}} st @returns {any[]} */
 export function groupSets(data, st) {
   return (data.sets || []).map(function (set) {
-    var out = { id: set.id, title: set.title, at: Date.parse(set.created_at) || 0, solved: 0, failed: 0, total: 0, rows: /** @type {any[]} */ ([]) };
+    var out = { id: set.id, title: set.title, at: Date.parse(set.created_at) || 0, solved: 0, clean: 0, failed: 0, untouched: 0, total: 0, rows: /** @type {any[]} */ ([]) };
     st.students.forEach(function (s) {
       var row = s.sets.filter(function (/** @type {any} */ x) { return x.id === set.id; })[0];
       if (!row) return;
       out.rows.push({ student: s.id, row: row });
-      out.solved += row.solved; out.failed += row.failed; out.total += row.total;
+      out.solved += row.solved; out.clean += row.clean; out.failed += row.failed; out.untouched += row.untouched; out.total += row.total;
     });
     return out;
   }).filter(function (s) { return s.rows.length > 0; }).sort(function (a, b) { return b.at - a.at; });

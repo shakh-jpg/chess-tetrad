@@ -190,8 +190,11 @@ test('coach with the cloud: «Назначить ученику» from a topic u
   await fakeCloud(page, 'coach');
   const errors = await openApp(page);
   await page.evaluate(() => {
-    const a = window.__tetradCloudTest.api, log = window.__cloudLog;
-    a.createSetAndAssign = async (coachId, set, sids) => { log.push(['assign', set.title, set.source, set.rows.length, set.rows.map((r) => r.kind), sids, set.topic]); return 'set-new'; };
+    const a = window.__tetradCloudTest.api, log = window.__cloudLog, orig = a.assignSet;
+    a.assignSet = async (coachId, set, sids, plan) => {
+      log.push(['assign', set.title, set.source, set.rows.length, set.rows.map((r) => r.kind), sids, set.topic]);
+      return orig(coachId, set, sids, plan);
+    };
   });
   await expect(page.locator('.secnav-i[data-sec="topics"]')).toBeVisible();
   await goTopics(page);
@@ -212,5 +215,14 @@ test('coach with the cloud: «Назначить ученику» from a topic u
   await expect(dlg).toHaveCount(0);
   const log = await page.evaluate(() => window.__cloudLog.filter((x) => x[0] === 'assign'));
   expect(log).toEqual([['assign', 'Мат на последней горизонтали', 'Пример (можно удалить)', 2, ['puzzle', 'puzzle'], ['s1'], 'Мат на последней горизонтали']]);
+  // Repeating the same assignment from «Темы» for the same student does not create a second set (SCRUM-38)
+  await page.locator('.tp-card [data-tp="assign"]').click();
+  await dlg.locator('#as-all').click();
+  await dlg.locator('input[data-s="s1"]').check();
+  await dlg.locator('#as-go').click();
+  await expect(page.locator('#toast')).toContainText('Этот набор уже есть у всех отмеченных');
+  await expect(dlg).toHaveCount(0);
+  const overview = await page.evaluate(() => window.__tetradCloudTest.api.coachOverview());
+  expect(overview.sets.filter((s) => s.title === 'Мат на последней горизонтали')).toHaveLength(1);
   expect(errors).toEqual([]);
 });

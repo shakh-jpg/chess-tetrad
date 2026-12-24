@@ -115,9 +115,21 @@ test('«Задания»: at how many, solved by the group, a press opens the st
   await expect(fork.locator('summary')).toContainText('у 1 из 2 · решено 2 из 6');
   await expect(mate.locator('li').first()).toBeHidden();
   await mate.locator('summary').click();
-  await expect(mate.locator('li')).toHaveText([/Тимур.*решено 7 из 10/, /Алия.*решено 1 из 10 · не решено 1/]);
+  await expect(mate.locator('li')).toHaveText([
+    /Тимур.*решено 7 из 10 · сразу 4 · с ошибками 3/,
+    /Алия.*решено 1 из 10 · сразу 1 · не решено 1/
+  ]);
   await fork.locator('summary').click();
   await expect(fork.locator('li').nth(1)).toHaveText(/Алия.*не назначен/);
+  // a brand new set for the group shows «не начинал» for students who have not touched it yet
+  await body.locator('#gp-assign').click();
+  await modal.locator('#as-puz').click();
+  await modal.locator('#as-title').fill('Новые задачи');
+  await modal.locator('#as-go').click();
+  await expect(modal).toHaveCount(0);
+  const fresh = body.locator('.gp-set', { hasText: 'Новые задачи' });
+  await fresh.locator('summary').click();
+  await expect(fresh.locator('li')).toHaveText([/Тимур.*не начинал/, /Алия.*не начинал/]);
   // a new member
   await body.locator('[data-tab=""]').click();
   await body.locator('#gp-add').click();
@@ -126,7 +138,7 @@ test('«Задания»: at how many, solved by the group, a press opens the st
   await modal.locator('.gr-save').click();
   await tab.click();
   await expect(mate.locator('summary')).toContainText('у 2 из 3');
-  expect(await calls(page)).toEqual([]);
+  expect(await calls(page)).toHaveLength(1);
   clean();
 });
 

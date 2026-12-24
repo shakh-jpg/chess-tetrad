@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import { createApi } from '../src/sync/api.js';
 import { coachStats } from '../src/coach/stats.js';
-import { groupSets, groupSetsHTML, groupPageHTML, SOLO } from '../src/ui/groups-view.js';
+import { groupSets, groupSetsHTML, groupSetRowText, groupPageHTML, SOLO } from '../src/ui/groups-view.js';
 
 const FEN = '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1';
 const SET = (o) => Object.assign({ title: 'Вилки', source: 'Книга', allowSolution: false, topic: '', rows: [0, 1].map((i) => ({ position: i, kind: 'puzzle', title: 'З' + i, start_fen: FEN, movetext: '1. Rd8#' })) }, o);
@@ -101,5 +101,56 @@ describe('«Задания» of a group', () => {
   });
   it('«Индивидуально»: nothing for everybody at once', () => {
     expect(groupPageHTML(SOLO, 'Индивидуально', st.group, 'x', { offline: false, noAttempts: false, tab: 'sets' })).not.toMatch(/gp-assign|gp-lesson|data-tab/);
+  });
+  it('student breakdown matches coachStats: clean, with mistakes, failed, untouched, games-only', () => {
+    const d = {
+      students: [{ id: 's1', nick: 'Микс' }, { id: 's2', nick: 'Чисто' }, { id: 's3', nick: 'Новый' }],
+      sets: [
+        { id: 'p', title: 'Задачи', created_at: '2026-12-20' },
+        { id: 'g', title: 'Только партии', created_at: '2026-12-19' }
+      ],
+      items: [
+        { id: 'p1', set_id: 'p', kind: 'puzzle' },
+        { id: 'p2', set_id: 'p', kind: 'puzzle' },
+        { id: 'p3', set_id: 'p', kind: 'puzzle' },
+        { id: 'p4', set_id: 'p', kind: 'puzzle' },
+        { id: 'g1', set_id: 'g', kind: 'game' }
+      ],
+      assignments: [
+        { set_id: 'p', student_id: 's1' }, { set_id: 'p', student_id: 's2' }, { set_id: 'p', student_id: 's3' },
+        { set_id: 'g', student_id: 's3' }
+      ],
+      progress: [
+        { student_id: 's1', item_id: 'p1', n: 1, res: 'clean' },
+        { student_id: 's1', item_id: 'p2', n: 2, res: 'help' },
+        { student_id: 's1', item_id: 'p3', n: 1, res: 'fail' },
+        { student_id: 's2', item_id: 'p1', n: 1, res: 'clean' }
+      ],
+      attempts: []
+    };
+    const stats = coachStats(d, Date.parse('2026-12-24'));
+    const sets = groupSets(d, stats);
+    const pSet = sets.find((x) => x.id === 'p');
+    const gSet = sets.find((x) => x.id === 'g');
+    // numbers in groupSets match studentStats in coachStats
+    for (const s of stats.students) {
+      for (const sr of s.sets) {
+        const gr = sets.find((x) => x.id === sr.id).rows.find((r) => r.student === s.id).row;
+        expect(gr).toEqual(sr);
+      }
+    }
+    expect(groupSetRowText(pSet.rows.find((r) => r.student === 's1').row)).toBe('решено 2 из 4 · сразу 1 · с ошибками 1 · не решено 1');
+    // zero counters omitted
+    expect(groupSetRowText(pSet.rows.find((r) => r.student === 's2').row)).toBe('решено 1 из 4 · сразу 1');
+    // untouched puzzle set -> «не начинал»
+    expect(groupSetRowText(pSet.rows.find((r) => r.student === 's3').row)).toBe('не начинал');
+    // game-only set (total === 0) -> never «не начинал»
+    const gText = groupSetRowText(gSet.rows.find((r) => r.student === 's3').row);
+    expect(gText).toBe('решено 0 из 0');
+    expect(gText).not.toContain('не начинал');
+    const html = groupSetsHTML(d, stats);
+    expect(html).toContain('решено 2 из 4 · сразу 1 · с ошибками 1 · не решено 1');
+    expect(html).toContain('решено 1 из 4 · сразу 1');
+    expect(html).toContain('не начинал');
   });
 });
