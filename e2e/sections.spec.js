@@ -218,3 +218,82 @@ test('coach, computer: four tabs; a student card by address; the list stays besi
   await expect(page.locator('#sec-tetrad')).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('tablet coach: six sections stay on one row from 768 px, with and without «←» (SCRUM-42)', async ({ page }) => {
+  await fakeCloud(page, 'coach', {
+    groups: [{ id: 'a', name: 'Начинающие' }],
+    members: [{ group_id: 'a', student_id: 's1' }, { group_id: 'a', student_id: 's2' }]
+  });
+  const errors = await openApp(page);
+  for (const [width, height] of [[768, 1024], [820, 1180], [1024, 768], [1220, 800], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    for (const hash of ['#/tetrad', '#/students/g-a']) {
+      await page.evaluate((h) => { location.hash = h; }, hash);
+      if (hash === '#/students/g-a') await expect(page.locator('#sec-back')).toBeVisible();
+      else await expect(page.locator('#sec-back')).toBeHidden();
+      await expect(visibleTabs(page)).toHaveText(['Тетрадь', 'Добавить', 'Играть', 'Ученики', 'Темы', 'Профиль']);
+      const m = await page.evaluate((w) => {
+        const tabs = [...document.querySelectorAll('.secnav-i')].filter((el) => el.offsetParent);
+        const rects = tabs.map((el) => ({ r: el.getBoundingClientRect(), clipped: el.scrollWidth > el.clientWidth + 1 }));
+        const ys = rects.map((x) => x.r.y);
+        const minH = Math.min(...rects.map((x) => x.r.height));
+        const back = document.querySelector('#sec-back');
+        const backH = back && back.offsetParent ? back.getBoundingClientRect().height : 44;
+        return {
+          ySpread: Math.max(...ys) - Math.min(...ys),
+          minH,
+          backH,
+          clipped: rects.some((x) => x.clipped),
+          overflow: document.documentElement.scrollWidth - w
+        };
+      }, width);
+      expect(m.ySpread, `${width}px ${hash} tabs wrapped`).toBeLessThanOrEqual(2);
+      expect(m.minH, `${width}px ${hash} tab height`).toBeGreaterThanOrEqual(43.5);
+      expect(m.backH, `${width}px ${hash} back button height`).toBeGreaterThanOrEqual(43.5);
+      expect(m.clipped, `${width}px ${hash} clipped label`).toBe(false);
+      expect(m.overflow, `${width}px ${hash} horizontal overflow`).toBeLessThanOrEqual(0);
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
+test('tablet: toast does not overlap buttons of an open modal (SCRUM-42)', async ({ page }) => {
+  await fakeCloud(page, 'coach', {
+    groups: [{ id: 'a', name: 'Начинающие' }],
+    members: [{ group_id: 'a', student_id: 's1' }, { group_id: 'a', student_id: 's2' }]
+  });
+  const errors = await openApp(page);
+  await page.evaluate(() => { location.hash = '#/students/g-a'; });
+  await expect(page.locator('#gp-assign')).toBeVisible();
+  for (const [width, height] of [[768, 1024], [820, 1180], [1024, 768]]) {
+    await page.setViewportSize({ width, height });
+    // Trigger a real toast by assigning a set, then immediately open «Назначить набор» while the toast is visible
+    await page.locator('#gp-assign').click();
+    await page.locator('.modal #as-puz').click();
+    await page.locator('.modal #as-title').fill('Вилки ' + width);
+    await page.locator('.modal #as-go').click();
+    await expect(page.locator('#toast')).toHaveClass(/\bshow\b/);
+    await page.locator('#gp-assign').click();
+    await expect(page.locator('.modal #as-go')).toBeVisible();
+    const check = await page.evaluate(() => {
+      const t = document.querySelector('#toast');
+      const m = document.querySelector('.modal');
+      const tr = t.getBoundingClientRect();
+      const overlaps = [];
+      for (const b of m.querySelectorAll('button')) {
+        if (!b.offsetParent) continue;
+        const br = b.getBoundingClientRect();
+        const ix = Math.max(0, Math.min(tr.right, br.right) - Math.max(tr.left, br.left));
+        const iy = Math.max(0, Math.min(tr.bottom, br.bottom) - Math.max(tr.top, br.top));
+        if (ix > 0.5 && iy > 0.5) overlaps.push((b.textContent || b.getAttribute('aria-label') || b.className).trim());
+      }
+      return { show: t.classList.contains('show'), top: tr.top, overlaps };
+    });
+    expect(check.show, `${width}px toast visible`).toBe(true);
+    expect(check.top, `${width}px toast positioned at top`).toBeLessThan(80);
+    expect(check.overlaps, `${width}px modal button overlaps`).toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.modal')).toHaveCount(0);
+  }
+  expect(errors).toEqual([]);
+});
