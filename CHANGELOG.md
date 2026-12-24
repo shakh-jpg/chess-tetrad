@@ -18,6 +18,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rest); the tab «Задания» with the sets of the present students and the progress of each; «Начать урок» with the group
   ticked. A student added later gets only the next sets. More than 30 students for a lesson is said at once. The common
   «Начать онлайн-урок» is hidden on such a page. No new SQL.
+- A group's «Задания» say for every student how the set goes: solved, at once, with mistakes, not solved, or «не
+  начинал» (SCRUM-38).
+- «Назначить набор» marks the records with unchecked «?» moves and warns that the student will see them as right, with
+  «Снять записи с «?»» beside it; assigning is still possible (SCRUM-43).
+- The same set is not assigned to a student twice from the student's card and from «Темы» too, as in a group; after a
+  lost connection the next press goes on with the same set (SCRUM-38).
 - Scan: games are read from books of every type, not only from books with a bold main line (SCRUM-37, stage 2). The text
   itself tells how the book prints its moves: bold type, full notation («e2—e4») with comments in the short one, two
   columns, or only brackets and move numbers. Read now too: short games one after another without diagrams, endings and
