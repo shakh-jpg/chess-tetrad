@@ -63,7 +63,7 @@ export var P = {
  * @typedef {{ id: string, page: number, index: number, fen: string, side?: string, sideKnown?: boolean,
  *   task?: boolean, valid?: boolean, status?: string, join?: string }} Diagram
  * @typedef {{ t: string, kind: string, flag: string, num: number, dots: boolean, vars: string[], raw: string[],
- *   depth: number, page: number, diag: Diagram|null, layer?: boolean, bp?: number, own?: boolean, hole?: boolean, loose?: boolean, tags?: Object<string, string> }} Tok
+ *   depth: number, page: number, diag: Diagram|null, layer?: boolean, bp?: number, own?: boolean, hole?: boolean, loose?: boolean, side?: boolean, tags?: Object<string, string> }} Tok
  * @typedef {{ san: string, ti: number, how: string, tok?: string, d?: number, near?: number, alts?: string[], brk?: Diagram, fen?: string, sure?: boolean, odd?: boolean, skip?: boolean }} Mv
  *   odd: read from a variation's words, or right after a main-line word was skipped
  * @typedef {{ m: Mv, prev: Chain|null, n: number }} Chain
@@ -90,7 +90,7 @@ export function splitBook(text) {
     // a dash before a move number («—5...»), the sign of a novelty («exf4!N 8.»), two moves glued
     // together («Rxe8Rxe8» with piece signs; «e8Q» is a promotion)
     .replace(/(^|\s)[—–-]+(?=\d{1,3}\.)/g, '$1').replace(/([a-h][2-7][+#!?]*)N(?=[\s\d.,;)]|$)/g, '$1 ')
-    .replace(/([a-h][1-8][+#!?]*)(?=[♔♕♖♗♘ЛСФК][a-h1-8]?[x×:]?[a-h][1-8])/g, '$1 ');
+    .replace(/([a-h][1-8][+#!?]*)(?=(?:Кр|Kp|[♔♕♖♗♘ЛСФК])[a-h1-8]?[x×:]?[a-h][1-8])/g, '$1 ');
   var out = [];
   s.split(/([ⓜⓥⓡ]|ⓗ(?:\{[^\s{}]*\})?|ⓓ\d+)/).forEach(function (part) {
     if (/^([ⓜⓥⓡ]|ⓗ(\{[^\s{}]*\})?|ⓓ\d+)$/.test(part)) { out.push(part); return; }
@@ -169,7 +169,34 @@ export function bookStream(pages, diagrams) {
     if (c.kind === 'result' || c.kind === 'head') depth = c.depth = 0;
     if (c.kind === 'diag' && !c.diag) c.kind = 'prose';
   });
+  sideWords(cls);
   return cls;
+}
+
+/**
+ * Words of a variation printed in regular type without brackets: the move numbers go back from the
+ * main line's («20...h5 20...g6 21.a3 h6»), and the words after them go on with the variation's own
+ * numbers. Where both could go on with the next number (21.a3), the words belong to the variation
+ * they stand in. A stretch the bold type goes on after with the next number was the main line itself.
+ * @param {Tok[]} cls
+ */
+function sideWords(cls) {
+  // the half-move that comes next in the main line, and in the variation (0 none)
+  var main = 0, side = 0, words = /** @type {Tok[]} */ ([]);
+  cls.forEach(function (c) {
+    if (c.kind === 'head' || c.kind === 'result') { main = side = 0; words = []; return; }
+    if (c.kind !== 'move' || c.depth) return;
+    var p = c.num ? plyOf(c.num, c.dots) : -1;
+    if (c.flag !== 'v') {
+      if (side && p > main + 1 && Math.abs(p - side) <= 1) words.forEach(function (w) { w.side = false; });
+      side = 0; words = [];
+      main = p >= 0 ? p + 1 : main && main + 1;
+      return;
+    }
+    if (side && p >= 0 && p !== side && (p === main || p > side + 1)) { side = 0; words = []; }
+    if (side || (p >= 0 && p < main)) { c.side = true; words.push(c); side = (p >= 0 ? p : side) + 1; }
+    else main = p >= 0 ? p + 1 : main && main + 1;
+  });
 }
 
 /**
@@ -709,6 +736,7 @@ export function readMain(cls, from, hi, starts, num, opts) {
     var mostUsed = states.reduce(function (m, x) { return Math.max(m, x.used); }, 0), stepReads = -1;
     /** Did the reading read the word before, or (after a variation) the main-line word before it? @param {State} x */
     var inStep = function (x) { return x.last === prevMv || (prevMain >= 0 && x.last >= prevMain); };
+    var answer = !c.num && vword && prevMv >= 0 && cls[prevMv].num > 0 && !cls[prevMv].dots && !cls[prevMv].side && cls.slice(prevMv + 1, t).every(function (x) { return x.kind === 'mark' || x.kind === 'ann'; });
     var agreed = function () {
       for (var j = t + 1, n = 0; j < hi && n < 6; j++) if (cls[j].kind === 'move' && !cls[j].depth && cls[j].flag !== 'v') { n++; if (cls[j].num === c.num + 1 || (cls[j].num === c.num && cls[j].dots && !c.dots)) return true; }
       return false;
@@ -737,7 +765,8 @@ export function readMain(cls, from, hi, starts, num, opts) {
         // follows such a word read just before (not right after a main-type word skipped: that is
         // a variation replacing the move printed before it, nor after a regular-type word read
         // without that: the rest of a variation)
-        var corr = vword && !b.skipM && !b.vx && (c.num ? !!b.mn && c.num === b.mn && c.dots === (bt === 'b') : !!b.vc && b.last === prevMv);
+        // (an answer printed right after the white move just read is on with it whatever its type)
+        var corr = vword && !c.side && !b.skipM && !b.vx && (c.num ? !!b.mn && c.num === b.mn && c.dots === (bt === 'b') : b.last === prevMv && (!!b.vc || (bt === 'b' && !!answer)));
         var readCost = paren ? P.parenRead : note ? P.noteRead : vword ? (corr ? P.varReadNum : P.varRead) : 0;
         var cost = (cd.d <= 0.5 ? cd.d / 2 : cd.d) + readCost + numCost(b, c, bt) + signCost(c, cd.san, fi2);
         /** @type {Mv} */ var mv = { san: cd.san, ti: t, how: cd.d === 0 ? 'exact' : 'close', tok: c.t, d: cd.d, odd: paren || c.flag === 'v' || !!b.skipM, skip: !!b.skipM,
