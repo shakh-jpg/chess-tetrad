@@ -27,6 +27,13 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   opened again; the order of moves printed on one line (next entry) needs a new scan of the page.
 
 ### Fixed
+- Scan: texts with clean letters are put together as well as the spoiled ones the rules were made on (SCRUM-37). A
+  variation printed without brackets stays a variation when the game could go on with its next number too; the number of
+  a game is told by the numbers after it when its «№» is lost, so short games no longer run together; two squares beside
+  a full move are a capture that lost its «:»; a diagram with one misread piece no longer breaks the game (the coach is
+  still asked about it). Scans made earlier get this when their review is opened again.
+- Scan: after an update of the site the new model that reads the moves is taken at once; a visitor who had scanned just
+  before the update could stay on the old one.
 - Scan: moves printed on one line could change places in the page text (a letter with a tail made the line look lower),
   and the rest of the game was lost.
 - Scan review: putting a wrong piece right on a diagram no longer fixes the side to move the scan had only guessed; the
