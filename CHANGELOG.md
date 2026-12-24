@@ -62,6 +62,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   now it stays until the coach answers. The refusal to merge survives a reading that found no game there.
 
 ### Changed
+- Scan: a better model reads the moves in the pictures of the pages (our Tesseract model, trained further on made-up
+  lines only). It mistakes fewer letters and piece signs. Pages scanned before keep their text until they are scanned again.
 - Scanned books are read several times faster (E1-7), with the same result. On a computer three pages are read at
   once, each with its own OCR workers (one page on phones, tablets and small computers); results stay in page order.
   Most of the time went not to OCR but to the search for the moves after a diagram: SAN no longer generates all legal
