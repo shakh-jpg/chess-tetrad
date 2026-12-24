@@ -491,12 +491,18 @@ a.btn { text-decoration: none; color: inherit; }
   .brand { margin-right: 12px; }
   #app[data-role="coach"] .secnav-i { white-space: nowrap; }
 }
-@media (min-width: 768px) and (max-width: 1219px) {
-  /* tablet and medium screens: all six coach sections stay on one row below brand and actions */
+@media (min-width: 768px) and (max-width: 999px) {
+  /* an upright tablet: all six coach sections stay on one row below brand and actions */
   #app[data-role="coach"] .top { row-gap: 6px; }
   #app[data-role="coach"] .brand { margin-right: auto; }
   #app[data-role="coach"] .secnav { order: 10; flex: 1 0 100%; flex-wrap: nowrap; }
   #app[data-role="coach"] .secnav-i { padding: 0 14px; }
+}
+@media (min-width: 1000px) and (max-width: 1219px) {
+  /* a tablet on its side, a small laptop window: tighter sections fit beside the brand, even with «←» */
+  #app[data-role="coach"] .top { gap: 8px; }
+  #app[data-role="coach"] .secnav { flex-wrap: nowrap; gap: 2px; }
+  #app[data-role="coach"] .secnav-i { padding: 0 8px; }
 }
 .sec { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .sec-page { overflow: auto; -webkit-overflow-scrolling: touch; }

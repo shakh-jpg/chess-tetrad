@@ -225,7 +225,7 @@ test('tablet coach: six sections stay on one row from 768 px, with and without Â
     members: [{ group_id: 'a', student_id: 's1' }, { group_id: 'a', student_id: 's2' }]
   });
   const errors = await openApp(page);
-  for (const [width, height] of [[768, 1024], [820, 1180], [1024, 768], [1220, 800], [1440, 900]]) {
+  for (const [width, height] of [[768, 1024], [820, 1180], [999, 800], [1000, 800], [1024, 768], [1219, 800], [1220, 800], [1440, 900]]) {
     await page.setViewportSize({ width, height });
     for (const hash of ['#/tetrad', '#/students/g-a']) {
       await page.evaluate((h) => { location.hash = h; }, hash);
@@ -243,6 +243,7 @@ test('tablet coach: six sections stay on one row from 768 px, with and without Â
           ySpread: Math.max(...ys) - Math.min(...ys),
           minH,
           backH,
+          topH: document.querySelector('.top').getBoundingClientRect().height,
           clipped: rects.some((x) => x.clipped),
           overflow: document.documentElement.scrollWidth - w
         };
@@ -251,6 +252,8 @@ test('tablet coach: six sections stay on one row from 768 px, with and without Â
       expect(m.minH, `${width}px ${hash} tab height`).toBeGreaterThanOrEqual(43.5);
       expect(m.backH, `${width}px ${hash} back button height`).toBeGreaterThanOrEqual(43.5);
       expect(m.clipped, `${width}px ${hash} clipped label`).toBe(false);
+      // from 1000 px the sections share the row with the brand: the page under them is not pushed down
+      if (width >= 1000) expect(m.topH, `${width}px ${hash} header height`).toBeLessThanOrEqual(50);
       expect(m.overflow, `${width}px ${hash} horizontal overflow`).toBeLessThanOrEqual(0);
     }
   }
