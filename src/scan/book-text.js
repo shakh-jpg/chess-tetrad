@@ -46,8 +46,9 @@ export var P = {
   doubtWindow: 8, bareVar: 3, minGameNum: 6,
   // variations: readings kept, moves that must read after a move put in, what a diagram met gives,
   // looks at the words not read, places tried for each way to read the first number, what a place
-  // other than the nearest costs, the least a reading with a guessed first number must be worth
-  varBeam: 6, varFar: 1.4, varProbe: 2, varHit: 3, varPasses: 4, varFroms: 4, varPlace: 1.5, varGuess: 1, msPerGame: 8000, debug: false,
+  // other than the nearest costs, the least a reading with a guessed first number must be worth, the
+  // best readings a lost or garbled move is looked for in
+  varBeam: 6, varFar: 1.4, varProbe: 2, varHit: 3, varPasses: 4, varFroms: 4, varPlace: 1.5, varGuess: 1, varFixes: 3, msPerGame: 8000, debug: false,
   // a bare «1.» (no header) cuts a game also in a book with game headers
   bareCut: false
 };
@@ -782,8 +783,8 @@ function varRuns(cls, lo, hi, used, gone) {
  * @typedef {{ toks: number[], lastNum: number, lastDots: boolean, moves: number, or: boolean }} Run
  *   or: printed after «или»: another move instead of the last one read before it
  * @typedef {{ want: string, sides: string[], at: number }} Goal a diagram printed in or right after the run
- * @typedef {{ fen: string, cost: number, moves: Mv[], mn: number, started: boolean, last: number, fixes: number, fixAt: number, hits: number, hitAt: number }} RunState
- *   last: index of the last word read; fixes: moves put in or read from a garbled word; fixAt / hitAt:
+ * @typedef {{ fen: string, from: string, cost: number, moves: Mv[], mn: number, started: boolean, last: number, fixes: number, fixAt: number, hits: number, hitAt: number }} RunState
+ *   fen: '' until worked out from the position before (from); last: index of the last word read; fixes: moves put in or read from a garbled word; fixAt / hitAt:
  *   how many moves there were at the last of them / at the last diagram met
  */
 
@@ -800,7 +801,7 @@ function varRuns(cls, lo, hi, used, gone) {
 function readRun(cls, toks, fen, num, o) {
   var ws = toks.filter(function (t) { return cls[t].kind === 'move' || cls[t].kind === 'junk'; });
   /** @type {RunState[]} */
-  var st = [{ fen: fen, cost: 0, moves: [], mn: num, started: false, last: -1, fixes: 0, fixAt: 0, hits: 0, hitAt: 0 }];
+  var st = [{ fen: fen, from: '', cost: 0, moves: [], mn: num, started: false, last: -1, fixes: 0, fixAt: 0, hits: 0, hitAt: 0 }];
   /** @param {RunState} a @param {RunState} b */
   function cheaper(a, b) { return (a.cost - a.moves.length) - (b.cost - b.moves.length); }
   /** @param {RunState} s */
@@ -812,8 +813,7 @@ function readRun(cls, toks, fen, num, o) {
   }
   /** @param {RunState} s @param {number} k @param {{ san: string, d: number }} cd @param {string} how @param {number} cost @param {{ san: string, d: number }[]} cands @returns {RunState|null} */
   function step(s, k, cd, how, cost, cands) {
-    var fi = play(s.fen, cd.san), c = k >= 0 ? cls[ws[k]] : null, mover = s.fen.split(' ')[1];
-    if (!fi) return null;
+    var c = k >= 0 ? cls[ws[k]] : null, mover = s.fen.split(' ')[1];
     var mn = s.mn || (c && c.num && c.dots === (mover === 'b') ? c.num : 0);
     if (mn && mover === 'b') mn++;
     /** @type {Mv} */ var m = { san: cd.san, ti: c ? ws[k] : -1, how: how, tok: c ? c.t : undefined, d: cd.d };
@@ -822,11 +822,16 @@ function readRun(cls, toks, fen, num, o) {
       if (cands.length > 1) m.alts = cands.filter(function (x) { return x !== cd; }).map(function (x) { return x.san; });
     }
     var fix = how === 'sub' || how === 'ins', n = s.moves.length + 1;
-    var r = { fen: fi, cost: s.cost + cost, moves: s.moves.concat([m]), mn: mn, started: true, last: k >= 0 ? k : s.last, fixes: s.fixes + (fix ? 1 : 0), fixAt: fix ? n : s.fixAt, hits: s.hits, hitAt: s.hitAt };
+    var r = { fen: '', from: s.fen, cost: s.cost + cost, moves: s.moves.concat([m]), mn: mn, started: true, last: k >= 0 ? k : s.last, fixes: s.fixes + (fix ? 1 : 0), fixAt: fix ? n : s.fixAt, hits: s.hits, hitAt: s.hitAt };
     var from = k >= 0 ? ws[k] : -1, till = k >= 0 && k + 2 < ws.length ? ws[k + 2] : Infinity;
-    if (from >= 0 && o.goals.some(function (g) { return g.at > from && g.at < till && g.want === placement(fi) && g.sides.indexOf(fi.split(' ')[1]) >= 0; })) { r.hits++; r.hitAt = n; r.cost -= P.varHit; }
+    var shown = from < 0 ? [] : o.goals.filter(function (g) { return g.at > from && g.at < till; });
+    // the position is worked out only when it is needed: most readings fall out of the beam
+    if ((fix || shown.length) && !placed(r)) return null;
+    if (shown.some(function (g) { return g.want === placement(r.fen) && g.sides.indexOf(r.fen.split(' ')[1]) >= 0; })) { r.hits++; r.hitAt = n; r.cost -= P.varHit; }
     return r;
   }
+  /** The position of a reading (false: its last move is not legal). @param {RunState} s */
+  function placed(s) { if (!s.fen) s.fen = play(s.from, s.moves[s.moves.length - 1].san) || ''; return !!s.fen; }
   /** How many words from k on read one after another (at most `most`). @param {string} f @param {number} k @param {number} most */
   function readsOn(f, k, most) {
     for (var n = 0; n < most && k + n < ws.length; n++) {
@@ -840,7 +845,7 @@ function readRun(cls, toks, fen, num, o) {
     var c = cls[ws[k]];
     /** @type {RunState[]} */ var nx = [];
     /** @param {RunState|null} s */ var push = function (s) { if (s) nx.push(s); };
-    st.forEach(function (s) {
+    st.forEach(function (s, si) {
       if (s.started) nx.push(Object.assign({}, s, { cost: s.cost + 0.3 }));
       if (c.kind !== 'move') return;
       var mover = s.fen.split(' ')[1], have = havePly(s), off = c.num && have >= 0 ? plyOf(c.num, c.dots) - have : 0;
@@ -853,8 +858,9 @@ function readRun(cls, toks, fen, num, o) {
         if (!s.started && cd.d > 0.5) return;
         push(step(s, k, cd, cd.d === 0 ? 'exact' : 'close', (cd.d === 0 ? 0 : cd.d <= 0.5 ? 0.25 : P.varFar) + nc, cands));
       });
-      // one ply is missing before this word
-      if (!o.strict || !s.started || s.fixes > s.moves.length / 6 || (off ? off !== 1 : cands.length && cands[0].d <= 0.5)) return;
+      // one ply is missing before this word (a slow search: only for the best readings; a number that
+      // agrees with the line says that nothing is missing)
+      if (!o.strict || !s.started || si >= P.varFixes || s.fixes > s.moves.length / 6 || (off ? off !== 1 : c.num || (cands.length && cands[0].d <= 0.5))) return;
       var prev = k > 0 && s.last === k - 2 ? cls[ws[k - 1]] : null;
       if (prev) {
         // (candidates reads near squares only past distance 1)
@@ -862,7 +868,7 @@ function readRun(cls, toks, fen, num, o) {
           var b = step(s, k - 1, cd, 'sub', 0.7 + cd.d, []);
           if (b && readsOn(b.fen, k, 1)) { var w = candidates(b.fen, c.vars, 0.5); push(step(b, k, w[0], w[0].d === 0 ? 'exact' : 'close', w[0].d / 2, w)); }
         });
-      } else if (s.last === k - 1) {
+      } else if (s.last === k - 1 && k + 1 < ws.length && cls[ws[k + 1]].kind === 'move') {
         var best = 0, only = /** @type {any} */ (null);
         lostPlies(s.fen, c, null, 1, 0.5, Infinity, '').forEach(function (x) {
           var n = readsOn(x.fen, k, 6);
@@ -878,7 +884,12 @@ function readRun(cls, toks, fen, num, o) {
     nx.sort(cheaper);
     // the same position read in several ways: the cheapest stays
     /** @type {Object<string, boolean>} */ var seen = {};
-    st = nx.filter(function (s) { var id = s.fen + '|' + s.mn + '|' + (s.last === k); if (seen[id]) return false; seen[id] = true; return true; }).slice(0, P.varBeam);
+    st = [];
+    for (var ni = 0; ni < nx.length && st.length < P.varBeam; ni++) {
+      if (!placed(nx[ni])) continue;
+      var id = nx[ni].fen + '|' + nx[ni].mn + '|' + (nx[ni].last === k);
+      if (!seen[id]) { seen[id] = true; st.push(nx[ni]); }
+    }
     if (!st.some(function (s) { return s.started; })) return null;
   }
   var best = st.filter(function (s) { return s.started; }).sort(cheaper)[0];
@@ -918,13 +929,14 @@ function varSure(m) { return m.how !== 'sub' && m.how !== 'ins' && alone(m); }
 function addVariations(cls, roots, lo, hi, used) {
   var added = 0;
   /** @type {Object<number, boolean>} */ var gone = {};
+  /** @type {Map<string, any>} the readings of the passes before: the same words from the same position */ var seen = new Map();
   for (var pass = 0; pass < P.varPasses; pass++) {
-    var n = variationPass(cls, roots, lo, hi, used, gone, true, pass > 0);
+    var n = variationPass(cls, roots, lo, hi, used, gone, seen, true, pass > 0);
     added += n;
     if (!n) break;
   }
-  var free = variationPass(cls, roots, lo, hi, used, gone, false, true);
-  if (free) added += variationPass(cls, roots, lo, hi, used, gone, true, true);
+  var free = variationPass(cls, roots, lo, hi, used, gone, seen, false, true);
+  if (free) added += variationPass(cls, roots, lo, hi, used, gone, seen, true, true);
   return added + free;
 }
 
@@ -936,9 +948,9 @@ function addVariations(cls, roots, lo, hi, used) {
 
 /**
  * @param {Tok[]} cls @param {TNode[]} roots @param {number} lo @param {number} hi @param {Object<number, boolean>} used
- * @param {Object<number, boolean>} gone @param {boolean} strict @param {boolean} again a later look: what it finds is not sure by itself
+ * @param {Object<number, boolean>} gone @param {Map<string, any>} seen @param {boolean} strict @param {boolean} again a later look: what it finds is not sure by itself
  */
-function variationPass(cls, roots, lo, hi, used, gone, strict, again) {
+function variationPass(cls, roots, lo, hi, used, gone, seen, strict, again) {
   var added = 0;
   varRuns(cls, lo, hi, used, gone).forEach(function (run) {
     var words = run.toks.filter(function (t) { return cls[t].kind === 'move' || cls[t].kind === 'junk'; });
@@ -981,8 +993,12 @@ function variationPass(cls, roots, lo, hi, used, gone, strict, again) {
     /** @param {Way} w */
     var tryWay = function (w) {
       var toks = w.first === start ? run.toks : run.toks.filter(function (t) { return t >= w.first; });
+      // the most a reading from here can give: every word read exactly, every diagram met
+      var most = 2 * toks.filter(function (t) { return cls[t].kind === 'move'; }).length - w.cost + P.varHit * (near.goals.length + (near.before.length ? 1 : 0));
       w.from.forEach(function (n, i) {
-        var r = readRun(cls, toks, n.fen, w.num, { strict: strict, goals: near.goals });
+        if (best && most - (i ? P.varPlace : 0) <= best.score) return;
+        var key = n.fen + '|' + w.num + '|' + strict + '|' + toks.join(','), r = seen.get(key);
+        if (r === undefined) { r = readRun(cls, toks, n.fen, w.num, { strict: strict, goals: near.goals }); seen.set(key, r); }
         if (!r || r.moves.length < w.least) return;
         var at = near.before.some(function (g) { return g.want === placement(n.fen) && g.sides.indexOf(n.fen.split(' ')[1]) >= 0; });
         var score = r.score - w.cost + (at ? P.varHit : 0) - (i ? P.varPlace : 0);
