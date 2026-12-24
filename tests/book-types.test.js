@@ -2,7 +2,7 @@
 // book prints its main line, and the reading follows it. No text of real books here.
 import { describe, it, expect } from 'vitest';
 import { Chess } from '../src/core/chess.js';
-import { readBookGames, P } from '../src/scan/book-text.js';
+import { readBookGames, splitBook, P } from '../src/scan/book-text.js';
 import { bookType, tidyText, longForm, pawnFiles } from '../src/scan/book-type.js';
 import { markedPage } from '../src/scan/page-text.js';
 import { makeTypeBook, scoreType } from './synth-book.js';
@@ -10,9 +10,9 @@ import { makeTypeBook, scoreType } from './synth-book.js';
 P.msPerGame = 60000; // the readings here are not cut short by a slow machine
 
 /** Reads `n` invented books of a type from seed `from` and adds up the scores. */
-function run(type, from, n) {
+function run(type, from, n, opts) {
   const sum = {};
-  for (let i = from; i < from + n; i++) { const b = makeTypeBook(i, type, { noise: 1 }), s = scoreType(b, readBookGames(b.pages, b.diagrams)); for (const k in s) if (typeof s[k] === 'number') sum[k] = (sum[k] || 0) + s[k]; }
+  for (let i = from; i < from + n; i++) { const b = makeTypeBook(i, type, Object.assign({ noise: 1 }, opts)), s = scoreType(b, readBookGames(b.pages, b.diagrams)); for (const k in s) if (typeof s[k] === 'number') sum[k] = (sum[k] || 0) + s[k]; }
   return sum;
 }
 /** The main line of a reading, as SAN without check signs. */
@@ -137,6 +137,62 @@ describe('what the types need, one by one', () => {
     expect(main(x)).toEqual(sans(g));
     x.lines.forEach(() => { const vs = x.vars; if (vs) expect(x.doubt.length).toBeGreaterThan(0); });
   });
+  it('a variation in regular type without brackets goes on with its own numbers, the main line stays', () => {
+    // «… 7. X Y ⓥ 7... Z 8. … … 9. …»: 8. could follow Y or Z; the words stand after Z
+    [3, 11, 21].forEach((seed) => {
+      const g = game(seed, 14), c = new Chess(g[12].fen), alts = c.moves({ verbose: true }).filter((m) => m.san !== g[13].san);
+      const v = alts.map((m) => { const x = new Chess(g[12].fen); x.move(m.san); return [Object.assign({}, m, { fen: x.fen() })].concat(game(seed + 1, 9, x.fen())); })
+        // (the variation's words are legal after the main line's move too)
+        .find((line) => { const x = new Chess(g[13].fen); return line.length === 10 && line.slice(1).every((m) => x.move(m.san)); });
+      if (!v) return;
+      const text = 'ⓜ ' + numbered(g, short) + ' ⓥ 7... ' + short(v[0]) + ' ' + numbered(v.slice(1), short, 14);
+      const r = readBookGames([{ page: 0, text }], []);
+      expect(r).toHaveLength(1);
+      expect(main(r[0])).toEqual(sans(g));
+      expect(r[0].vars).toBe(v.length);
+    });
+  });
+  it('a game number without its «№» is told by the numbers after it; with its «1.» lost too', () => {
+    const f = { bold: false, long: true, contrast: true, letters: true };
+    ['41. 1. c2—c4 c7—c5 2. b2—b3', '♔ 41. (1. c2—c4 c7—c5 2. b2—b3', '41. Иванов − ⓥ 1. c2—c4 c7—c5 2. b2—b3', '41. ⓥ c2—c4 c7—c5 2. b2—b3'].forEach((t) => expect(tidyText(t, f).replace(/[ⓥ♔−(]|Иванов/g, ' ').replace(/\s+/g, ' ').trim()).toBe('№ 1. c2-c4 c7-c5 2. b2-b3'));
+    // a figurine read as a digit, a variation inside brackets, the numbers of one game going on
+    ['31. 1.a4 Кg4 32. b3', '(1... g5 2. a4 a5 3. e3 d6) 2. f3 g6', '21. e4 Кf6 22. e3 d6', '2. d4 d5 3. e4 e5 2. c4'].forEach((t) => expect(tidyText(t, f)).not.toContain('№'));
+    const a = game(21, 24), b = game(33, 24), c = game(8, 24);
+    const gs = readBookGames([{ page: 0, text: 'ⓥ № 7. ' + numbered(a, long) + ' ⓥ 8. ' + numbered(b, long) + ' ⓥ 9. ' + numbered(c, long).replace('1. ', '') }], []);
+    expect(gs.map(main)).toEqual([sans(a), sans(b)].concat(/^[КKN]?[a-h][12]/.test(long(c[0])) ? [sans(c)] : []));
+  });
+  it('two squares beside a full move are one capture that lost its sign; a check with its answer is not', () => {
+    const f = { bold: false, long: true, contrast: true, letters: true };
+    expect(tidyText('6. a2—a3 Сb5 e2 7. Фd1:e2', f)).toBe('6. a2-a3 Сb5:e2 7. Фd1:e2');
+    expect(tidyText('19. Фh2 c7+ Лc8:c7', f)).toBe('19. Фh2:c7+ Лc8:c7');
+    expect(tidyText('7. Кc2:b4 ⓥ a5 b4 8. Сg2—f3', f)).toContain('a5:b4');
+    // no piece goes so; no full move beside it; one move less than the numbers say
+    expect(tidyText('6. a2—a3 Сb5 b2 7. Фd1:e2', f)).toContain('Сb5 b2');
+    expect(tidyText('6. Кf3 e5 7. d4', f)).toBe('6. Кf3 e5 7. d4');
+    expect(tidyText('5. Фa4+ b5 6. Ф:b5', f)).toBe('5. Фa4+ b5 6. Ф:b5');
+  });
+  it('a king move glued to the move before it is a word of its own', () => {
+    expect(splitBook('7. Ф:b5+Крc6:c7')).toEqual(['7.', 'Ф:b5+', 'Крc6:c7']);
+  });
+  it('a diagram with one piece misread does not break the game: moves put in on the way stay', () => {
+    const g = game(12, 30), at = 17, p = g[at].fen.split(' '), i = p[0].search(/[nbrq]/), wrong = p[0].slice(0, i) + (p[0][i] === 'q' ? 'r' : 'q') + p[0].slice(i + 1);
+    const d = { id: '0:0', page: 0, index: 0, fen: [wrong].concat(p.slice(1)).join(' '), side: p[1], sideKnown: false, valid: true, status: 'new', task: false };
+    // the move before the last one before the diagram is lost
+    const text = 'ⓜ ' + numbered(g.slice(0, at - 1), short) + ' ' + ((at + 1) / 2) + '. ' + short(g[at - 1]).replace(/.*/, '') + ' ⓓ0 ⓜ ' + ((at + 1) / 2) + '... ' + short(g[at]) + ' ' + numbered(g.slice(at + 1), short, at + 1);
+    const r = readBookGames([{ page: 0, text }], [d]);
+    expect(r).toHaveLength(1);
+    expect(r[0].lines).toHaveLength(1);
+    expect(r[0].found).toBe(0); // the coach is asked about it
+    expect(main(r[0]).slice(at)).toEqual(sans(g).slice(at));
+  });
+  it('a better text model («clean» letters, lost signs) reads at least as well', () => {
+    [['soviet', 0.75, 0.7], ['mini', 0.75, 0.7], ['modern', 0.6, 0.6]].forEach(([type, m, v]) => {
+      const s = run(type, 31, 2, { reader: 'clean' });
+      expect(s.mainOk / s.main).toBeGreaterThan(m);
+      expect(s.varOk / s.vars).toBeGreaterThan(v);
+      expect(s.wrongName).toBeLessThanOrEqual(1);
+    });
+  }, 60000);
   it('stretches printed on one line keep their order though their boxes differ in height', () => {
     const spans = [{ x0: 10, y0: 100, x1: 80, y1: 130 }, { x0: 100, y0: 96, x1: 180, y1: 126 }, { x0: 10, y0: 150, x1: 80, y1: 176 }];
     expect(markedPage(['a', 'b', 'c'], spans, [], [], [{ x0: 0, x1: 200, y0: 0, y1: 300 }])).toBe('a b c');

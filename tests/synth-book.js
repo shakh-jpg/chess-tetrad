@@ -305,6 +305,23 @@ function damage(r, t, noise, long) {
 }
 
 /**
+ * The damage of a text model that reads letters well («reader: 'clean'»): no stray figurines, but signs
+ * are lost: the «:» of a capture, the «№» of a game; one figurine is taken for another.
+ */
+function lightDamage(r, t, noise, long) {
+  if (!noise) return t;
+  const p = (x) => r() < x * noise;
+  if (p(0.008)) return '';
+  let s = t;
+  if (long && p(0.3)) s = s.replace(':', pick(r, [' ', ' ', ': ', ' :']));
+  if (long && p(0.12)) s = s.replace('—', '— ');
+  if (p(0.02)) s = s.replace(/^[♕♖♗♘]/, pick(r, ['♖', '♗']));
+  if (p(0.01)) s = s.replace(/c/, 'e');
+  if (p(0.08)) s += pick(r, ['!', '?', '!?', '??', '!!']);
+  return s;
+}
+
+/**
  * A book of one type, spoiled as the OCR spoils it; the text goes in lines, each with the type mark
  * the bold check gives (in a book without bold type: regular, now and then bold by mistake).
  *   soviet   main line in full Russian notation (e2—e4, Кg1—f3), comments in short notation, headers, few diagrams
@@ -314,10 +331,11 @@ function damage(r, t, noise, long) {
  *   endings  diagrams, each followed by moves numbered from «1.» in its position
  *   modern   figurines, the main line bold, «cd» for a pawn capture, words lost
  *   theory   no games at all: prose with single moves and short examples of openings
+ * opts.reader 'clean': the damage of a better text model (lightDamage) instead of the first one's.
  * Returns { pages, diagrams, games: [{ startFen, main, diagrams }], main: Set, vars: Set } (keys «placement side|san»).
  */
 export function makeTypeBook(seed, type, opts = {}) {
-  const r = rng(seed * 7 + 3), o = Object.assign({ noise: 1, games: type === 'mini' ? 9 : type === 'endings' ? 8 : 3, varRate: 0.15 }, opts), noise = o.noise;
+  const r = rng(seed * 7 + 3), o = Object.assign({ noise: 1, games: type === 'mini' ? 9 : type === 'endings' ? 8 : 3, varRate: 0.15 }, opts), noise = o.noise, clean = o.reader === 'clean', spoilt = clean ? lightDamage : damage;
   const bold = type === 'modern' || (type === 'endings' && r() < 0.5), long = type === 'soviet' || type === 'mini' || type === 'columns';
   const short = type === 'modern' || type === 'endings' ? 'fig-ru' : 'ru', files = type === 'modern' || type === 'plain' || long;
   const lines = [], diagrams = [], book = { games: [], main: new Set(), vars: new Set(), names: new Set() };
@@ -339,7 +357,7 @@ export function makeTypeBook(seed, type, opts = {}) {
     vs.forEach((san, k) => {
       const white = fens[k].split(' ')[1] === 'w', n = +fens[k].split(' ')[5];
       if (white || !k) put(number(n, white), 'v');
-      put(damage(r, printed(r, fens[k], san, short, files), noise, false), 'v');
+      put(spoilt(r, printed(r, fens[k], san, short, files), noise, false), 'v');
       book.vars.add(key(fens[k], san)); book.names.add(numKey(fens[k], san));
     });
     if (brackets && !(noise && r() < 0.06 * noise)) put(')', 'v'); else prose(1, 'v');
@@ -353,7 +371,7 @@ export function makeTypeBook(seed, type, opts = {}) {
       const fen = c.fen(), white = c.turn() === 'w', n = +fen.split(' ')[5];
       if (white || fresh) { if (type === 'columns') flush(); put(number(n, white), 'm'); }
       fresh = false;
-      put(damage(r, printed(r, fen, san, long ? 'ru-long' : short, files && !long), noise, long), 'm');
+      put(spoilt(r, printed(r, fen, san, long ? 'ru-long' : short, files && !long), noise, long), 'm');
       book.main.add(key(fen, san)); book.names.add(numKey(fen, san)); c.move(san);
       if (at.has(i)) { const d = diagram(c.fen()); g.diagrams.push(d.id); fresh = true; }
       if (r() < o.varRate) { variation(fen, san, type === 'plain' || type === 'endings' || (type === 'mini' && r() < 0.6)); fresh = true; }
@@ -376,7 +394,7 @@ export function makeTypeBook(seed, type, opts = {}) {
       game(fen, l.sans, [d.id]); prose(3, 'v'); flush();
       continue;
     }
-    if (type === 'mini') { let l; do l = randomLine(r, START, 13 + Math.floor(r() * 14)); while (l.sans.length < 12); flush(); if (r() < 0.8) put('N ' + (20 + g) + '.', 'v'); game(START, l.sans, []); if (r() < 0.6) put('×.', 'v'); prose(2, 'v'); flush(); continue; }
+    if (type === 'mini') { let l; do l = randomLine(r, START, 13 + Math.floor(r() * 14)); while (l.sans.length < 12); flush(); if (r() < 0.8) put((clean && r() < 0.7 ? pick(r, ['', '', '♔ ', '± ']) : 'N ') + (20 + g) + '.', 'v'); game(START, l.sans, []); if (r() < 0.6) put('×.', 'v'); prose(2, 'v'); flush(); continue; }
     let l; do l = randomLine(r, START, 40 + Math.floor(r() * 40)); while (l.sans.length < 36);
     if (r() < 0.8) { flush(); lines.push({ flag: '', text: HEAD }); }
     game(START, l.sans, []);
