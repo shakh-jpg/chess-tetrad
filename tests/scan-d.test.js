@@ -50,6 +50,13 @@ describe('editing a recognized board', () => {
     expect(r.edited).toBeUndefined();
     expect(r.fen.split(' ')[1]).toBe('b');
   });
+  it('a piece put right leaves a guessed side a guess; the side the coach sets is known', () => {
+    const r = { id: 'x', page: 0, index: 0, fen: '4k3/8/8/8/8/8/4N3/4K3 w - - 0 1', side: 'w', sideKnown: false, task: false, valid: true, low: [] };
+    editResult(r, { ...cellsOf(r), e2: 'wR' }, 'w', false);
+    expect(r.sideKnown).toBe(false);
+    editResult(r, cellsOf(r), 'b', false);
+    expect(r.sideKnown).toBe(true);
+  });
   it('castling rights follow the king and rooks', () => {
     const r = ok();
     editResult(r, { e1: 'wK', h1: 'wR', e8: 'bK' }, 'w', false);

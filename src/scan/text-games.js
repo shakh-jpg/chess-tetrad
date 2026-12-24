@@ -4,6 +4,7 @@
 //   r.tg     id of the text game the diagram is in; '' = its page text was read, no game;
 //            undefined = no text for its page (the diagram links of scan/games.js are the fallback)
 //   r.tgame  the reading (BookGame, without debug data), on the game's first diagram only
+// A game no diagram stands in has no r to be put on: looseGames() lists them for the review screen.
 //   r.game   the coach's answer: the game's id = accepted («Объединить»), 'no' = refused
 // The reading goes segment by segment (a segment of the text between game boundaries); a segment
 // whose words, diagrams and the coach's decisions did not change is not read again (state.tcache).
@@ -72,8 +73,46 @@ export function applyTextGames(results, games, textPages) {
     var refused = m.some(function (r) { return r.game === 'no'; });
     m.forEach(function (r) { if (accepted) r.game = g.id; else if (!refused) delete r.game; });
   });
+  games.forEach(function (g) { if (g.members.length === 1) positionMoves(byId[g.members[0]], g); });
   // a consent to a game that is gone means nothing now; a refusal stays with its diagrams
   results.forEach(function (r) { if (r.game && r.game !== 'no' && r.game !== r.tg) delete r.game; });
+}
+
+/**
+ * A position printed with its moves (an ending, an exercise with its solution) stays a record of
+ * its own; the reading of the whole text gives it more moves, and the variations.
+ * The coach's own answers (confirmed, «Без ходов») are not touched.
+ * @param {any} r @param {any} g BookGame of this diagram alone
+ */
+function positionMoves(r, g) {
+  if (!r || g.start !== 'diagram' || g.lines.length !== 1 || r.status === 'confirmed' || r.noMoves) return;
+  var ln = g.lines[0], had = r.movesList || [];
+  if (ln.fen.split(' ').slice(0, 2).join(' ') !== String(r.fen).split(' ').slice(0, 2).join(' ')) return;
+  /** @type {Object<string, boolean>} */ var doubt = {};
+  g.doubt.forEach(function (/** @type {any} */ d) { doubt[d.path.join(' ')] = true; });
+  var c = new Chess(ln.fen), path = /** @type {string[]} */ ([]), list = [];
+  mainOf(ln.text).some(function (san) { var m = c.move(san, { sloppy: true }); if (!m) return true; path.push(m.san); list.push({ san: m.san, sure: !doubt[path.join(' ')] }); return false; });
+  if (list.length < had.length || !list.length) return;
+  r.moves = ln.text; r.movesList = list; r.movesDoubt = g.doubt.map(function (/** @type {any} */ d) { return d.path; });
+}
+/** The main-line moves of a movetext. @param {string} text @returns {string[]} */
+function mainOf(text) {
+  var depth = 0, out = /** @type {string[]} */ ([]);
+  text.replace(/\{[^}]*\}/g, ' ').replace(/([()])/g, ' $1 ').split(/\s+/).forEach(function (t) {
+    if (t === '(') depth++; else if (t === ')') depth--;
+    else if (!depth && /^[KQRBNO a-h]/.test(t)) out.push(t);
+  });
+  return out;
+}
+
+/**
+ * The games read from the text alone: no diagram of the scan stands in them. n: its number among
+ * such games that begin on the page (the record's id in the book).
+ * @param {any[]} games @returns {{ page: number, n: number, text: any }[]}
+ */
+export function looseGames(games) {
+  /** @type {Object<number, number>} */ var seen = {};
+  return games.filter(function (g) { return !g.members.length && g.lines.length; }).map(function (g) { var p = g.pages[0]; seen[p] = (seen[p] || 0) + 1; return { page: p, n: seen[p], text: g }; });
 }
 
 /** Was the page text of any diagram read text first? @param {any[]} results */

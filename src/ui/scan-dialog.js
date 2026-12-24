@@ -55,7 +55,7 @@ export function createScanDialog(ctx) {
         '<p class="hint-note">В книге ' + countLabel(source.pages, 'страница', 'страницы', 'страниц') + '. Страницы обрабатываются прямо на этом устройстве; файл никуда не отправляется. ' +
         'Вместе с диаграммами читается текст: номера диаграмм и ходы партий (в первый раз загрузится около 11 МБ). Можно остановить и потом продолжить с того же места.</p>' +
         (done ? '<p class="status warn">Уже обработано: ' + countLabel(done, 'страница', 'страницы', 'страниц') + ', найдено: ' + state.results.length + '.' +
-          (state.results.length ? ' <button class="btn" id="sc-review">Проверить найденное</button>' : '') + '</p>' : '') +
+          (somethingFound() ? ' <button class="btn" id="sc-review">Проверить найденное</button>' : '') + '</p>' : '') +
         (noText.length ? '<p class="status warn" id="sc-notext">Текст не прочитан: ' + countLabel(noText.length, 'страница', 'страницы', 'страниц') + ' (' + pagesShort(noText) + '), поэтому ходов партий там нет. ' + textButton() + '</p>' : '') +
         '<div class="row2 sc-range"><label class="fld">С страницы<input id="sc-from" type="number" min="1" max="' + source.pages + '" value="1"></label>' +
         '<label class="fld">По страницу<input id="sc-to" type="number" min="1" max="' + source.pages + '" value="' + source.pages + '"></label></div>' +
@@ -146,7 +146,7 @@ export function createScanDialog(ctx) {
           (fail ? ' — ' + esc(textFailReason(fail)) : '') + '. Диаграммы сохранены, ходов партий там пока нет. ' +
           (fail && typeof navigator !== 'undefined' && navigator.onLine === false ? 'Когда появится интернет, нажмите ' : 'Можно нажать ') + textButton() + '</p>' : '') +
         '<div class="modal-act"><button class="btn" id="sc-more">Другие страницы</button>' +
-        (state.results.length ? '<button class="btn primary" id="sc-review">Проверить найденное</button>' : '') +
+        (somethingFound() ? '<button class="btn primary" id="sc-review">Проверить найденное</button>' : '') +
         '<button class="btn" data-close>Закрыть</button></div>';
       body.querySelector('[data-close]').addEventListener('click', m.close);
       body.querySelector('#sc-more').addEventListener('click', renderSetup);
@@ -155,6 +155,8 @@ export function createScanDialog(ctx) {
       var again = body.querySelector('#sc-retry');
       if (again) again.addEventListener('click', function () { runRange(failed[0].page, failed[failed.length - 1].page, failed.every(function (x) { return state.done.indexOf(x.page) >= 0; })); });
     }
+    // diagrams, or pages with their text read: there may be games printed without a diagram
+    function somethingFound() { return state.results.length > 0 || state.done.length > noText.length; }
     function bindReview() {
       var rv = body.querySelector('#sc-review');
       if (rv) rv.addEventListener('click', function () { if (ctx.onResults) ctx.onResults(state, file, m); else toast('Найдено: ' + state.results.length); });

@@ -47,10 +47,35 @@ export function scanItemsFrom(results, source, fp) {
       section: 'Стр. ' + (r.page + 1), srcPage: r.page + 1, num: r.index + 1,
       source: source + ', стр. ' + (r.page + 1) + (r.number ? ', диаграмма ' + r.number : '')
     };
+    var md = /** @type {any} */ (r).movesDoubt;
+    if (r.moves && md && md.length && r.status !== 'confirmed') /** @type {any} */ (it).doubt = md.map(function (/** @type {string[]} */ path) { return { line: -1, path: path }; });
     if (fp) /** @type {any} */ (it).fp = fp;
     return it;
   });
 }
+
+/**
+ * The records of games printed without a diagram (scan/text-games.js looseGames): moves only.
+ * @param {{ page: number, n: number, text: any }[]} loose @param {string} source @param {string} [fp]
+ */
+export function looseItems(loose, source, fp) {
+  return loose.map(function (x) {
+    var tg = x.text, l0 = tg.lines[0], where = 'стр. ' + (x.page + 1), who = tagsLabel(tg.tags), title = looseTitle(x) + ' · не проверено';
+    /** @type {any} */ var it = {
+      id: 'scan-text-' + x.page + '-' + x.n, type: 'game', title: title, autoTitle: title, startFen: l0.fen, text: l0.text, autoText: l0.text,
+      plies: tg.main, result: '', err: null, warn: 0, keys: [],
+      doubt: tg.doubt.filter(function (/** @type {any} */ d) { return d.line === 0; }).map(function (/** @type {any} */ d) { return { line: -1, path: d.path }; }),
+      note: 'Распознано автоматически, не проверено. Партия прочитана из текста книги, диаграмм в ней нет: сверить ходы было не с чем.' +
+        (tg.unsure ? ' Ходов под вопросом: ' + tg.unsure + ' (отмечены «?»).' : ''),
+      unchecked: true, section: 'Стр. ' + (x.page + 1), srcPage: x.page + 1, num: 100 + x.n, source: source + ', ' + where
+    };
+    var hd = who ? headersOf(tg.tags) : null; if (hd) it.headers = hd;
+    if (fp) it.fp = fp;
+    return it;
+  });
+}
+/** @param {{ page: number, n: number, text: any }} x */
+export function looseTitle(x) { var who = tagsLabel(x.text.tags); return (who ? who + ' · ' : 'Партия ' + x.n + ', ') + 'стр. ' + (x.page + 1); }
 
 /** @param {{ page: number, index: number }} r */
 export function puzzleIdOf(r) { return 'scan-' + r.page + '-' + r.index; }

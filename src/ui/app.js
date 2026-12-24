@@ -27,7 +27,7 @@ import { processScanPage, readScanPageText, onScanResults, setScanResultsHandler
 import { openScanReview } from './scan-review.js';
 import { saveJob, getImages, getPageText, getPageLayer, getLinksText, putLinksText } from '../scan/scan-store.js';
 import { openScanSource } from '../scan/source.js';
-import { scanBookName, scanUpdate, mergeScanItems, puzzleIdOf } from '../scan/to-items.js';
+import { scanBookName, scanUpdate, looseItems, mergeScanItems, puzzleIdOf } from '../scan/to-items.js';
 import { keyCount, keyPage, keyLabel, keyBarHTML, clampKey, lineOf, lineSource, storeLineText, keyAt, lineKeys, keyNode } from './key-positions.js';
 import { pathNode } from '../core/key-lines.js';
 import { ensureBook } from './record.js';
@@ -106,15 +106,15 @@ import { savePageImages } from '../pdf-import/page-images.js';
   }
   // marks of the key positions on the move list (node id -> mark)
   function keyMarks() {
-    if (!keyCount(S.item)) return null;
-    var out = {}, n = S.item.keys.length;
-    lineKeys(S.item, S.keyLine).forEach(function (x) {
+    var n = keyCount(S.item), out = {};
+    if (!n && !(S.item && S.item.doubt && S.item.doubt.length)) return null;
+    if (n) lineKeys(S.item, S.keyLine).forEach(function (x) {
       var node = keyNode(S.root, S.item, x.k), key = S.item.keys[x.k];
       out[node.id] = { k: x.k, label: (x.k + 1) + ' · стр. ' + key.page, title: 'Позиция ' + (x.k + 1) + ' из ' + n + ' (диаграмма в книге, стр. ' + key.page + ')' };
     });
     // moves read from the book text that need checking (scan/book-text.js): «под вопросом»
     (S.item.doubt || []).forEach(function (d) {
-      if (d.line !== S.keyLine) return;
+      if (d.line !== (n ? S.keyLine : -1)) return;
       var node = pathNode(S.root, d.path);
       if (node && !out[node.id]) out[node.id] = { doubt: true };
     });
@@ -655,6 +655,14 @@ import { savePageImages } from '../pdf-import/page-images.js';
         up.items.forEach(function (it) { (it.keys || [{ page: it.srcPage }]).forEach(function (k) { if (pg.indexOf(k.page) < 0) pg.push(k.page); }); });
         if (pg.length) savePageImages(file, pg, null, fp).catch(function () {});
         return { added: res.added, updated: res.updated, removed: res.removed, name: name };
+      },
+      // games printed without a diagram: records with moves only
+      addGames: function (games) {
+        var r = ensureBook(S.books, name, function () { return uid('b'); }, Date.now()), items = looseItems(games, name, fp), res = mergeScanItems(r.book, items, []);
+        Store.put(JSON.parse(JSON.stringify(r.book)));
+        touched = r.book;
+        savePageImages(file, items.map(function (it) { return it.srcPage; }).filter(function (p, i, a) { return a.indexOf(p) === i; }), null, fp).catch(function () {});
+        return { added: res.added, updated: res.updated, name: name };
       },
       learn: function (boardUrl, cells) { return learnBoard(prof, boardUrl, cells); },
       again: function (result, boardUrl) { return recognizeAgain(result, boardUrl, prof); },

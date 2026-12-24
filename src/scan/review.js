@@ -54,7 +54,9 @@ export function editResult(r, cells, side, task) {
   var before = cellsOf(r);
   var changed = Object.keys(Object.assign({}, before, cells)).filter(function (sq) { return before[sq] !== cells[sq]; });
   r.fen = mapToFen(cells, side, castlingFrom(cells));
-  r.side = side; r.sideKnown = true; r.task = !!task;
+  // a piece put right does not tell whose move it is: a side the scan only guessed stays a guess until the coach changes it
+  r.sideKnown = r.sideKnown !== false || side !== r.side;
+  r.side = side; r.task = !!task;
   r.problems = positionProblems(cells, side); r.valid = !r.problems.length;
   r.low = (r.low || []).filter(function (sq) { return changed.indexOf(sq) < 0; });
   if (changed.length) { r.edited = true; r.learned = false; }

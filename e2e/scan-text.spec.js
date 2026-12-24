@@ -129,6 +129,40 @@ test('a scan reads the moves after the diagram without any click', async ({ page
   expect(errors).toEqual([]);
 });
 
+// a page of text only: an invented game, no diagram on it
+async function textOnlyPage(page) {
+  const b64 = await page.evaluate(() => {
+    const cv = document.createElement('canvas'); cv.width = 1000; cv.height = 1300;
+    const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, 1000, 1300); c.fillStyle = '#000'; c.font = '34px serif';
+    // (full lines of prose around the moves: a few short lines alone look like two columns)
+    ['Both players knew this opening very well and played quickly', 'the first moves of the game were made without a long thought', '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. d3 d6 6. c3',
+      'Be7 7. Nbd2 b5 8. Bc2 Bg4 9. h3 Bh5 10. g4 Bg6 11. Nf1', 'and here both of them agreed to a draw because the time was', 'short and nobody wanted to take a risk in the last round of', 'this long tournament by the sea where the weather was fine'].forEach((t, i) => c.fillText(t, 120, 200 + i * 60));
+    const d = c.getImageData(0, 0, 1000, 1300).data; let s = '';
+    for (let i = 0; i < 1300000; i++) s += String.fromCharCode(d[i * 4]);
+    return btoa(s);
+  });
+  return imagePdf(Buffer.from(b64, 'base64'));
+}
+test('a game printed without a diagram: listed on the review screen, added to the book with one button', async ({ page }) => {
+  test.setTimeout(240000);
+  const errors = await openApp(page);
+  await openScan(page, 'Синтетический скан без диаграмм.pdf', await textOnlyPage(page));
+  await page.locator('#sc-go').click();
+  await expect(page.locator('.modal .status').first()).toContainText('Готово.', { timeout: 200000 });
+  await page.locator('#sc-review').click();
+  await expect(page.locator('#sr-loose')).toContainText('Партии без диаграмм: 1.');
+  await page.locator('#sr-loose summary').click();
+  expect(await page.locator('#sr-loose a.mv').count()).toBeGreaterThanOrEqual(16);
+  await page.locator('[data-loose="add"]').click();
+  await page.locator('.sr-act [data-close]').click();
+  const it = page.locator('#items .item');
+  await expect(it).toHaveCount(1);
+  await expect(it).toContainText('не проверено');
+  await it.click();
+  await expect(page.locator('#moves a.mv').first()).toContainText('e4');
+  expect(errors).toEqual([]);
+});
+
 // what the scan keeps on the device
 async function keptScan(page) {
   return page.evaluate(() => new Promise((ok) => {

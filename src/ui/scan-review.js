@@ -33,13 +33,13 @@ import {
 import { linkSig, current, fixMove, clearFix } from '../scan/game-moves.js';
 import { movesToPick } from '../scan/segment.js';
 import { Chess } from '../core/chess.js';
-import { readTextGames, applyTextGames, fixTextMove, clearTextFix } from '../scan/text-games.js';
+import { readTextGames, applyTextGames, looseGames, fixTextMove, clearTextFix } from '../scan/text-games.js';
 import { Core } from '../core/index.js';
 import { movesHTML } from './moves-view.js';
 import { pathNode } from '../core/key-lines.js';
 import { readingUnits, linksMayWin, decide, applyPicks, unitOf, hasOther, pickOther, linksSnapshot, keepBetterLinks } from '../scan/best-of.js';
 import { readLinks } from '../scan/links-run.js';
-import { tagsOf, tagsLabel } from '../scan/to-items.js';
+import { tagsOf, tagsLabel, looseTitle } from '../scan/to-items.js';
 
 var FILTERS = [['todo', 'Не проверенные'], ['bad', 'С ошибками'], ['done', 'Подтверждённые'], ['skipped', 'Пропущенные'], ['games', 'Партии'], ['all', 'Все']];
 
@@ -54,6 +54,7 @@ var FILTERS = [['todo', 'Не проверенные'], ['bad', 'С ошибка
  *   linksScan?: (pages: number[], progress?: (done: number, all: number) => void) => Promise<void>,
  *   savedAlone?: (result: any) => boolean,
  *   addToBook: (results: any[]) => { added: number, updated: number, removed?: number, name: string },
+ *   addGames?: (games: any[]) => { added: number, updated: number, name: string },
  *   learn: (boardUrl: string, cells: Object<string, string>) => Promise<number>,
  *   again: (result: any, boardUrl: string) => Promise<any>,
  *   reference?: (result: any) => Promise<any>,
@@ -87,6 +88,7 @@ export function openScanReview(o) {
       '<label class="sr-filter">Показать <select id="sr-filter">' + FILTERS.map(function (f) { return '<option value="' + f[0] + '"' + (f[0] === V.filter ? ' selected' : '') + '>' + f[1] + '</option>'; }).join('') + '</select></label>' +
       '<button class="btn" id="sr-bulk"></button>' +
       '<button class="btn" id="sr-relink" hidden title="Распознаёт страницы с партиями ещё раз, по-старому (это долго), и сравнивает разборку по связям диаграмм с разборкой из текста">Сверить связи диаграмм</button></div>' +
+      '<div id="sr-loose" class="sr-game" hidden></div>' +
       '<div id="sr-game" class="sr-game" hidden></div>' +
       '<div class="sr-main" id="sr-main">' +
       '<figure class="sr-img"><img id="sr-view" alt="Диаграмма в книге"><figcaption id="sr-where"></figcaption></figure>' +
@@ -118,6 +120,8 @@ export function openScanReview(o) {
     $('#sr-skip', body).addEventListener('click', skipCur);
     $('#sr-learn-now', body).addEventListener('click', function () { learnNow(true); });
     $('#sr-game', body).addEventListener('click', onGame);
+    $('#sr-loose', body).addEventListener('click', onLoose);
+    renderLoose();
     $('#sr-nomoves', body).addEventListener('click', function () { var r = cur(); if (!r) return; r.moves = ''; r.movesList = []; r.noMoves = true; r.status = 'new'; renderMoves(r); renderCounts(); saveSoon(); });
     setTool(V.tool);
   }
@@ -156,6 +160,26 @@ export function openScanReview(o) {
     var want = r.id; V.text = null;
     o.getImages(r.id).then(function (im) { var c = cur(); if (c && c.id === want && im) { img.src = im.view; V.text = im.text || ''; renderMoves(r); } });
     drawBoard(r); renderStatus(r); renderMoves(r); renderGame(r);
+  }
+
+  // ---------- games printed without a diagram: read from the text, saved together
+  function renderLoose() {
+    var box = $('#sr-loose', body), list = V.loose || []; if (!box) return;
+    box.hidden = !list.length || !o.addGames; if (box.hidden) return;
+    box.innerHTML = '<p class="sr-g-t"><b>Партии без диаграмм: ' + list.length + '.</b> Прочитаны из текста книги, сверять их с диаграммами было не с чем.</p>' +
+      '<div class="sr-loose-act"><button class="btn primary" data-loose="add">Добавить в книгу</button></div>' +
+      '<details' + (V.looseOpen ? ' open' : '') + '><summary>Показать ходы</summary>' + list.map(function (x) {
+        var ln = x.text.lines[0], root = Core.parseMovetext(ln.fen, ln.text).root, marks = {};
+        x.text.doubt.forEach(function (d) { if (d.line !== 0) return; var node = pathNode(root, d.path); if (node) marks[node.id] = { doubt: true }; });
+        return '<p><b>' + esc(looseTitle(x)) + '</b>' + (x.text.unsure ? ' · под вопросом: ' + x.text.unsure : '') + '</p><div class="sr-tg moves">' + movesHTML(root, null, null, function (s) { return s; }, marks) + '</div>';
+      }).join('') + '</details>';
+    $('details', box).addEventListener('toggle', function (e) { V.looseOpen = e.target.open; });
+  }
+  function onLoose(e) {
+    if (e.target.closest('a.mv')) { e.preventDefault(); return; }
+    if (!e.target.closest('[data-loose]') || V.textBusy) return;
+    var res = o.addGames(V.loose);
+    toast('Партии без диаграмм в книге «' + res.name + '»: добавлено ' + res.added + (res.updated ? ', обновлено ' + res.updated : '') + '.');
   }
 
   // ---------- diagrams of one game
@@ -296,14 +320,16 @@ export function openScanReview(o) {
       var made;
       try {
         var hi = R.reduce(function (a, x) { return Math.max(a, x.page); }, -1) + 1, pages = [], have = [];
-        for (var p = 0; p <= hi; p++) { var t = await o.pageText(p); if (t) { pages.push({ page: p, text: t, layer: o.pageLayer ? await o.pageLayer(p) : false }); have.push(p); } }
+        // (the text goes on after the last diagram: games may be printed without one)
+        var last = (o.state.done || []).reduce(function (a, x) { return Math.max(a, x); }, hi);
+        for (var p = 0; p <= last; p++) { var t = await o.pageText(p); if (t) { pages.push({ page: p, text: t, layer: o.pageLayer ? await o.pageLayer(p) : false }); have.push(p); } }
         if (pages.length) {
           var res = await readTextGames(pages, R, o.state, {
             pause: function () { return new Promise(function (ok) { setTimeout(ok, 0); }); },
             progress: function (i, n) { V.textProgress = [i, n]; var c = cur(); var box = $('#sr-game', body); if (box && c && typeof c.tg === 'string' && !groupOf(scanGroups(R), c.id)) renderGame(c); }
           });
           applyTextGames(R, res.games, have);
-          V.games = res.games; V.hi = hi;
+          V.games = res.games; V.hi = hi; V.loose = looseGames(res.games); renderLoose();
           await compareReadings(res.games, hi);
           made = autoMerge(R, V.saved).length;
           // the accepted games read again go to the book again
