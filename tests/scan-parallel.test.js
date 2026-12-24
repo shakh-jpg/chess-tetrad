@@ -182,6 +182,18 @@ describe('OCR workers of the pages read at once', () => {
     expect(T.made.map((w) => w.langs).sort()).toEqual(['chess', 'rus+eng']);
   });
 
+  it('first scan: the moves model starts to load only when the first worker is ready (slow internet)', async () => {
+    let open = () => {}; const asked = [], real = globalThis.fetch;
+    vi.stubGlobal('fetch', async (u) => { asked.push(String(u)); return real(u); });
+    T.on.load = (w) => (w.langs === 'rus+eng' ? new Promise((ok) => { open = () => ok(undefined); }) : undefined);
+    const out = O.ocrPage(page, [], null);
+    await wait(20);
+    expect(T.made.map((w) => w.langs)).toEqual(['rus+eng']);
+    expect(asked.some((u) => /chess/.test(u))).toBe(false);
+    open(); await out;
+    expect(T.made.map((w) => w.langs)).toEqual(['rus+eng', 'chess']);
+  });
+
   it('the files do not load: every page is told so (load), nothing hangs', async () => {
     T.on.load = async (w, opts) => { opts.errorHandler('no network'); await new Promise(() => {}); };
     const out = await Promise.all([1, 2, 3].map(() => O.ocrPage(page, [], null).catch((e) => e)));

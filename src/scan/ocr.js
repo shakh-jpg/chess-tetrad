@@ -153,8 +153,12 @@ function leadReady(noMoves) {
   if (!lead) {
     var e = newEngine();
     engines.push(e);
-    var moves = chessOff || noMoves ? Promise.resolve() : chessReady(e).then(function () {}, function () { if (!e.closed) chessOff = true; });
-    var up = Promise.race([firstReady(e), e.gone]).then(function () { return Promise.race([moves, e.gone]); }).then(function () { put(e); });
+    // One after the other: both workers need the same 4 MB engine file, and on a slow line the
+    // moves model, loading beside the rest, would run out of its time and be given up.
+    var up = Promise.race([firstReady(e), e.gone]).then(function () {
+      if (chessOff || noMoves) return undefined;
+      return Promise.race([chessReady(e).then(function () {}, function () { if (!e.closed) chessOff = true; }), e.gone]);
+    }).then(function () { put(e); });
     lead = up.catch(function (/** @type {any} */ err) {
       if (!e.closed) closeEngine(e, err);
       throw Object.assign(new Error(String(err && err.message || err)), { load: true });
