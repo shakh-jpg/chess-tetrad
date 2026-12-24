@@ -678,7 +678,8 @@ function listOf(tail) { var out = []; for (var x = tail; x; x = x.prev) out.push
 /**
  * The main line of one game: a beam search from the start over tokens [from, hi).
  * @param {Tok[]} cls @param {number} from @param {number} hi @param {string[]} starts @param {number} num first move number (0 unknown)
- * @param {{ prefix?: string[], deadline?: number, startDiag?: Diagram|null, trace?: (t: number, s: State[]) => void }} opts
+ * @param {{ prefix?: string[], deadline?: number, startDiag?: Diagram|null, trace?: (t: number, s: State[]) => void, byType?: boolean }} opts
+ *   byType: regular type is read by its numbers alone (without sideWords and `answer`, see readGame)
  */
 export function readMain(cls, from, hi, starts, num, opts) {
   var B = P.beam, type = /** @type {any} */ (cls)._type || {}, sureNotes = !!type.contrast && !type.bold;
@@ -705,7 +706,8 @@ export function readMain(cls, from, hi, starts, num, opts) {
     if (s.diff === undefined) s.diff = ahead[t] ? placementDiff(s.fen, ahead[t]) : 0;
     return s.cost + P.steer * s.diff - P.usedBonus * s.used;
   }
-  var timedOut = false;
+  // guessed: a word was read as cheap or as dear for sideWords or `answer` alone
+  var timedOut = false, guessed = false;
   for (var t = from; t < hi && states.length; t++) {
     if (opts.deadline && Date.now() > opts.deadline) { timedOut = true; break; }
     var c = cls[t];
@@ -767,7 +769,9 @@ export function readMain(cls, from, hi, starts, num, opts) {
         // a variation replacing the move printed before it, nor after a regular-type word read
         // without that: the rest of a variation)
         // (an answer printed right after the white move just read is on with it whatever its type)
-        var corr = vword && !c.side && !b.skipM && !b.vx && (c.num ? !!b.mn && c.num === b.mn && c.dots === (bt === 'b') : b.last === prevMv && (!!b.vc || (bt === 'b' && !!answer)));
+        var goesOn = c.num ? !!b.mn && c.num === b.mn && c.dots === (bt === 'b') : b.last === prevMv && !!b.vc;
+        var maybe = vword && !b.skipM && !b.vx, corr = maybe && goesOn;
+        if (maybe && (goesOn ? !!c.side : !c.side && !c.num && b.last === prevMv && bt === 'b' && !!answer)) { guessed = true; if (!opts.byType) corr = !corr; }
         var readCost = paren ? P.parenRead : note ? P.noteRead : vword ? (corr ? P.varReadNum : P.varRead) : 0;
         var cost = (cd.d <= 0.5 ? cd.d / 2 : cd.d) + readCost + numCost(b, c, bt) + signCost(c, cd.san, fi2);
         /** @type {Mv} */ var mv = { san: cd.san, ti: t, how: cd.d === 0 ? 'exact' : 'close', tok: c.t, d: cd.d, odd: paren || c.flag === 'v' || !!b.skipM, skip: !!b.skipM,
@@ -866,7 +870,7 @@ export function readMain(cls, from, hi, starts, num, opts) {
     var gm = listOf(g.tail);
     for (var k = 0; k < moves.length; k++) if (gm[k] && gm[k].san !== moves[k].san) amb[k] = true;
   });
-  return { moves: moves, amb: amb, hits: best.hits, misses: best.misses, fen: best.fen, timedOut: timedOut };
+  return { moves: moves, amb: amb, hits: best.hits, misses: best.misses, fen: best.fen, timedOut: timedOut, guessed: guessed };
 }
 
 /** The window of a missed diagram closes (its cost was paid at the mark). @param {State} s */
@@ -1485,13 +1489,29 @@ export function gameStart(cls, lo, hi) {
  * @returns {BookGame[]}
  */
 function readGame(cls, lo, hi, opts) {
+  var dl = Math.min(opts.deadline || Infinity, Date.now() + P.msPerGame), a = readOnce(cls, lo, hi, opts, dl, false);
+  if (!a.guessed || a.timedOut || !a.games.some(function (g) { return g.missing.length || g.lines.length > 1; })) return a.games;
+  // A diagram is missed, and the reading had to guess what a stretch of regular type is (sideWords,
+  // an answer in the other type) while the type mark itself may be misread: once more without the
+  // guess. The second reading wins only when its moves reach more diagrams.
+  var b = readOnce(cls, lo, hi, opts, dl, true);
+  /** @param {BookGame[]} gs */
+  var met = function (gs) { return gs.reduce(function (n, g) { return n + Object.keys(g.keys).filter(function (k) { return g.keys[k].path.length; }).length; }, 0); };
+  return !b.timedOut && met(b.games) > met(a.games) ? b.games : a.games;
+}
+
+/**
+ * One reading of a segment (see readGame). @param {Tok[]} cls @param {number} lo @param {number} hi
+ * @param {{ fixes?: Object<string, { sans: string[], from: number }> }} opts @param {number} dl deadline @param {boolean} byType as in readMain
+ * @returns {{ games: BookGame[], guessed: boolean, timedOut: boolean }}
+ */
+function readOnce(cls, lo, hi, opts, dl, byType) {
   var st = gameStart(cls, lo, hi);
-  if (!st) return [];
-  var id = gameId(cls, st);
-  var t0 = Date.now(), dl = Math.min(opts.deadline || Infinity, t0 + P.msPerGame);
+  if (!st) return { games: [], guessed: false, timedOut: false };
+  var id = gameId(cls, st), t0 = Date.now();
   var fix = opts.fixes && opts.fixes[id];
   if (fix && !(fix.from > st.from && fix.from <= hi)) fix = undefined;
-  var main = readMain(cls, fix ? fix.from : st.from, hi, st.fens, st.kind === 'start' ? 1 : 0, { prefix: fix ? fix.sans : undefined, deadline: dl, startDiag: st.diag });
+  var main = readMain(cls, fix ? fix.from : st.from, hi, st.fens, st.kind === 'start' ? 1 : 0, { prefix: fix ? fix.sans : undefined, deadline: dl, startDiag: st.diag, byType: byType });
   // lines: a new one where the reading restarted at a diagram
   /** @type {Line[]} */ var lines = [];
   var curLine = { fen: pickStart(st.fens, main.moves), rid: st.diag ? st.diag.id : null, moves: /** @type {Mv[]} */ ([]), idx: /** @type {number[]} */ ([]), from: st.kind === 'start' ? st.at : lo };
@@ -1526,7 +1546,7 @@ function readGame(cls, lo, hi, opts) {
       out.push(game);
     }
   }
-  return out;
+  return { games: out, guessed: main.guessed, timedOut: main.timedOut };
 }
 
 /** A stable id: the first diagram, or the place of «1.». @param {Tok[]} cls @param {any} st */
