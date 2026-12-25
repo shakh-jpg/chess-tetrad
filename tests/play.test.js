@@ -183,6 +183,27 @@ describe('engine opponent', () => {
     expect(await bot2.move(START_FEN, 6)).toBe('d2d4');
     expect(bot2.kind).toBe('fallback');
   });
+  it('a slow Stockfish takes over from the fallback at the next move; after terminate() it is closed', async () => {
+    const make = () => {
+      const log = [], sf = fakeStockfish(log, 'e2e4'), post = sf.postMessage; let closed = 0;
+      sf.postMessage = (m) => { if (m === 'uci') log.push(m); else post(m); }; // «uciok» comes when the test says so
+      sf.terminate = () => { closed++; };
+      const fb = { onmessage: null, terminate() {}, postMessage(m) {
+        if (m.cmd === 'uci') setTimeout(() => fb.onmessage({ data: 'uciok' }));
+        if (m.cmd === 'go') setTimeout(() => { fb.onmessage({ data: { info: true, pv: ['d2d4'] } }); fb.onmessage({ data: { done: true } }); });
+      } };
+      return { sf, log, closed: () => closed, bot: createBot({ makeStockfish: () => sf, makeFallback: () => fb, random: () => 0.99, timeoutMs: 20 }) };
+    };
+    const a = make();
+    expect([await a.bot.move(START_FEN, 6), a.bot.kind, a.closed()]).toEqual(['d2d4', 'fallback', 0]);
+    a.sf.onmessage({ data: 'uciok' });
+    expect([await a.bot.move(START_FEN, 6), a.bot.kind]).toEqual(['e2e4', 'stockfish']);
+    expect(a.log).toContain('setoption name Skill Level value 14');
+    const b = make();
+    await b.bot.move(START_FEN, 6); b.bot.terminate();
+    b.sf.onmessage({ data: 'uciok' });
+    expect(b.closed()).toBe(1);
+  });
 });
 
 describe('a game against the engine', () => {

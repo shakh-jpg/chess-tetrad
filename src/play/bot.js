@@ -4,7 +4,7 @@
 // built-in search is the fallback. On the two weakest levels some moves are random legal moves:
 // Stockfish at its lowest skill is still too strong for a beginner.
 import { Chess } from '../core/chess.js';
-import { STOCKFISH_FILE } from '../engine/engine.js';
+import { STOCKFISH_FILE, startWorker } from '../engine/engine.js';
 import { playUci, uciOf } from './rules.js';
 
 /** Levels 1..8: Stockfish skill (0..20), depth, think time (ms), share of random moves. */
@@ -34,17 +34,15 @@ export function createBot(opts) {
   var makeStockfish = opts.makeStockfish || defaultStockfish, makeFallback = opts.makeFallback || defaultFallback;
   var timeoutMs = opts.timeoutMs || 15000, rnd = opts.random || Math.random;
   var worker = null, kind = null, initP = null, waiting = null;
+  var late = /** @type {any} */ (null), life = 0; // Stockfish ready after the fallback was taken; terminate() counts lives
   var stale = 0; // searches cancelled with «stop»: each still answers with a «bestmove» that must be ignored
 
-  function start(make, ready, hello) {
-    return new Promise(function (res, rej) {
-      var w, t;
-      try { w = make(); } catch (e) { rej(e); return; }
-      t = setTimeout(function () { try { w.terminate(); } catch (e) { /* gone */ } rej(new Error('timeout')); }, timeoutMs);
-      w.onmessage = function (e) { if (ready(e.data)) { clearTimeout(t); res(w); } };
-      w.onerror = function (err) { clearTimeout(t); try { w.terminate(); } catch (e) { /* gone */ } rej(err); };
-      w.postMessage(hello);
-    });
+  // a late Stockfish takes the fallback's place before the next move (never during a search)
+  function takeLate() {
+    if (!late || waiting) return;
+    if (worker) { worker.onmessage = null; try { worker.terminate(); } catch (e) { /* gone */ } }
+    worker = late; late = null; kind = 'stockfish'; stale = 0; wire(); worker.postMessage('ucinewgame');
+    initP = Promise.resolve(kind);
   }
   function wire() {
     worker.onmessage = function (e) {
@@ -60,10 +58,12 @@ export function createBot(opts) {
   }
   function init() {
     if (initP) return initP;
-    initP = start(makeStockfish, function (d) { return String(d).indexOf('uciok') >= 0; }, 'uci')
+    var mine = life;
+    initP = startWorker(makeStockfish, function (d) { return String(d).indexOf('uciok') >= 0; }, 'uci', timeoutMs,
+      function (w) { if (mine === life) late = w; else w.terminate(); })
       .then(function (w) { worker = w; kind = 'stockfish'; wire(); worker.postMessage('ucinewgame'); return kind; })
       .catch(function () {
-        return start(makeFallback, function (d) { return d === 'uciok'; }, { cmd: 'uci' }).then(function (w) { worker = w; kind = 'fallback'; wire(); return kind; });
+        return startWorker(makeFallback, function (d) { return d === 'uciok'; }, { cmd: 'uci' }, timeoutMs).then(function (w) { worker = w; kind = 'fallback'; wire(); return kind; });
       })
       .catch(function () { kind = 'none'; return kind; });
     return initP;
@@ -91,9 +91,9 @@ export function createBot(opts) {
    */
   async function move(fen, n) {
     var L = levelOf(n);
-    var k = await init();
+    await init(); takeLate();
     if (L.random && rnd() < L.random) return randomMove(fen);
-    if (k === 'none' || !worker) return randomMove(fen);
+    if (kind === 'none' || !worker) return randomMove(fen);
     var best = await new Promise(function (res) {
       cancel();
       waiting = { done: res, best: null };
@@ -118,7 +118,8 @@ export function createBot(opts) {
     terminate: function () {
       if (waiting) { var w = waiting; waiting = null; w.done(null); }
       if (worker) { try { worker.terminate(); } catch (e) { /* gone */ } }
-      worker = null; initP = null; kind = null; stale = 0;
+      if (late) { try { late.terminate(); } catch (e) { /* gone */ } }
+      worker = null; late = null; life++; initP = null; kind = null; stale = 0;
     }
   };
 }

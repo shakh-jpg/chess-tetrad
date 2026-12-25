@@ -74,6 +74,20 @@ test('engine: the evaluation bar is neutral when off and shows White\'s edge at 
   await expect(bar).toHaveAttribute('style', /height: 50%/);
 });
 
+// the first visit on a slow network: the engine file comes later than the app waits for it (15 s)
+test.describe('without the service worker', () => {
+  test.use({ serviceWorkers: 'block' });
+  test('engine: a slow Stockfish takes the place of the simple engine when it has loaded', async ({ page }) => {
+    test.setTimeout(90000);
+    await page.route('**/stockfish-*.wasm', async (r) => { await new Promise((ok) => setTimeout(ok, 20000)); await r.continue(); });
+    await openApp(page);
+    await page.locator('#engine-toggle').click();
+    await expect(page.locator('.eng-status')).toContainText('Встроенный простой движок', { timeout: 19000 });
+    await expect(page.locator('.eng-status')).toContainText('Stockfish 19', { timeout: 30000 });
+    await expect(page.locator('.eng-line').first()).toBeVisible({ timeout: 30000 });
+  });
+});
+
 // internal audit 2026-11-26 (design review #21): a puzzle's header has no «1 полуход»; a game keeps it
 test('a puzzle header says «Задача» without a move count; a game header shows moves, not half-moves', async ({ page }) => {
   const errors = await openApp(page);

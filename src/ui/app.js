@@ -505,6 +505,8 @@ import { savePageImages } from '../pdf-import/page-images.js';
     // neutral 50/50 until the engine has an evaluation for the current position
     if (bar) bar.style.height = lines[0] ? whiteShare(lines[0]).toFixed(1) + '%' : '50%';
   }
+  // Stockfish finished loading after the simple engine was taken: the position is analysed again
+  Engine.onChange(function (k) { S.engineKind = k; if (S.engineOn) scheduleEngine(); });
   function stopEngineRun() { try { Engine.stop(); } catch (e) {} S.engineLines = {}; }
   function scheduleEngine() {
     if (S.engineOn && playLocked()) { S.engineOn = false; stopEngineRun(); renderNavState(); }

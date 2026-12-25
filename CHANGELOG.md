@@ -33,6 +33,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   opened again; the order of moves printed on one line (next entry) needs a new scan of the page.
 
 ### Fixed
+- Scan: «e» and «c» misread for each other in the first moves («1. e4 e5» as «1. c4 c5») no longer lose the whole game
+  (E1-9). When the printed first moves soon lead nowhere and with the other letter many more words read on, the other
+  letter is taken; such a move is «?» until a diagram confirms it. Scans saved earlier are read again once.
+- The engine: on a slow first visit Stockfish that is not ready in 15 s is no longer thrown away (E4-8). The simple
+  engine works meanwhile, and Stockfish takes its place when it has loaded, in «Тетрадь» and in «Играть».
 - Scan: a diagram kept as a record of its own gets the moves printed after it (E1-8). When the book does not print whose
   move it is, the scan took White; the right reading of the text was then thrown away, and the diagram kept moves put
   together from the game before it, without «?». Now the printed moves tell the side; moves the text does not confirm

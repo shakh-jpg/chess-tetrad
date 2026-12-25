@@ -88,6 +88,37 @@ describe('engine adapter', () => {
     expect(got.length).toBe(1);
   });
 
+  it('a slow Stockfish is not thrown away: it takes the place of the fallback when it is ready', async () => {
+    const sf = fakeStockfish({ silent: true }), fb = fakeFallback(), seen = [];
+    let closed = 0; fb.terminate = () => { closed++; };
+    const e = createEngine({ makeStockfish: () => sf, makeFallback: () => fb, timeoutMs: 20 });
+    e.onChange((k) => seen.push(k));
+    expect(await e.init()).toBe('fallback');
+    expect(sf.terminated).toBe(false);
+    const got = [];
+    e.analyse(FEN_B, {}, (i) => got.push(i)); // the fallback is searching
+    sf.emit('uciok');
+    expect([e.kind, seen, closed, await e.init()]).toEqual(['stockfish', ['stockfish'], 1, 'stockfish']);
+    e.analyse(FEN_B, {}, (i) => got.push(i));
+    expect(sf.sent[sf.sent.length - 1]).toBe('go depth 16 movetime 5000');
+    sf.emit('info depth 5 multipv 1 score cp 500 pv d4e3');
+    expect(got.map((i) => i.cp)).toEqual([500]);
+  });
+  it('a Stockfish that breaks after the time is closed, the fallback stays', async () => {
+    const sf = fakeStockfish({ silent: true });
+    const e = createEngine({ makeStockfish: () => sf, makeFallback: fakeFallback, timeoutMs: 20 });
+    await e.init();
+    sf.onerror(new Error('network'));
+    expect([sf.terminated, e.kind]).toEqual([true, 'fallback']);
+  });
+  it('Stockfish ready even when the fallback could not start', async () => {
+    const sf = fakeStockfish({ silent: true });
+    const e = createEngine({ makeStockfish: () => sf, makeFallback: () => { throw new Error('no'); }, timeoutMs: 20 });
+    expect(await e.init()).toBe('none');
+    sf.emit('uciok');
+    expect(e.kind).toBe('stockfish');
+  });
+
   it('reports none when no engine can start (timeout)', async () => {
     const e = createEngine({
       makeStockfish: () => fakeStockfish({ silent: true }),

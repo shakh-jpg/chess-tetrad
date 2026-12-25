@@ -18,32 +18,49 @@ function defaultFallbackWorker() {
   return new Worker(new URL('./fallback-worker.js', import.meta.url), { type: 'module' });
 }
 
+/**
+ * Starts a worker and waits for its hello. Not ready in time (the first visit on a slow network: the
+ * engine file is still on its way): the promise fails, but with onLate the worker goes on loading and
+ * is handed over when it is ready. A worker that breaks is closed.
+ * @param {() => any} make @param {(d: any) => boolean} ready @param {any} hello @param {number} timeoutMs
+ * @param {(w: any) => void} [onLate] @returns {Promise<any>}
+ */
+export function startWorker(make, ready, hello, timeoutMs, onLate) {
+  return new Promise(function (res, rej) {
+    var w, late = false;
+    try { w = make(); } catch (e) { rej(e); return; }
+    function close() { try { w.terminate(); } catch (e) { /* gone */ } }
+    var t = setTimeout(function () { late = true; if (!onLate) close(); rej(new Error('timeout')); }, timeoutMs);
+    w.onmessage = function (e) {
+      if (!ready(e.data)) return;
+      clearTimeout(t);
+      if (!late) res(w); else if (onLate) { w.onmessage = null; onLate(w); }
+    };
+    w.onerror = function (err) { clearTimeout(t); close(); rej(err); };
+    w.postMessage(hello);
+  });
+}
+
 export function createEngine(opts) {
   opts = opts || {};
   var makeStockfish = opts.makeStockfish || defaultStockfishWorker;
   var makeFallback = opts.makeFallback || defaultFallbackWorker;
   var timeoutMs = opts.timeoutMs || 15000;
   var worker = null, kind = null, busy = false, pending = null, cur = null, initP = null;
+  /** @type {((kind: string) => void)|null} */ var onChange = null;
 
   function startStockfish() {
-    return new Promise(function (res, rej) {
-      var w, t;
-      try { w = makeStockfish(); } catch (e) { rej(e); return; }
-      t = setTimeout(function () { try { w.terminate(); } catch (e) {} rej(new Error('timeout')); }, timeoutMs);
-      w.onmessage = function (e) { if (String(e.data).indexOf('uciok') >= 0) { clearTimeout(t); res(w); } };
-      w.onerror = function (err) { clearTimeout(t); try { w.terminate(); } catch (e) {} rej(err); };
-      w.postMessage('uci');
-    });
+    return startWorker(makeStockfish, function (d) { return String(d).indexOf('uciok') >= 0; }, 'uci', timeoutMs, takeOver);
+  }
+  // Stockfish got ready after the fallback was taken: it takes the fallback's place
+  function takeOver(w) {
+    if (worker) { worker.onmessage = null; try { worker.terminate(); } catch (e) { /* gone */ } }
+    worker = w; kind = 'stockfish'; busy = false; pending = null; cur = null; wire();
+    initP = Promise.resolve(kind);
+    if (onChange) onChange(kind);
   }
   function startFallback() {
-    return new Promise(function (res, rej) {
-      var w, t;
-      try { w = makeFallback(); } catch (e) { rej(e); return; }
-      t = setTimeout(function () { try { w.terminate(); } catch (e) {} rej(new Error('timeout')); }, timeoutMs);
-      w.onmessage = function (e) { if (e.data === 'uciok') { clearTimeout(t); res(w); } };
-      w.onerror = function (err) { clearTimeout(t); try { w.terminate(); } catch (e) {} rej(err); };
-      w.postMessage({ cmd: 'uci' });
-    });
+    return startWorker(makeFallback, function (d) { return d === 'uciok'; }, { cmd: 'uci' }, timeoutMs);
   }
 
   function init() {
@@ -51,8 +68,11 @@ export function createEngine(opts) {
     initP = startStockfish().then(function (w) {
       worker = w; kind = 'stockfish'; wire(); return kind;
     }).catch(function () {
-      return startFallback().then(function (w) { worker = w; kind = 'fallback'; wire(); return kind; });
-    }).catch(function () { kind = 'none'; return kind; });
+      return startFallback().then(function (w) {
+        if (kind === 'stockfish') { w.terminate(); return kind; } // it came while the fallback was starting
+        worker = w; kind = 'fallback'; wire(); return kind;
+      });
+    }).catch(function () { kind = kind || 'none'; return kind; });
     return initP;
   }
 
@@ -97,7 +117,9 @@ export function createEngine(opts) {
     pending = null; cur = null;
     if (worker && busy && kind === 'stockfish') worker.postMessage('stop');
   }
-  return { init: init, analyse: analyse, stop: stop, get kind() { return kind; } };
+  return { init: init, analyse: analyse, stop: stop, get kind() { return kind; },
+    /** Called when a late Stockfish takes the fallback's place. @param {(kind: string) => void} f */
+    onChange: function (f) { onChange = f; } };
 }
 
 export var Engine = createEngine();
