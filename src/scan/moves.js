@@ -368,17 +368,20 @@ export function movey(t) {
  * Stretches of a page with moves, for a second OCR pass (English, moves alphabet only): words in
  * reading order are split into lines, and each line into runs of move-like words (a stray word
  * inside is tolerated). Returns rectangles in page pixels, in reading order.
+ * clean: the words are a text layer, not OCR, so a pawn's capture written by files alone («2.bc», «ef!»)
+ * after a number or a move is one too.
  * @param {{ text: string, x0: number, y0: number, x1: number, y1: number }[]} words
+ * @param {boolean} [clean]
  * @returns {{ x0: number, y0: number, x1: number, y1: number, n: number, numbered?: boolean }[]}
  */
-export function moveSpans(words) {
+export function moveSpans(words, clean) {
   var spans = [], cur = null, gap = 0, prev = null;
   // one word is enough when it is a numbered move («16...♗f5?»)
   function close() { if (cur && (cur.n >= 2 || cur.numbered)) spans.push(cur); cur = null; gap = 0; }
   words.forEach(function (w, i) {
     if (!prev || newLine(prev, w)) close();
     prev = w;
-    if (movey(w.text)) {
+    if (movey(w.text) || (clean && cur && !gap && /^[a-h][a-h][+#!?]*[.,;:)\]]*$/.test(w.text))) {
       if (!cur) cur = { x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1, n: 0, a: i, b: i };
       cur.x0 = Math.min(cur.x0, w.x0); cur.y0 = Math.min(cur.y0, w.y0); cur.x1 = Math.max(cur.x1, w.x1); cur.y1 = Math.max(cur.y1, w.y1);
       cur.n++; cur.b = i; gap = 0;

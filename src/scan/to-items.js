@@ -27,7 +27,8 @@ export function scanBookName(file) { return String(file || 'Скан').replace(/
  */
 export function scanTitle(r, source) {
   var num = r.number ? r.number : 'стр. ' + (r.page + 1) + ', диаграмма ' + (r.index + 1);
-  return (r.number ? 'Диаграмма ' + num : 'Диаграмма (' + num + ')') + (r.task ? ' · задание' : '') +
+  var who = tagsLabel(/** @type {any} */ (r).tags);
+  return (r.number ? 'Диаграмма ' + num : 'Диаграмма (' + num + ')') + (who ? ' · ' + who : '') + (r.task ? ' · задание' : '') +
     (r.status === 'confirmed' ? '' : ' · не проверено');
 }
 
@@ -48,6 +49,7 @@ export function scanItemsFrom(results, source, fp) {
       source: source + ', стр. ' + (r.page + 1) + (r.number ? ', диаграмма ' + r.number : '')
     };
     if (r.moves) /** @type {any} */ (it).autoText = r.moves;
+    var hd = headersOf(/** @type {any} */ (r).tags); if (hd) /** @type {any} */ (it).headers = hd;
     // the moves this record had when the app put them right by itself (scan/text-games.js)
     if (typeof /** @type {any} */ (r).movesWas === 'string') /** @type {any} */ (it).textWas = /** @type {any} */ (r).movesWas;
     var md = /** @type {any} */ (r).movesDoubt;

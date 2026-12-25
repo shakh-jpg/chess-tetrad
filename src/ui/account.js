@@ -11,7 +11,7 @@ import { loadClient } from '../sync/client.js';
 import { createApi } from '../sync/api.js';
 import { createQueue, localStorageBackend } from '../sync/queue.js';
 import { createSync } from '../sync/sync.js';
-import { normalizeCode, errorText, checkLogin } from '../sync/code.js';
+import { normalizeCode, errorText, checkLogin, coachPasswordOk, COACH_PASSWORD_RULE } from '../sync/code.js';
 import { setFromBook, isRemoteBook, gameRowToItem } from '../sync/model.js';
 import { coachStats, studentStats } from '../coach/stats.js';
 import { groupHTML, studentRowHTML, studentLinkHTML, studentDetailHTML, studentGamesHTML } from './coach-view.js';
@@ -234,7 +234,7 @@ export function initAccount(ctx) {
   function openNewPassword() {
     if (pwOpen) return;
     pwOpen = true;
-    var m = ctx.openModal('<h3>Новый пароль</h3><div id="acc-body"><p class="hint-note">Придумайте новый пароль для входа тренера (не короче 8 символов) и введите его два раза.</p>' +
+    var m = ctx.openModal('<h3>Новый пароль</h3><div id="acc-body"><p class="hint-note">Придумайте новый пароль для входа тренера (' + COACH_PASSWORD_RULE + ') и введите его два раза.</p>' +
       '<label class="fld">Новый пароль<input id="np-1" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"></label>' +
       '<label class="fld">Ещё раз<input id="np-2" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"></label>' +
       '<button class="btn primary" id="np-save">Сохранить пароль</button><p id="np-st" class="status"></p></div>' +
@@ -244,7 +244,7 @@ export function initAccount(ctx) {
     var body = m.el.querySelector('#acc-body'), st = body.querySelector('#np-st');
     body.querySelector('#np-save').addEventListener('click', async function () {
       var a = body.querySelector('#np-1').value, b = body.querySelector('#np-2').value;
-      if (a.length < 8) { status(st, 'bad', 'Пароль — не короче 8 символов.'); return; }
+      if (!coachPasswordOk(a)) { status(st, 'bad', 'Пароль — ' + COACH_PASSWORD_RULE + '.'); return; }
       if (a !== b) { status(st, 'bad', 'Пароли не совпадают. Введите один и тот же пароль два раза.'); return; }
       status(st, '', 'Сохраняю…');
       try { await api.setPassword(a); }
@@ -297,7 +297,7 @@ export function initAccount(ctx) {
       '<p class="hint-note">Забыли пароль? Попросите у тренера новый код, войдите по нему и придумайте новый пароль.</p></div></section>' +
       '<section class="acc-card"><h4>Я тренер</h4>' +
       (pendingInvite() ? '<div class="status good" id="acc-invited"><b>Вас пригласили тренером.</b><ol class="acc-steps">' +
-        '<li>Введите почту и придумайте пароль (не короче 8 символов) → «Зарегистрироваться».</li>' +
+        '<li>Введите почту и придумайте пароль (' + COACH_PASSWORD_RULE + ') → «Зарегистрироваться».</li>' +
         '<li>Откройте письмо с подтверждением почты и нажмите ссылку в нём. Нет письма — проверьте «Спам».</li>' +
         '<li>Вернитесь сюда и нажмите «Войти» с той же почтой и паролем — вы станете тренером.</li></ol>' +
         '<span>Уже регистрировались? Просто нажмите «Войти».</span></div>' : '') +
@@ -358,7 +358,7 @@ export function initAccount(ctx) {
     body.querySelector('#acc-up').addEventListener('click', async function () {
       var c = creds();
       if (!c.email) { status(est, 'bad', 'Введите почту.'); return; }
-      if (c.pass.length < 8) { status(est, 'bad', 'Пароль — не короче 8 символов.'); return; }
+      if (!coachPasswordOk(c.pass)) { status(est, 'bad', 'Пароль — ' + COACH_PASSWORD_RULE + '.'); return; }
       try {
         var d = await api.coachSignUp(c.email, c.pass, pendingInvite());
         // an e-mail that is already registered: Supabase sends nothing and keeps the old password

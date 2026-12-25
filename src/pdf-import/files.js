@@ -1,6 +1,7 @@
 // Book file readers: PDF, EPUB, DOCX, FB2, HTML, text.
 // Moved verbatim from the prototype (shakhmatnaya-tetrad_artifact_2026-11-13.html); see git history.
 import { BookPdf } from './bookpdf.js';
+import { fixStrings } from '../scan/text-fix.js';
 
 // pdf.js and JSZip come from npm and are loaded lazily, so the main bundle stays small.
 // pdf.js is >= 4.2.67 (fix for CVE-2024-4367 / GHSA-wgrm-67xf-hhpq: a malicious PDF could run
@@ -44,6 +45,8 @@ async function pdfToText(file, onProg) {
   var doc = await openPdf(buf), out = [], empty = 0, pageItems = [];
   for (var p = 1; p <= doc.numPages; p++) {
     var page = await doc.getPage(p), tc = await page.getTextContent(), s = '', lastY = null, lastEnd = null;
+    // Russian text in the wrong characters, piece signs of figurine fonts
+    var strs = fixStrings(tc.items.map(function (it) { return it.str || ''; })); tc.items.forEach(function (it, n) { if (it.str !== undefined) it.str = strs[n]; });
     pageItems.push(tc.items.filter(function (it) { return it.str !== undefined; }).map(function (it) { return { s: it.str, x: it.transform[4], y: it.transform[5], h: it.height, w: it.width }; }));
     for (var i = 0; i < tc.items.length; i++) {
       var it = tc.items[i]; if (it.str === undefined) continue;

@@ -6,7 +6,8 @@
 import { findBoards, readMarker } from './boards.js';
 import { recognizeBoardAuto, recognizeSquares, recognizeSquaresCnn, boardSquares, grayToCanvas } from './recognize.js';
 import { altsFrom } from './review.js';
-import { readMoves, readPageMoves, tokenize, toMovetext, diagramNumber } from './moves.js';
+import { readMoves, readPageMoves, tokenize, toMovetext } from './moves.js';
+import { diagramNumbers } from './answers.js';
 import { ocrPage, ocrPageLinks } from './ocr.js';
 import { readingOrder } from './segment.js';
 import { Samples } from '../recognition/samples.js';
@@ -81,7 +82,7 @@ export async function processScanPage(img, page, file, opts) {
   }
   // (after the text: pages ask for their text in page order, scan/ocr.js)
   if (boards.length) await recogFontReady();
-  var out = [];
+  var out = [], nums = ocr ? diagramNumbers(ocr.words, boards.map(function (b) { return b.outer; })) : [];
   for (var k = 0; k < boards.length; k++) {
     var b = boards[k], mk = readMarker(img, b);
     var rec = await recognizeBoardAuto(img, b, mk, samples);
@@ -97,8 +98,7 @@ export async function processScanPage(img, page, file, opts) {
       status: 'new'
     };
     if (ocr) {
-      var num = diagramNumber(ocr.words, b.outer);
-      if (num) r.number = num;
+      if (nums[k]) r.number = nums[k];
       // the text of the moves is kept with the images (scan-store): moves are found again after the coach fixes the board
       r.text = ocr.moves || ocr.text;
     }
@@ -156,10 +156,10 @@ export async function readScanPageText(img, page, results, opts) {
   var ocr = await pageText(img, boards, page, opts);
   if (!ocr) return false;
   var mine = results.filter(function (r) { return r.page === page; }).sort(function (a, b) { return a.index - b.index; });
-  var text = ocr.moves || ocr.text;
+  var text = ocr.moves || ocr.text, nums = diagramNumbers(ocr.words, boards.map(function (b) { return b.outer; }));
   for (var i = 0; i < mine.length; i++) {
     var r = mine[i], b = boards[r.index];
-    if (b && !r.number) { var num = diagramNumber(ocr.words, b.outer); if (num) r.number = num; }
+    if (b && !r.number && nums[r.index]) r.number = nums[r.index];
     r.text = text;
     if (opts.getImages && opts.putImages) {
       var im = await opts.getImages(r.id);

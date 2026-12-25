@@ -14,6 +14,7 @@ import { prepare, columns, rotatePoint, regionOf } from './prep.js';
 import { moveSpans, wideSpans, boldSpans, tidyFigurines, MAIN, VAR } from './moves.js';
 import { DIAG } from './segment.js';
 import { RESULT, HEAD, isResult } from './book-text.js';
+import { answerMarks, labelLayer, isFontSign, TEST, ANSWER } from './answers.js';
 
 /**
  * @typedef {{ text: string, conf?: number, x0: number, y0: number, x1: number, y1: number }} Word
@@ -230,7 +231,7 @@ export function markedPage(parts, spans, boards, marks, cols) {
   function col(x0, x1, y) { return regionOf(cols, (x0 + x1) / 2, y); }
   var items = spans.map(function (s, i) { return { col: col(s.x0, s.x1, (s.y0 + s.y1) / 2), y: (s.y0 + s.y1) / 2, text: parts[i], o: i }; });
   boards.forEach(function (b, k) { items.push({ col: col(b.x, b.x + b.w, b.y + b.h / 2), y: b.y + b.h / 2, text: DIAG + k, o: -1 }); });
-  marks.forEach(function (m) { items.push({ col: col(m.x0, m.x1, (m.y0 + m.y1) / 2), y: (m.y0 + m.y1) / 2, text: m.text, o: m.text.charAt(0) === HEAD ? -2 : 1e6 }); });
+  marks.forEach(function (m) { items.push({ col: col(m.x0, m.x1, (m.y0 + m.y1) / 2), y: (m.y0 + m.y1) / 2, text: m.text, o: m.text.charAt(0) === HEAD || m.text.charAt(0) === ANSWER || m.text.charAt(0) === TEST ? -2 : 1e6 }); });
   // the stretches come in reading order: the ones printed on one line keep it (their boxes differ in
   // height by a letter with a tail, and the middle of the box would swap them)
   for (var i = 1; i < spans.length; i++) {
@@ -248,10 +249,10 @@ export function markedPage(parts, spans, boards, marks, cols) {
  * @returns {Promise<{ words: Word[], text: string, moves: string, marked: string, alphabet: string, cols: number, deg: number, layer: boolean }>}
  */
 export async function readPageText(img, boards, io) {
-  var layer = goodLayer(io.textLayer), deg = 0, cols = [{ x0: 0, x1: img.width, y0: 0, y1: img.height }], words, clean = img;
+  var layer = goodLayer(io.textLayer) || labelLayer(io.textLayer, boards), deg = 0, cols = [{ x0: 0, x1: img.width, y0: 0, y1: img.height }], words, clean = img;
   var bx = boards.map(function (b) { return b; });
   if (layer) {
-    words = /** @type {Word[]} */ (io.textLayer).filter(function (w) { return !bx.some(function (b) { return inside(w, b); }); });
+    words = /** @type {Word[]} */ (io.textLayer).filter(function (w) { return !isFontSign(w) && !bx.some(function (b) { return inside(w, b); }); });
   } else {
     var p = prepare(img);
     clean = p.img; deg = p.deg;
@@ -279,7 +280,7 @@ export async function readPageText(img, boards, io) {
   }
   var ordered = readingLines(words, cols);
   var alphabet = detectAlphabet(ordered, io.alphabet);
-  var spans = layer ? moveSpans(ordered) : wideSpans(ordered), parts = [];
+  var spans = layer ? moveSpans(ordered, true) : wideSpans(ordered), parts = [];
   var bold = spans.length ? boldSpans(clean, ordered, spans, !layer) : null;
   var scale = Math.max(1, 400 / (io.dpi || 300));
   for (var k = 0; k < spans.length; k++) {
@@ -293,7 +294,7 @@ export async function readPageText(img, boards, io) {
     }
     parts.push((bold ? (bold[k] ? MAIN : VAR) : '') + ' ' + txt);
   }
-  var marks = structureMarks(ordered, { cols: cols });
+  var marks = structureMarks(ordered, { cols: cols }).concat(answerMarks(ordered, readingLines(words, [{ x0: 0, x1: img.width, y0: 0, y1: img.height }]), function (lines) { return headerMark(/** @type {any} */ (headerTags(lines))).slice(1); }));
   var marked = markedPage(parts, spans, bx, marks, cols);
   return { words: ordered, text: ordered.map(function (wd) { return wd.text; }).join(' '), moves: parts.join(' '), marked: marked, alphabet: alphabet, cols: cols.length, deg: deg, layer: layer };
 }

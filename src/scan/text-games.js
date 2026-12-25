@@ -63,7 +63,7 @@ export function applyTextGames(results, games, textPages) {
   /** @type {Object<string, any>} */ var byId = {};
   results.forEach(function (r) { byId[r.id] = r; });
   results.forEach(function (r) {
-    delete r.tgame;
+    delete r.tgame; delete r.tags;
     if (textPages.indexOf(r.page) >= 0) r.tg = ''; else delete r.tg;
   });
   games.forEach(function (g) {
@@ -120,6 +120,8 @@ function positionMoves(r, g) {
   var c = new Chess(ln.fen), path = /** @type {string[]} */ ([]), list = [];
   mainOf(ln.text).some(function (san) { var m = c.move(san, { sloppy: true }); if (!m) return true; path.push(bare(m.san)); list.push({ san: m.san, sure: !doubt[path.join(' ')] }); return false; });
   if (!list.length) return '';
+  // the players of the position, printed with its answer
+  if (g.tags && (g.tags.White || g.tags.Black)) r.tags = g.tags;
   var was = r.movesList || [], sure = r.status === 'confirmed';
   // a reading unsure of its first move may have begun in the middle of the line
   if (!list[0].sure && (sure || list.length < was.length)) return '';

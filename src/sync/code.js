@@ -68,6 +68,11 @@ export function weakPassword(pass, login) {
   return !!login && p === String(login).trim().toLowerCase();
 }
 
+/** What a coach's password must be, as the project's Supabase settings ask («Minimum password length», «Letters and digits»). */
+export var COACH_PASSWORD_RULE = 'не короче 10 символов, латинские буквы и цифры';
+/** Is this new password of a coach good enough to send? @param {string} pass */
+export function coachPasswordOk(pass) { var p = String(pass || ''); return p.length >= 10 && /[A-Za-z]/.test(p) && /[0-9]/.test(p); }
+
 /** Checks a login and a password before sending them: error code or ''. */
 export function checkLogin(login, pass, pass2) {
   if (!String(login || '').trim()) return 'no_login';

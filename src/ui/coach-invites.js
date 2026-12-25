@@ -5,7 +5,7 @@
 //   * A new coach opens the link: <site>#coach-invite=<token>. The token is kept on this device
 //     (it survives the e-mail confirmation round trip) and is spent after the coach's sign-in.
 //     The token is in the hash part of the address: it is never sent to the web server.
-import { errorText } from '../sync/code.js';
+import { errorText, COACH_PASSWORD_RULE } from '../sync/code.js';
 
 export var INVITE_KEY = 'st.coachInvite';
 var KEEP_MS = 8 * 864e5; // a little longer than the link lives on the server
@@ -25,7 +25,7 @@ export function inviteLink(token, base) { return base + '#coach-invite=' + token
 export function inviteMessage(link, until) {
   return 'Здравствуйте! Приглашаю вас тренером в «Шахматную тетрадь».\n\n' +
     '1. Откройте ссылку (лучше в Safari или Chrome): ' + link + '\n' +
-    '2. В карточке «Я тренер» введите почту и придумайте пароль (не короче 8 символов) → «Зарегистрироваться».\n' +
+    '2. В карточке «Я тренер» введите почту и придумайте пароль (' + COACH_PASSWORD_RULE + ') → «Зарегистрироваться».\n' +
     '3. Откройте письмо с подтверждением почты и нажмите ссылку в нём. Если письма нет — проверьте «Спам».\n' +
     '4. Вернитесь на сайт и нажмите «Войти» с той же почтой и паролем — вы станете тренером.\n' +
     '5. Дальше — подсказки «Первые шаги» в разделе «Ученики»: добавить ученика, выдать ему код, назначить набор задач.\n\n' +

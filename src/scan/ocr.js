@@ -8,6 +8,7 @@ import { grayToCanvas } from './recognize.js';
 import { readPageText, goodLayer, ALPHABETS } from './page-text.js';
 import { moveSpans, boldSpans, MAIN, VAR } from './moves.js';
 import { markedText } from './segment.js';
+import { labelLayer } from './answers.js';
 
 // An engine: the OCR workers of ONE page at a time (their settings and the picture being read belong
 // to that page). Pages read at the same time have an engine each; engines are kept for the next
@@ -366,7 +367,7 @@ export async function ocrPage(img, boards, text) {
   function read(e, alphabet) { return readPageText(hi, rects, Object.assign({}, e ? ioOf(e) : NO_OCR, { textLayer: text ? text.layer : null, alphabet: alphabet, dpi: Math.round(200 * k) })); }
   try {
     // a page with a good text layer needs no OCR (and no OCR files)
-    if (goodLayer(text && text.layer)) res = await read(null, UNKNOWN);
+    if (goodLayer(text && text.layer) || labelLayer(text && text.layer, rects)) res = await read(null, UNKNOWN);
     else {
       await leadReady();
       if (chessOff) { await before; res = await withEngine(function (e) { return read(e, bookAlphabet); }, PAGE_TEXT_WAIT); }

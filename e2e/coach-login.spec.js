@@ -54,7 +54,7 @@ test('sign-up for an e-mail that is already registered: not «Письмо от�
   const errors = await openApp(page);
   await openAccount(page);
   await page.locator('#acc-email').fill('friend@example.com');
-  await page.locator('#acc-pass').fill('another-password');
+  await page.locator('#acc-pass').fill('another-password-1');
   await page.locator('#acc-up').click();
   await expect(page.locator('#acc-coach-st')).toHaveText('Эта почта уже зарегистрирована. Войдите со своим паролем или нажмите «Забыли пароль?».');
   await expect(page.locator('#acc-coach-st')).not.toContainText('Письмо отправлено');
@@ -104,7 +104,7 @@ test('«Забыли пароль?»: the e-mail, then the link (token-hash, any
   await dlg.locator('#np-1').fill('short');
   await dlg.locator('#np-2').fill('short');
   await dlg.locator('#np-save').click();
-  await expect(dlg.locator('#np-st')).toContainText('не короче 8');
+  await expect(dlg.locator('#np-st')).toContainText('не короче 10');
   await dlg.locator('#np-1').fill('new-password-1');
   await dlg.locator('#np-2').fill('new-password-1');
   await dlg.locator('#np-save').click();

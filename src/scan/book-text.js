@@ -20,6 +20,7 @@ import { classify, candidates, play, legal, placementDiff, DIAG } from './segmen
 import { Chess } from '../core/chess.js';
 import { tokenize, MAIN, VAR } from './moves.js';
 import { reachable } from './same-game.js';
+import { placeAnswers } from './answers.js';
 import { bookType, tidyText, isLong, longForm, pawnFiles } from './book-type.js';
 import { Core } from '../core/index.js';
 
@@ -67,7 +68,7 @@ export var P = {
  * @typedef {{ id: string, page: number, index: number, fen: string, side?: string, sideKnown?: boolean,
  *   task?: boolean, valid?: boolean, status?: string, join?: string }} Diagram
  * @typedef {{ t: string, kind: string, flag: string, num: number, dots: boolean, vars: string[], raw: string[],
- *   depth: number, page: number, diag: Diagram|null, layer?: boolean, bp?: number, own?: boolean, hole?: boolean, guess?: string, loose?: boolean, side?: boolean, tags?: Object<string, string> }} Tok
+ *   depth: number, page: number, diag: Diagram|null, layer?: boolean, bp?: number, own?: boolean, exercise?: boolean, hole?: boolean, guess?: string, loose?: boolean, side?: boolean, tags?: Object<string, string> }} Tok
  * @typedef {{ san: string, ti: number, how: string, tok?: string, d?: number, near?: number, alts?: string[], brk?: Diagram, fen?: string, sure?: boolean, odd?: boolean, skip?: boolean }} Mv
  *   odd: read from a variation's words, or right after a main-line word was skipped
  * @typedef {{ m: Mv, prev: Chain|null, n: number }} Chain
@@ -118,6 +119,7 @@ export function splitBook(text) {
  * @returns {Tok[]}
  */
 export function bookStream(pages, diagrams) {
+  pages = placeAnswers(pages, diagrams);
   /** @type {Object<string, Diagram>} */ var dmap = {};
   diagrams.forEach(function (d) { dmap[d.page + ':' + d.index] = d; });
   var toks = [], where = [], type = bookType(pages.map(function (pg) { return pg.text; }).join('\n'));
@@ -126,7 +128,7 @@ export function bookStream(pages, diagrams) {
       var m = /^ⓓ(\d+)$/.exec(t), tags = null;
       // a header with its tags («ⓗ{White=..&Black=..}», scan/page-text.js): the word is the mark alone
       if (t.charAt(0) === HEAD) { tags = parseTags(t.slice(1)); t = HEAD; }
-      toks.push(t); where.push({ page: pg.page, layer: !!pg.layer, diag: m ? dmap[pg.page + ':' + m[1]] || null : null, tags: tags });
+      toks.push(t); where.push({ page: pg.page, layer: !!pg.layer, diag: m ? dmap[pg.page + ':' + m[1]] || null : null, tags: tags, exercise: !!(/** @type {any} */ (pg).exercise) && !!m });
     });
   });
   var cls = /** @type {Tok[]} */ (/** @type {any} */ (classify(toks))), depth = 0, opened = -1;
@@ -146,6 +148,7 @@ export function bookStream(pages, diagrams) {
   cls.forEach(function (c, i) {
     c.page = where[i].page; c.diag = where[i].diag; c.layer = where[i].layer;
     if (where[i].tags) c.tags = where[i].tags;
+    if (where[i].exercise) c.exercise = true;
   });
   // «8... 9.Кf3»: the move between the two numbers is lost, so the one after them may stand on
   // another move than the last one read
@@ -490,6 +493,8 @@ export function segments(cls) {
     if (c.kind === 'result') { if (!innerResult(cls, i)) { cuts.push(i + 1); maxNum = 0; } }
     else if (c.kind === 'head') { cuts.push(i); maxNum = 0; }
     else if (c.kind === 'diag' && c.diag && c.diag.join === 'no' && usable(c)) { cuts.push(i); maxNum = 0; }
+    // an exercise and its answer (scan/answers.js): the header before the diagram is the cut
+    else if (c.kind === 'diag' && c.exercise && c.diag && c.diag.valid && c.diag.status !== 'skipped') { c.own = seenDiag = own = true; maxNum = 0; }
     // an ending printed from its diagram on, the moves numbered from 1 again
     else if (c.kind === 'diag' && taskGame(cls, i, maxNum)) { c.own = true; cuts.push(i); maxNum = 0; seenDiag = own = true; }
     else if (c.kind === 'diag' && usable(c)) {
@@ -1502,7 +1507,7 @@ export function gameStart(cls, lo, hi) {
   var type = /** @type {any} */ (cls)._type || {};
   var bare = lo > 0 && cls[lo].kind !== 'head' && !afterResult && hasHeads(cls) && !type.contrast;
   // the moves numbered from 1 start in the position of the part's first diagram
-  if (diags.length && startsAtDiagram(cls, diags[0]) >= 0) bare = true;
+  if (diags.length && (cls[diags[0]].exercise || startsAtDiagram(cls, diags[0]) >= 0)) bare = true;
   for (i = lo; i < hi && !bare; i++) {
     var c = cls[i];
     if (c.kind !== 'num' || numOf(c) !== 1 || c.dots || c.depth > 0 || c.flag === 'v' || !startsGame(cls, i)) continue;

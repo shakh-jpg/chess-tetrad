@@ -7,6 +7,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- Scan: books of exercises (E1-6). The answers printed at the end of the book («№ 3 A – B, place, year», then the
+  solution) go to their diagrams by the number of the test and of the diagram; the players come into the title of the
+  record. A move that cannot be read for sure is «?» as everywhere. Scan the pages with the answers too.
 - Groups of students for the coach (E12-1). «Ученики» has a switch «Группы | Все ученики»: cards of the groups, a page
   for every group (numbers, students, «+ Добавить учеников», «Переименовать», «Удалить группу»); a student may be in
   several groups. Students of no group are in «Индивидуально» (computed, not a group in the cloud). Groups can be
@@ -33,6 +36,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   opened again; the order of moves printed on one line (next entry) needs a new scan of the page.
 
 ### Fixed
+- Scan and PDF import: Russian text layers with the wrong encoding («Øàõ» for «Шах») and the piece signs of figurine
+  fonts («¥:c3» for «♗:c3») are read (E1-6). Numbers of the diagrams at the corner of the board are taken as printed.
+  When a position is impossible with White to move and no side is printed, it is Black's move.
+- The coach's password: the hint asks for what the server asks for (10 characters, Latin letters and digits). Signing in
+  with an older password works as before.
 - Scan: «e» and «c» misread for each other in the first moves («1. e4 e5» as «1. c4 c5») no longer lose the whole game
   (E1-9). When the printed first moves soon lead nowhere and with the other letter many more words read on, the other
   letter is taken; such a move is «?» until a diagram confirms it. Scans saved earlier are read again once.

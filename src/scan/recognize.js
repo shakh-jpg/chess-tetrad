@@ -411,6 +411,8 @@ function boardResult(res, marker, cnn) {
   });
   var side = marker ? marker.side : 'w';
   var problems = positionProblems(cells, side);
+  // no □/■ printed: a position impossible with White to move («the other king is in check») is Black's
+  if (!marker && problems.length && !positionProblems(cells, 'b').length) { side = 'b'; problems = []; }
   return {
     fen: mapToFen(cells, side, castlingFrom(cells)), cells: cells, low: low, lowCount: lowCount,
     side: side, sideKnown: !!marker, task: !!(marker && marker.task),
