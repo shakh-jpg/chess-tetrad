@@ -57,14 +57,17 @@ export var P = {
   bareCut: false, signCost: 0.2,
   // without bold type a bare «1.» starts a game when this many words read on from it (an example
   // of an opening in the text is shorter); a game no diagram is in needs as many main-line moves read
-  exampleMax: 8, looseMin: 10
+  exampleMax: 8, looseMin: 10,
+  // «e» and «c» misread for each other in the first moves: the words looked at, the most letters
+  // changed, how many words more must read on with the change, how far a reading is followed
+  ecWords: 6, ecMost: 2, ecGain: 4, ecFar: 30
 };
 
 /**
  * @typedef {{ id: string, page: number, index: number, fen: string, side?: string, sideKnown?: boolean,
  *   task?: boolean, valid?: boolean, status?: string, join?: string }} Diagram
  * @typedef {{ t: string, kind: string, flag: string, num: number, dots: boolean, vars: string[], raw: string[],
- *   depth: number, page: number, diag: Diagram|null, layer?: boolean, bp?: number, own?: boolean, hole?: boolean, loose?: boolean, side?: boolean, tags?: Object<string, string> }} Tok
+ *   depth: number, page: number, diag: Diagram|null, layer?: boolean, bp?: number, own?: boolean, hole?: boolean, guess?: string, loose?: boolean, side?: boolean, tags?: Object<string, string> }} Tok
  * @typedef {{ san: string, ti: number, how: string, tok?: string, d?: number, near?: number, alts?: string[], brk?: Diagram, fen?: string, sure?: boolean, odd?: boolean, skip?: boolean }} Mv
  *   odd: read from a variation's words, or right after a main-line word was skipped
  * @typedef {{ m: Mv, prev: Chain|null, n: number }} Chain
@@ -171,7 +174,50 @@ export function bookStream(pages, diagrams) {
     if (c.kind === 'diag' && !c.diag) c.kind = 'prose';
   });
   sideWords(cls);
+  mendFirstMoves(cls);
   return cls;
+}
+
+/**
+ * The OCR takes «e» for «c» and back («1. e4 e5» -> «1. c4 c5»), and a game from move 1 breaks off at
+ * the first move the wrong pawn does not allow. Where the printed first moves soon lead nowhere and
+ * with the other letter in one or two of them many more words read on, the other letter is taken.
+ * Such a move is a guess (c.guess): «под вопросом» until a diagram confirms it; when other letters
+ * read as far ('amb'), the moves after it are doubtful too. @param {Tok[]} cls
+ */
+function mendFirstMoves(cls) {
+  cls.forEach(function (one, i) {
+    if (one.kind !== 'num' || numOf(one) !== 1 || one.dots || /\.{2,}/.test(one.t) || one.depth || one.layer) return;
+    /** @type {Tok[]} */ var pawns = [];
+    for (var j = i + 1, n = 0; j < cls.length && n < P.ecWords; j++) {
+      var c = cls[j];
+      if (c.kind === 'diag' || c.kind === 'head' || c.kind === 'result') break;
+      if (c.kind !== 'move' || c.depth) continue;
+      n++;
+      if (/^[ce][1-8]$/.test(c.vars[0])) pawns.push(c);
+    }
+    if (!pawns.length) return;
+    var need = Math.max(P.exampleMax, runFrom(cls, i, START_FEN, P.ecFar) + P.ecGain);
+    if (need > P.ecFar) return;
+    var most = 0, tie = false, /** @type {Tok[]} */ best = [];
+    /** @param {Tok[]} set */
+    var flip = function (set) { set.forEach(function (w) { w.vars = w.vars.map(function (v) { return v.replace(/[ce](?=[1-8]$)/, function (f) { return f === 'c' ? 'e' : 'c'; }); }); }); };
+    /** @param {Tok[]} set @param {number} from */
+    (function tryFrom(set, from) {
+      if (set.length) {
+        flip(set);
+        var far = runFrom(cls, i, START_FEN, P.ecFar);
+        flip(set);
+        // (as far as another one: the one that changes fewer letters)
+        if (far > most) { most = far; best = set; tie = false; }
+        else if (far === most) { tie = true; if (set.length < best.length) best = set; }
+      }
+      if (set.length < P.ecMost) for (var k = from; k < pawns.length; k++) tryFrom(set.concat([pawns[k]]), k + 1);
+    })([], 0);
+    if (most < need) return;
+    flip(best);
+    best.forEach(function (w) { w.guess = tie ? 'amb' : 'swap'; });
+  });
 }
 
 /**
@@ -1406,7 +1452,7 @@ export function readBookGames(pages, diagrams, opts) {
 
 // The version of the reading rules: raise it when a release changes them, or the review of a scan
 // saved earlier goes on showing the readings made by the old rules (no version: before 2026-12-24).
-export var READING = 2;
+export var READING = 3;
 
 /**
  * The stream and its game segments, each with a key of everything its reading depends on (the
@@ -1582,11 +1628,12 @@ function buildGame(cls, lo, hi, lines, kind, main, verified, used, id) {
       // unconfirmed: only a word read exactly, that nothing else reads as, in the main text right after the last move
       // (a word of a comment in another notation is no sure move of the main line)
       var note = !!type.contrast && !type.bold && m.ti >= 0 && cls[m.ti].flag === 'v';
-      var sure = m.how === 'coach' || (!note && m.how !== 'ins' && m.how !== 'sub' && !main.amb[k] && (verified[k] ? true : alone(m) && !m.odd && !m.skip && !(li > 0 && kind !== 'fresh')));
+      var guess = m.ti >= 0 ? cls[m.ti].guess : '';
+      var sure = m.how === 'coach' || (!note && m.how !== 'ins' && m.how !== 'sub' && !main.amb[k] && (verified[k] ? true : !guess && alone(m) && !m.odd && !m.skip && !(li > 0 && kind !== 'fresh')));
       /** @type {TNode} */ var node = { san: m.san, fen: fi, parent: at, kids: [], ti: m.ti, how: m.how, sure: sure, main: true, line: li, d: m.d, near: m.near, tok: m.tok };
       /** @type {any} */ (node).amb = !!main.amb[k] || note; // (a diagram does not make a word of the comments sure)
       /** @type {any} */ (node).ver = !!verified[k] && sure;
-      /** @type {any} */ (node).why = sure ? '' : m.how === 'ins' || m.how === 'sub' ? m.how : note ? 'odd' : main.amb[k] ? 'amb' : m.how !== 'exact' ? 'close' : m.near ? 'near' : m.odd ? 'odd' : m.skip ? 'skip' : '?';
+      /** @type {any} */ (node).why = sure ? '' : m.how === 'ins' || m.how === 'sub' ? m.how : note ? 'odd' : guess ? guess : main.amb[k] ? 'amb' : m.how !== 'exact' ? 'close' : m.near ? 'near' : m.odd ? 'odd' : m.skip ? 'skip' : '?';
       at.kids.push(node); at = node;
     });
     roots.push(root);
