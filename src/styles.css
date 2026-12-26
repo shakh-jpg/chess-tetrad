@@ -477,6 +477,7 @@ input.mono { letter-spacing: .04em; }
 .cv-sets { display: flex; flex-direction: column; gap: 6px; }
 .cv-set { display: grid; grid-template-columns: minmax(0, 1fr) minmax(80px, 160px) auto; gap: 8px; align-items: center; font-size: 13px; }
 .cv-set-t { min-width: 0; overflow-wrap: anywhere; }
+.cv-set-r { display: inline-flex; align-items: center; gap: 4px; justify-self: end; }
 .cv-set-n { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cv-pbar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--line); min-width: 60px; }
 .cv-pb-ok { background: var(--good); } .cv-pb-bad { background: var(--bad); }
@@ -649,7 +650,9 @@ a.btn { text-decoration: none; color: inherit; }
 .gp-set summary::-webkit-details-marker { display: none; }
 .gp-set summary::after { content: ''; position: absolute; right: 16px; top: 18px; width: 8px; height: 8px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .gp-set[open] summary::after { transform: rotate(225deg); top: 22px; }
-.gp-set-t { font-weight: 600; overflow-wrap: anywhere; }
+.gp-set-head { display: flex; align-items: center; gap: 6px; }
+.gp-set-t { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.gp-set-ren { flex-shrink: 0; }
 .gp-set-who { list-style: none; margin: 0; padding: 0 14px 6px; }
 .gp-set-who li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .gp-set-who .cv-pbar { flex: 1 0 100%; order: 3; }

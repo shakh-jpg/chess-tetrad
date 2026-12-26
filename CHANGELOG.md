@@ -10,6 +10,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Scan: books of exercises (E1-6). The answers printed at the end of the book («№ 3 A – B, place, year», then the
   solution) go to their diagrams by the number of the test and of the diagram; the players come into the title of the
   record. A move that cannot be read for sure is «?» as everywhere. Scan the pages with the answers too.
+- Readable names (AG-5): an imported or scanned file gives «Praktikum po taktike (2015)» instead of
+  «2015-praktikum_po_taktike»; scans made before are still found. «✎» renames an own book, and the coach can rename an
+  assigned set (a group's «Задания», «По наборам» in the student's card): the students get the new name with the next
+  sync. The app's own books («Мои партии», «Уроки», «Партии учеников» …) keep their names. No new SQL.
 - Groups of students for the coach (E12-1). «Ученики» has a switch «Группы | Все ученики»: cards of the groups, a page
   for every group (numbers, students, «+ Добавить учеников», «Переименовать», «Удалить группу»); a student may be in
   several groups. Students of no group are in «Индивидуально» (computed, not a group in the cloud). Groups can be

@@ -130,7 +130,16 @@ export async function fakeCloud(page, role, opts) {
         if (window.__cloudFail === 'assignSet:answer') throw new TypeError('Failed to fetch');
         return { setId: plan.setId, already: sids.filter((x) => have.includes(x)) };
       },
-      setStudents: async (id) => { step('setStudents', id); return assignments.filter((a) => a.set_id === id).map((a) => a.student_id); }
+      setStudents: async (id) => { step('setStudents', id); return assignments.filter((a) => a.set_id === id).map((a) => a.student_id); },
+      renameSet: async (id, title) => {
+        step('renameSet', id, title);
+        const s = sets.find((x) => x.id === id);
+        if (s) {
+          s.title = title;
+          if (opts && opts.syncKey) localStorage.setItem(opts.syncKey, JSON.stringify(sets.map((x) => [x.id, x.title])));
+        }
+        return !!s;
+      }
     };
     const groupsApi = groups ? {
       createGroup: async (name) => { step('createGroup', name); const g = { id: 'n' + (groups.length + 1), name }; groups.push(g); return Object.assign({}, g); },
@@ -155,8 +164,17 @@ export async function fakeCloud(page, role, opts) {
       deleteStudent: async () => null,
       signOut: async () => null,
       // student side
-      fetchAssigned: async () => ({ sets: [{ id: 'A', title: 'Мат в 1 ход', source: 'Учебник', created_at: iso(now - 25 * DAY), allow_solution: false,
-        set_items: [{ id: 'a0', position: 0, kind: 'puzzle', title: 'Задача 1', start_fen: FEN, movetext: '1. Rd8#' }] }], progress: [] }),
+      fetchAssigned: async () => {
+        if (opts && opts.syncKey) {
+          try {
+            const saved = JSON.parse(localStorage.getItem(opts.syncKey) || '[]');
+            saved.forEach(([id, title]) => { const s = sets.find((x) => x.id === id); if (s) s.title = title; });
+          } catch { /* ignore */ }
+        }
+        const setA = sets.find((x) => x.id === 'A') || sets[0];
+        return { sets: [{ id: setA.id, title: setA.title, source: setA.source, created_at: setA.created_at, allow_solution: false,
+          set_items: [{ id: 'a0', position: 0, kind: 'puzzle', title: 'Задача 1', start_fen: FEN, movetext: '1. Rd8#' }] }], progress: [] };
+      },
       pushProgress: async (rows) => { log.push(['progress', rows]); return rows.length; },
       pushAttempts: async (rows) => { log.push(['attempts', rows]); return rows.length; },
       pushGames: async (rows) => { log.push(['games', rows]); return { ok: true, saved: rows.length, skipped: 0, limit: false }; },

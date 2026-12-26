@@ -84,11 +84,13 @@ export function groupSetRowText(row) {
 /**
  * «Задания» of a group: the sets of its present students, the newest first; a press opens the students.
  * @param {Data & {sets?: any[]}} data @param {{students: any[]}} st coachStats of the students of the group only
+ * @param {{offline?: boolean}} [opts]
  */
-export function groupSetsHTML(data, st) {
-  var n = st.students.length;
+export function groupSetsHTML(data, st, opts) {
+  var n = st.students.length, off = opts && opts.offline ? ' disabled' : '';
   var html = groupSets(data, st).map(function (set) {
-    return '<details class="gp-set" data-set="' + esc(set.id) + '"><summary><span class="gp-set-t">' + esc(set.title) + '</span>' +
+    return '<details class="gp-set" data-set="' + esc(set.id) + '"><summary><span class="gp-set-head"><span class="gp-set-t">' + esc(set.title) + '</span>' +
+      '<button type="button" class="icon-btn gp-set-ren" data-renset="' + esc(set.id) + '" title="Переименовать набор" aria-label="Переименовать набор «' + esc(set.title) + '»"' + off + '>✎</button></span>' +
       '<span class="hint-note">у ' + set.rows.length + ' из ' + n + ' · решено ' + set.solved + ' из ' + set.total + '</span>' + progressBar(set.solved, set.failed, set.total) + '</summary>' +
       '<ul class="gp-set-who">' + st.students.map(function (s) {
         var r = set.rows.filter(function (/** @type {any} */ x) { return x.student === s.id; })[0];

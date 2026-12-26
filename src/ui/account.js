@@ -21,6 +21,7 @@ import { makeCloudBackup, parseCloudBackup, backupToData, backupSetsToBooks } fr
 import { countLabel } from './plural.js';
 import { itemDoubtCount, doubtBadgeHTML, doubtSummary, doubtWarningText } from './assign-doubt.js';
 import { ensureBook } from './record.js';
+import { BOOK_NAME_MAX, cleanTitle } from '../books/book-name.js';
 import { setCloudCopy } from './data-dialog.js';
 import { nav } from './shell.js';
 import { playHooks } from '../play/play.js';
@@ -625,9 +626,12 @@ export function initAccount(ctx) {
     var st = coachStats(Object.assign({}, data, { students: data.students.filter(function (s) { return ids.indexOf(s.id) >= 0; }) }), Date.now());
     if (groupTab.page !== page) groupTab = { page: page, tab: '' };
     el.innerHTML = groupPageHTML(page, name, st.group, studentRows(st, null, null, false), { offline: lastGot.offline, noAttempts: (data.missing || []).indexOf('attempts') >= 0,
-      tab: groupTab.tab, sets: groupSets(data, st).length, setsHTML: groupSetsHTML(data, st) });
+      tab: groupTab.tab, sets: groupSets(data, st).length, setsHTML: groupSetsHTML(data, st, { offline: lastGot.offline }) });
     if (routeId) nav.setTitle(name);
     if (!group) return;
+    el.querySelectorAll('[data-renset]').forEach(function (b) {
+      b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); renameSetDialog(b.getAttribute('data-renset')); });
+    });
     el.querySelectorAll('[data-tab]').forEach(function (b) {
       b.addEventListener('click', function () {
         groupTab.tab = b.getAttribute('data-tab');
@@ -648,6 +652,39 @@ export function initAccount(ctx) {
     var add = el.querySelector('#gp-add'); // not in «Задания»
     if (add) add.addEventListener('click', function () { groupsUI.edit(group.id, { only: 'students' }); });
     el.querySelector('#gp-del').addEventListener('click', function () { groupsUI.remove(group.id); });
+  }
+
+  // «✎» at an assigned set (group «Задания» or student card): updates sets.title in the cloud
+  function renameSetDialog(setId) {
+    if (!lastGot || lastGot.offline) return;
+    var data = lastGot.data, set = (data.sets || []).filter(function (x) { return x.id === setId; })[0];
+    if (!set) return;
+    var m = ctx.openModal('<h3>Переименовать набор</h3>' +
+      '<label class="fld">Название<input class="gr-title" type="text" maxlength="' + BOOK_NAME_MAX + '" autocomplete="off" value="' + esc(set.title) + '"></label>' +
+      '<p class="hint-note">Новое название увидят все ученики, которым назначен этот набор, после синхронизации.</p>' +
+      '<p class="status gr-st" role="status"></p>' +
+      '<div class="modal-act"><button type="button" class="btn" data-close>Отмена</button><button type="button" class="btn primary gr-save">Сохранить</button></div>', 'gr-modal');
+    var input = m.el.querySelector('.gr-title'), btn = m.el.querySelector('.gr-save'), st = m.el.querySelector('.gr-st');
+    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') btn.click(); });
+    input.focus();
+    btn.addEventListener('click', async function () {
+      if (btn.disabled) return;
+      var title = cleanTitle(input.value, BOOK_NAME_MAX);
+      if (!title) { st.className = 'status bad gr-st'; st.textContent = 'Введите название набора.'; input.focus(); return; }
+      if (title === set.title) { m.close(); return; }
+      btn.disabled = true; st.className = 'status gr-st'; st.textContent = 'Сохраняю…';
+      try {
+        var ok = await api.renameSet(set.id, title);
+        if (!ok) { st.className = 'status bad gr-st'; st.textContent = 'Набор уже удалили на другом устройстве. Закройте окно и нажмите «Обновить».'; return; }
+        set.title = title;
+        ctx.lsSet(COACH_CACHE, { at: lastGot.at, data: data });
+        m.close();
+        drawStudents(nav.route());
+        ctx.toast('Набор «' + set.title + '» переименован.');
+      } catch (e) {
+        st.className = 'status bad gr-st'; st.textContent = errMsg(e);
+      } finally { btn.disabled = false; }
+    });
   }
 
   function drawCardGroups(sid, nick) {
@@ -717,7 +754,7 @@ export function initAccount(ctx) {
     var off = got.offline ? ' disabled' : '';
     var games = gamesOf(data, sid).slice().sort(function (a, b) { return Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a.updated_at || a.created_at || 0); });
     el.innerHTML = studentDetailHTML(s, {
-      noAttempts: noAttempts, noBack: true,
+      noAttempts: noAttempts, noBack: true, offline: got.offline,
       headActions: '<div class="seg wrap cv-acts"><button class="btn primary" id="cv-assign"' + off + '>Назначить набор</button><button class="btn" id="cv-report">Отчёт для родителей</button><button class="btn" id="cv-play"' + off + '>Вызвать на партию</button></div>',
       beforeTiles: groupsOn(data) ? '<div class="gr-line" id="cv-groups" data-card="' + esc(sid) + '"></div>' : '',
       afterTiles: studentGamesHTML(games, { missing: missing.indexOf('games') >= 0, nick: s.nick, now: Date.now(), offline: got.offline })
@@ -760,6 +797,7 @@ export function initAccount(ctx) {
       try { await api.deleteStudent(sid); ctx.toast('Ученик «' + s.nick + '» удалён.'); var up = cardParent(); lastGot = null; nav.go('students', up, { replace: true }); } catch (e) { ctx.toast(errMsg(e)); }
     });
     el.querySelectorAll('[data-game]').forEach(function (b) { b.addEventListener('click', function () { openStudentGame(b.getAttribute('data-game'), s.nick); }); });
+    el.querySelectorAll('[data-renset]').forEach(function (b) { b.addEventListener('click', function () { renameSetDialog(b.getAttribute('data-renset')); }); });
     el.querySelectorAll('[data-review]').forEach(function (b) {
       b.addEventListener('click', async function () {
         var id = b.getAttribute('data-review'), g = (data.games || []).filter(function (x) { return x.id === id; })[0];
