@@ -83,9 +83,9 @@ export function createApi(client, opts) {
   async function fetchGroups() {
     var me = await rpc('whoami');
     if (!me || me.groups !== true) return null;
-    var r = await Promise.all([pageAll(client, 'groups', 'id, name, created_at', ['created_at', 'id']), pageAll(client, 'group_members', 'group_id, student_id', ['group_id', 'student_id'])]);
+    var r = await Promise.all([pageAll(client, 'groups', 'id, name, created_at' + (me.leaders === true ? ', leaders' : ''), ['created_at', 'id']), pageAll(client, 'group_members', 'group_id, student_id', ['group_id', 'student_id'])]);
     if (r.some(function (x) { return x.error && isMissing(x.error, 'group'); })) return null; // right after the SQL the API may not know the tables yet
-    return { groups: unwrap(r[0]) || [], members: unwrap(r[1]) || [] };
+    return { groups: unwrap(r[0]) || [], members: unwrap(r[1]) || [], leaders: me.leaders === true };
   }
   async function session() { var r = await client.auth.getSession(); return (r && r.data && r.data.session) || null; }
 
@@ -239,13 +239,17 @@ export function createApi(client, opts) {
       if (r[6].error) { if (isMissing(r[6].error, 'student_games')) missing.push('games'); else unwrap(r[6]); }
       else games = r[6].data || [];
       return { students: unwrap(r[0]), sets: unwrap(r[1]), assignments: unwrap(r[2]), items: unwrap(r[3]), progress: unwrap(r[4]), attempts: attempts, games: games,
-        groups: r[7] ? r[7].groups : null, members: r[7] ? r[7].members : [], missing: missing };
+        groups: r[7] ? r[7].groups : null, members: r[7] ? r[7].members : [], leaders: !!r[7] && r[7].leaders, missing: missing };
     },
     // ---- groups of students (migration 20261223000001). The owner is always the signed-in coach; the
     // database refuses another coach's group or student.
     createGroup: async function (name) { return unwrap(await client.from('groups').insert({ name: name }).select('id, name, created_at').single()); },
     // false: there is no such group any more
     renameGroup: async function (id, name) { return (unwrap(await client.from('groups').update({ name: name }).eq('id', id).select('id')) || []).length > 0; },
+    // the leaderboard (migration 20261226000001): whoami() says leaders: true when it is there
+    setGroupLeaders: async function (id, on) { return (unwrap(await client.from('groups').update({ leaders: on }).eq('id', id).select('id')) || []).length > 0; },
+    groupLeaders: function (id) { return rpc('group_leaders', { p_group: id }); },
+    myLeaders: function () { return rpc('my_leaders'); },
     deleteGroup: async function (id) { return unwrap(await client.from('groups').delete().eq('id', id)); },
     // rows: [{group_id, student_id}]; those already there (another device) are skipped
     addGroupMembers: async function (rows) { return unwrap(await client.from('group_members').upsert(rows, { onConflict: 'group_id,student_id', ignoreDuplicates: true })); },

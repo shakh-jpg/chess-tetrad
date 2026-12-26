@@ -957,3 +957,19 @@ a.btn { text-decoration: none; color: inherit; }
 .acc-steps li { margin: .15em 0; }
 .ci-msg summary { cursor: pointer; margin-top: .4em; }
 .ci-msg pre { white-space: pre-wrap; word-break: break-word; font: inherit; font-size: .9em; margin: .4em 0 0; }
+
+/* leaderboard of a group (ui/leaders.js) */
+.gr-switch.three { grid-template-columns: repeat(3, 1fr); }
+.gr-switch.three .btn { padding-left: 6px; padding-right: 6px; }
+.ld-card { display: flex; flex-direction: column; gap: 10px; padding: 14px; margin-top: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.ld-card .page-sub, .ld-card p { margin: 0; }
+.ld-top, .ld-all { list-style: none; margin: 0; padding: 0; }
+.ld-top li, .ld-all li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 44px; padding: 8px 0; border-top: 1px solid var(--line); }
+.ld-top li:first-child, .ld-all li:first-child { border-top: 0; }
+.ld-top b, .ld-all b { min-width: 0; overflow-wrap: anywhere; }
+.ld-top .me b { color: var(--accent); }
+.ld-n { flex: none; width: 28px; height: 28px; display: inline-grid; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ld-all b { flex: 1; } .ld-all .hint-note { flex: 1 0 100%; padding-left: 38px; }
+.ld-p { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ld-on { min-height: 44px; }
+.ld-rules summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--accent); }

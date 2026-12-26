@@ -117,24 +117,24 @@ export function groupSets(data, st) {
 }
 
 /**
- * A group's page: the numbers, the tabs «Ученики | Задания» («Лидеры» later) and .gp-body under them.
+ * A group's page: the numbers, the tabs «Ученики | Задания | Лидеры» and .gp-body under them.
  * «Индивидуально» has no tabs and nothing for everybody at once: its students study apart.
  * @param {string} page @param {string} name @param {{students: number, activeWeek: number, due: number, solved: number, total: number}} g
- * @param {string} rowsHTML the students @param {{offline: boolean, noAttempts: boolean, tab?: string, sets?: number, setsHTML?: string}} opts tab: 'sets' | ''
+ * @param {string} rowsHTML the students @param {{offline: boolean, noAttempts: boolean, tab?: string, sets?: number, setsHTML?: string, leadersHTML?: string}} opts tab: 'sets' | 'leaders' | ''; leadersHTML: undefined before the SQL
  */
 export function groupPageHTML(page, name, g, rowsHTML, opts) {
-  var off = opts.offline ? ' disabled' : '', solo = page === SOLO, sets = !solo && opts.tab === 'sets';
+  var off = opts.offline ? ' disabled' : '', solo = page === SOLO, open = solo ? '' : opts.tab === 'sets' || (opts.tab === 'leaders' && opts.leadersHTML !== undefined) ? opts.tab : '';
   var all = opts.offline || !g.students ? ' disabled' : ''; // what is done for everybody
   /** @param {string} id @param {string} text */
-  function tab(id, text) { var on = sets === (id === 'sets'); return '<button type="button" class="btn' + (on ? ' on' : '') + '" data-tab="' + id + '" aria-pressed="' + on + '">' + text + '</button>'; }
+  function tab(id, text) { var on = open === id; return '<button type="button" class="btn' + (on ? ' on' : '') + '" data-tab="' + id + '" aria-pressed="' + on + '">' + text + '</button>'; }
   return '<div class="cv-head gp-head"><h4>' + esc(name) + '</h4>' + (solo ? '' :
     '<div class="seg wrap cv-acts"><button type="button" class="btn primary" id="gp-assign"' + all + '>Назначить набор</button><button type="button" class="btn" id="gp-lesson"' + all + '>Начать урок</button><button type="button" class="btn" id="gp-rename"' + off + '>Переименовать</button></div>') + '</div>' +
     (!solo && !g.students ? '<p class="hint-note gp-why">В группе пока никого нет. Добавьте учеников, и можно будет назначить набор и начать урок.</p>' : '') +
     '<div class="cv-tiles gp-tiles">' + tile(g.students, countLabel(g.students, 'ученик', 'ученика', 'учеников').replace(/^\d+ /, '')) +
     tile(opts.noAttempts ? '—' : g.activeWeek, 'занимались за неделю') + tile(g.due, 'пора повторить', g.due ? 'due' : '') +
     tile(pct(g.solved, g.total) + '%', 'решено (' + g.solved + ' из ' + g.total + ')', 'gp-wide') + '</div>' +
-    (solo ? '' : '<div class="gr-switch gp-tabs" role="group" aria-label="Что показать">' + tab('', 'Ученики') + tab('sets', 'Задания' + (opts.sets ? ' · ' + opts.sets : '')) + '</div>') +
-    '<div class="gp-body">' + (sets ? opts.setsHTML || '' : (solo ? '<p class="hint-note">Ученики, которые не входят ни в одну группу. Добавить в группу можно в карточке ученика.</p>' : '') +
+    (solo ? '' : '<div class="gr-switch gp-tabs' + (opts.leadersHTML === undefined ? '' : ' three') + '" role="group" aria-label="Что показать">' + tab('', 'Ученики') + tab('sets', 'Задания' + (opts.sets ? ' · ' + opts.sets : '')) + (opts.leadersHTML === undefined ? '' : tab('leaders', 'Лидеры')) + '</div>') +
+    '<div class="gp-body">' + (open === 'leaders' ? opts.leadersHTML : open === 'sets' ? opts.setsHTML || '' : (solo ? '<p class="hint-note">Ученики, которые не входят ни в одну группу. Добавить в группу можно в карточке ученика.</p>' : '') +
     (rowsHTML ? '<div class="acc-list">' + rowsHTML + '</div>' : '<p class="empty-note">В группе пока никого нет.</p>') +
     (solo ? '' : '<button type="button" class="btn add-dashed" id="gp-add"' + off + '>+ Добавить учеников</button>' +
       (rowsHTML ? '<p class="hint-note">Убрать ученика из группы можно там же: снимите галочку. Уже назначенные наборы у него останутся.</p>' : ''))) + '</div>' +

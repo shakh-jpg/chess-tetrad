@@ -143,6 +143,8 @@ export async function fakeCloud(page, role, opts) {
     };
     const groupsApi = groups ? {
       createGroup: async (name) => { step('createGroup', name); const g = { id: 'n' + (groups.length + 1), name }; groups.push(g); return Object.assign({}, g); },
+      setGroupLeaders: async (id, on) => { step('setGroupLeaders', id, on); const g = groups.find((x) => x.id === id); if (g) g.leaders = on; return !!g; },
+      groupLeaders: async (id) => { step('groupLeaders', id); return opts.leaders; },
       renameGroup: async (id, name) => { step('renameGroup', id, name); const g = groups.find((x) => x.id === id); if (g) g.name = name; return !!g; },
       deleteGroup: async (id) => { step('deleteGroup', id); groups.splice(groups.findIndex((x) => x.id === id), 1); members = members.filter((m) => m.group_id !== id); return null; },
       addGroupMembers: async (rows) => { step('addGroupMembers', rows); members = members.concat(rows); return null; },
@@ -152,8 +154,9 @@ export async function fakeCloud(page, role, opts) {
     const api = Object.assign({
       session: async () => ({ user: { id: 'coach-1' } }),
       onAuthChange: () => {},
-      whoami: async () => role === 'coach' ? { role: 'coach', display_name: 'Тренер Тест' } : { role: 'student', student_id: 's1', nick: 'Тимур', coach_name: 'Тренер Тест' },
-      coachOverview: async () => { if (window.__cloudFail === 'overview') throw new TypeError('Failed to fetch'); log.push(['overview']); return JSON.parse(JSON.stringify({ students, sets, assignments, items, progress, attempts, games: games || [], groups, members, missing: games ? [] : ['games'] })); },
+      whoami: async () => role === 'coach' ? { role: 'coach', display_name: 'Тренер Тест' } : { role: 'student', student_id: 's1', nick: 'Тимур', coach_name: 'Тренер Тест', leaders: !!(opts && opts.myLeaders) },
+      myLeaders: async () => { step('myLeaders'); return opts.myLeaders; },
+      coachOverview: async () => { if (window.__cloudFail === 'overview') throw new TypeError('Failed to fetch'); log.push(['overview']); return JSON.parse(JSON.stringify({ students, sets, assignments, items, progress, attempts, games: games || [], groups, members, leaders: !!(opts && opts.leaders), missing: games ? [] : ['games'] })); },
       coachBackup: async () => ({ coach: { display_name: 'Тренер Тест' }, students: students.map((s) => Object.assign({ user_id: 'DEVICE-' + s.id }, s)), sets, items, assignments, progress, attempts, lessons: [],
         games: (games || []).map((g) => Object.assign({ start_fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', movetext: moves[g.id] }, g)) }),
       studentGame: async (id) => { log.push(['studentGame', id]); const g = (games || []).find((x) => x.id === id); return Object.assign({ start_fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', movetext: moves[id] }, g); },

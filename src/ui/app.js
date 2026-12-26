@@ -38,6 +38,7 @@ import { movesHTML } from './moves-view.js';
 import { solutionLocked, isRemoteBook } from '../sync/model.js';
 import { nav } from './shell.js';
 import { dueQueue, tasksHTML, dueStripHTML } from './tasks.js';
+import { studentLeadersHTML } from './leaders.js';
 import { streak as srsStreak } from '../srs/srs.js';
 import { RECORD_BOOK } from './record.js';
 import { playLocked, onPlayLock } from '../play/lock.js';
@@ -441,8 +442,12 @@ import { savePageImages } from '../pdf-import/page-images.js';
   // ================= «Задания» (student) =================
   function renderTasks() {
     var host = $('#tasks-body'); if (!host || nav.section() !== 'tasks') return;
-    host.innerHTML = tasksHTML({ books: S.books, now: Date.now(), streak: srsStreak(lsGet('st.log', {}), Date.now()) });
+    host.innerHTML = tasksHTML({ books: S.books, now: Date.now(), streak: srsStreak(lsGet('st.log', {}), Date.now()),
+      leadersHTML: nav.role() === 'student' ? studentLeadersHTML(leaders, leadersUnit) : '' });
   }
+  // my_leaders() of the student (ui/account.js); kept in memory only: these are other children's nicks
+  var leaders = [], leadersUnit = 'week';
+  export function setLeaders(list) { leaders = list || []; renderTasks(); }
   // «Профиль»: the student sees the own numbers on top (as in the prototype)
   function renderProfile() {
     var host = $('#pf-tiles'); if (!host) return;
@@ -830,6 +835,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
     $('#tasks-body').addEventListener('click', function (e) {
       var a;
       if (e.target.closest('#tk-repeat')) { startRepeat(); return; }
+      if ((a = e.target.closest('[data-lead]'))) { leadersUnit = a.getAttribute('data-lead'); renderTasks(); $('#tasks-body [data-lead="' + leadersUnit + '"]').focus({ preventScroll: true }); return; }
       if ((a = e.target.closest('[data-set]'))) openSet(a.getAttribute('data-set'));
     });
     bindBoard();
@@ -961,7 +967,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
     Live.init();
     Play.init();
     themeLabel();
-    nav.onShow('tasks', function () { renderTasks(); });
+    nav.onShow('tasks', function () { renderTasks(); if (tasksHook) tasksHook(); });
     nav.onShow('profile', function () { renderProfile(); });
     nav.onShow('tetrad', function () { renderLibrary(); });
     nav.onShow('new', function () {
@@ -995,13 +1001,16 @@ export function setProgressHook(fn) { progressHook = fn; }
 // One attempt for the coach's statistics only (no spaced repetition): attemptHook(book, item, attempt)
 var attemptHook = null;
 export function setAttemptHook(fn) { attemptHook = fn; }
+// «Задания» are opened: fresh leaders of the group
+var tasksHook = null;
+export function setTasksHook(fn) { tasksHook = fn; }
 // Student's recorded games -> the coach: gamesHook(item, deleted)
 var gamesHook = null;
 export function setGamesHook(fn) { gamesHook = fn; }
 
 // What the account/sync UI needs from the app.
 export function appContext() {
-  return { S: S, Store: Store, toast: toast, openModal: openModal, renderAll: renderAll, esc: esc, lsGet: lsGet, lsSet: lsSet,
+  return { S: S, Store: Store, toast: toast, openModal: openModal, renderAll: renderAll, esc: esc, lsGet: lsGet, lsSet: lsSet, setLeaders: setLeaders,
     openItem: function (book, item) { S.book = book; S.filter = 'all'; loadItem(book, item); showBoard(); },
     // a book in the library of «Тетрадь» (on a phone its «Библиотека» pane)
     openBook: function (book) {

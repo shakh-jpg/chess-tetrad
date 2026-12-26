@@ -22,6 +22,7 @@ import { countLabel } from './plural.js';
 import { itemDoubtCount, doubtBadgeHTML, doubtSummary, doubtWarningText } from './assign-doubt.js';
 import { ensureBook } from './record.js';
 import { BOOK_NAME_MAX, cleanTitle } from '../books/book-name.js';
+import { groupLeadersHTML } from './leaders.js';
 import { setCloudCopy } from './data-dialog.js';
 import { nav } from './shell.js';
 import { playHooks } from '../play/play.js';
@@ -196,11 +197,24 @@ export function initAccount(ctx) {
         if (api.onAuthChange) api.onAuthChange(function (ev) { if (ev === 'PASSWORD_RECOVERY') setTimeout(openNewPassword, 0); });
         var refresh = sync.refreshRole, syncNow = sync.syncNow;
         sync.refreshRole = async function () { var r = await refresh(); roleChanged(); return r; };
-        sync.syncNow = async function () { var r = await syncNow(); roleChanged(); return r; };
+        sync.syncNow = async function () { var r = await syncNow(); roleChanged(); loadLeaders(); return r; };
         return sync;
       }).catch(function (e) { readyP = null; throw e; });
     }
     return readyP;
+  }
+
+  // The student's leaders: after a sync and when «Задания» are opened (what was just solved is sent first).
+  // Without the SQL whoami() has no «leaders» and nothing is asked.
+  var leadersRun = 0;
+  async function loadLeaders() {
+    var p = sync && sync.state.role === 'student' ? sync.state.profile : null, run = ++leadersRun;
+    if (!p || !p.leaders || !api.myLeaders) { ctx.setLeaders([]); return; }
+    try {
+      await sync.flush();
+      var list = await api.myLeaders();
+      if (run === leadersRun && sync.state.role === 'student') ctx.setLeaders(list);
+    } catch (e) { /* offline: the last ones stay */ }
   }
 
   async function autoSync(force) {
@@ -433,6 +447,7 @@ export function initAccount(ctx) {
     ctx.lsSet('st.cloud', false);
     sync.signedOut();
     removeBooks(ctx.S.books.filter(isRemoteBook));
+    leadersRun++; ctx.setLeaders([]);
     roleChanged(); renderSignedOut(m, body);
     ctx.toast('Вы вышли из аккаунта ученика.');
   }
@@ -621,14 +636,17 @@ export function initAccount(ctx) {
   }
 
   var groupTab = { page: '', tab: '' }; // the open tab of the group's page
+  var board = { group: '', unit: 'week', rows: null, error: '', at: null }; // «Лидеры»; at: the overview it belongs to
   function drawGroupPage(el, page, routeId) {
     var data = lastGot.data, group = pageGroup(data, page), ids = pageStudents(data, page), name = group ? group.name : SOLO_NAME;
     var st = coachStats(Object.assign({}, data, { students: data.students.filter(function (s) { return ids.indexOf(s.id) >= 0; }) }), Date.now());
     if (groupTab.page !== page) groupTab = { page: page, tab: '' };
     el.innerHTML = groupPageHTML(page, name, st.group, studentRows(st, null, null, false), { offline: lastGot.offline, noAttempts: (data.missing || []).indexOf('attempts') >= 0,
-      tab: groupTab.tab, sets: groupSets(data, st).length, setsHTML: groupSetsHTML(data, st, { offline: lastGot.offline }) });
+      tab: groupTab.tab, sets: groupSets(data, st).length, setsHTML: groupSetsHTML(data, st, { offline: lastGot.offline }),
+      leadersHTML: group && data.leaders ? groupLeadersHTML({ on: !!group.leaders, unit: board.unit, offline: lastGot.offline, rows: board.group === group.id ? board.rows : null, error: board.group === group.id ? board.error : '', students: st.students }) : undefined });
     if (routeId) nav.setTitle(name);
     if (!group) return;
+    if (groupTab.tab === 'leaders' && data.leaders) bindLeaders(el, page, routeId, group);
     el.querySelectorAll('[data-renset]').forEach(function (b) {
       b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); renameSetDialog(b.getAttribute('data-renset')); });
     });
@@ -652,6 +670,29 @@ export function initAccount(ctx) {
     var add = el.querySelector('#gp-add'); // not in «Задания»
     if (add) add.addEventListener('click', function () { groupsUI.edit(group.id, { only: 'students' }); });
     el.querySelector('#gp-del').addEventListener('click', function () { groupsUI.remove(group.id); });
+  }
+
+  // «Лидеры»: the points are counted by the cloud, asked for once per visit of the page or «Обновить»
+  function bindLeaders(el, page, routeId, group) {
+    var again = function () { if (groupTab.page === page && groupTab.tab === 'leaders' && document.body.contains(el) && el.querySelector('#ld-on')) drawGroupPage(el, page, routeId); };
+    el.querySelectorAll('[data-lead]').forEach(function (b) {
+      b.addEventListener('click', function () { board.unit = b.getAttribute('data-lead'); again(); el.querySelector('[data-lead="' + board.unit + '"]').focus({ preventScroll: true }); });
+    });
+    var box = el.querySelector('#ld-on');
+    box.addEventListener('change', async function () {
+      var on = box.checked;
+      box.disabled = true;
+      try {
+        if (!(await api.setGroupLeaders(group.id, on))) throw new Error('group_gone');
+        group.leaders = on;
+        if (lastGot) ctx.lsSet(COACH_CACHE, { at: lastGot.at, data: lastGot.data });
+        ctx.toast(on ? 'Таблица включена. Дети увидят её в «Заданиях».' : 'Таблица выключена, дети её больше не видят.');
+      } catch (e) { ctx.toast(groupError(e, errMsg), 'warn'); }
+      again();
+    });
+    if (lastGot.offline || (board.group === group.id && board.at === lastGot)) return;
+    var mine = board = { group: group.id, unit: board.unit, rows: null, error: '', at: lastGot };
+    api.groupLeaders(group.id).then(function (r) { mine.rows = r; }, function (e) { mine.error = errMsg(e); }).then(function () { if (board === mine) again(); });
   }
 
   // «✎» at an assigned set (group «Задания» or student card): updates sets.title in the cloud
@@ -697,6 +738,7 @@ export function initAccount(ctx) {
 
   // A group or its students changed (saved in the cloud already): the copy on the device and the screen.
   function groupsChanged() {
+    board.at = null; // another list of students: the points are asked for again
     if (!lastGot) return;
     ctx.lsSet(COACH_CACHE, { at: lastGot.at, data: lastGot.data });
     if (nav.section() !== 'students' || !document.getElementById('st-list')) return;
@@ -1060,6 +1102,7 @@ export function initAccount(ctx) {
       if (!isRemoteBook(book) || nav.role() !== 'student') return;
       ensure().then(function (s) { s.onAttempt(book, item, attempt); }).catch(function () {});
     },
+    loadLeaders: function () { loadLeaders(); },
     // «Темы» → «Назначить ученику»: the usual set assignment for a temporary book of the topic's links
     assign: function (book, title) {
       var m = ctx.openModal('<h3>Назначить ученику</h3><div id="tp-assign"><p class="hint-note">Загружаю учеников…</p></div>', 'tp-modal');

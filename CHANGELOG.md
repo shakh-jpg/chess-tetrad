@@ -7,6 +7,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- Leaderboard of a group (E12-3), off until the coach turns it on. The coach's tab «Лидеры»: points of everybody for the
+  week and the month. A student sees in «Задания» only the nicks of the first three, without numbers, and the own points
+  against the last period; in a group of fewer than 4 only the own points. Points are for effort: 2 for a new solved
+  puzzle, 1 for a repeat on another day, 5 for a day with 3 solved. Needs the SQL `20261226000001_leaders.sql`; before
+  it nothing changes.
 - Scan: books of exercises (E1-6). The answers printed at the end of the book («№ 3 A – B, place, year», then the
   solution) go to their diagrams by the number of the test and of the diagram; the players come into the title of the
   record. A move that cannot be read for sure is «?» as everywhere. Scan the pages with the answers too.

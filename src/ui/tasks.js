@@ -52,7 +52,7 @@ export function setNote(s) {
 
 /**
  * The «Задания» section.
- * @param {{books: any[], now: number, streak: number}} o
+ * @param {{books: any[], now: number, streak: number, leadersHTML?: string}} o
  */
 export function tasksHTML(o) {
   var due = dueQueue(o.books, o.now).length;
@@ -67,7 +67,7 @@ export function tasksHTML(o) {
       (b.remote.topic ? '<span class="ts-topic">Тема: ' + esc(b.remote.topic) + '</span>' : '') +
       '<span class="pg-bar" role="img" aria-label="решено ' + pc + '%"><i style="width:' + pc + '%"></i></span><span class="ts-note">' + esc(setNote(s)) + '</span></button>';
   }).join('') : '<p class="empty-note task-empty">Тренер ещё не дал задания. Они появятся здесь сами, когда будет интернет.</p>';
-  return hero + '<h2 class="page-sub">Наборы от тренера</h2><div class="task-sets">' + list + '</div>';
+  return hero + '<h2 class="page-sub">Наборы от тренера</h2><div class="task-sets">' + list + '</div>' + (o.leadersHTML || '');
 }
 
 /**

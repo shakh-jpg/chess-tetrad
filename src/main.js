@@ -1,7 +1,7 @@
 // Entry point.
 import './fonts.css';
 import './styles.css';
-import { start, openModal, appContext, setProgressHook, setAttemptHook, setGamesHook, setLiveCloud } from './ui/app.js';
+import { start, openModal, appContext, setProgressHook, setAttemptHook, setGamesHook, setTasksHook, setLiveCloud } from './ui/app.js';
 import { setTopicsCopy } from './ui/data-dialog.js';
 import { initShell, nav } from './ui/shell.js';
 import { initInstall, registerSW } from './pwa/pwa.js';
@@ -33,6 +33,7 @@ start().then(function () {
   setProgressHook(account.onProgress);
   setAttemptHook(account.onAttempt);
   setGamesHook(account.onGame);
+  if (account.loadLeaders) setTasksHook(account.loadLeaders);
   // «Темы» (coach): curriculum by levels, stored on this device and copied to the coach's other
   // devices through the cloud (when the 20261203 migration is applied)
   var topicsCloud = null;

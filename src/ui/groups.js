@@ -12,7 +12,7 @@ import { countLabel } from './plural.js';
 export var NAME_MAX = 40, GROUPS_MAX = 50; // the same limits are in the migration
 
 /** @typedef {{id: string, name: string, created_at?: string}} Group */
-/** @typedef {{groups?: Group[] | null, members?: Array<{group_id: string, student_id: string}>, students?: any[]}} Data */
+/** @typedef {{leaders?: boolean, groups?: Group[] | null, members?: Array<{group_id: string, student_id: string}>, students?: any[]}} Data */
 
 /** One line of plain text: no control / invisible direction characters, single spaces. @param {any} s */
 export function cleanGroupName(s) {
