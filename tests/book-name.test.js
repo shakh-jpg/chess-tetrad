@@ -1,9 +1,12 @@
 // Clean book names from filenames, legacy scan book lookup, library rename button visibility,
 // api.renameSet, and student sync updating the set title.
 import { describe, it, expect } from 'vitest';
-import { niceBookName, cleanTitle, legacyScanBookName, findScanBook, BOOK_NAME_MAX } from '../src/books/book-name.js';
+import { niceBookName, cleanTitle, legacyScanBookName, findScanBook, isAppBookName, BOOK_NAME_MAX } from '../src/books/book-name.js';
 import { scanBookName } from '../src/scan/to-items.js';
 import { booksHTML } from '../src/ui/library.js';
+import { RECORD_BOOK, LESSONS_BOOK } from '../src/ui/record.js';
+import { PLAY_BOOK } from '../src/play/save.js';
+import { STUDENT_GAMES_BOOK } from '../src/coach/local-data.js';
 import { createApi } from '../src/sync/api.js';
 import { createSync } from '../src/sync/sync.js';
 
@@ -88,6 +91,26 @@ describe('findScanBook (backward compatibility)', () => {
 
     const remoteBook = { id: 'set-1', name: clean, remote: { setId: '1' }, items: [] };
     expect(findScanBook([remoteBook], 'fp4', clean, legacy)).toBeNull();
+  });
+});
+
+describe('names that must not mix books up', () => {
+  it('a book of another file with the same name is not taken', () => {
+    const name = scanBookName('book.pdf');
+    expect(scanBookName('book (1).pdf')).toBe(name);
+    const a = { id: 'a', name, scanFp: 'fpA', items: [] }, b = { id: 'b', name, items: [{ id: 'scan-0-0', fp: 'fpB' }] };
+    expect(findScanBook([a, b], 'fpC', name, name)).toBeNull();
+    expect(findScanBook([a, b], 'fpB', name, name)).toBe(b);
+    expect(findScanBook([a, b], 'fpA', name, name)).toBe(a);
+  });
+  it('the books the app finds by name have no ✎', () => {
+    for (const name of [RECORD_BOOK, LESSONS_BOOK, PLAY_BOOK, STUDENT_GAMES_BOOK, 'Партии зала 05.12.2026', 'Мои позиции']) {
+      expect(isAppBookName(name)).toBe(true);
+      const html = booksHTML([{ id: 'x', name, items: [] }], 'x', null, {});
+      expect(html).not.toContain('data-renbook');
+      expect(html).toContain('data-delbook="x"');
+    }
+    expect(isAppBookName('Мои партии 2026')).toBe(false);
   });
 });
 

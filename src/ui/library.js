@@ -5,6 +5,7 @@
 import { esc } from './util.js';
 import { puzzleStatus } from './tasks.js';
 import { movesLabel } from './plural.js';
+import { isAppBookName } from '../books/book-name.js';
 
 export function itemType(it) { return it && it.type === 'puzzle' ? 'puzzle' : 'game'; }
 function num(v) { var n = Number(v); return isFinite(n) && n > 0 ? Math.floor(n) : 0; }
@@ -20,7 +21,7 @@ export function booksHTML(books, currentId, delArm, opts) {
     return '<div class="book' + (on ? ' on' : '') + '"><button class="book-main" data-book="' + id + '"><span class="bk-name">' + esc(b.name) + tag + '</span><span class="bk-n">' + num((b.items || []).length) + '</span></button>' +
       // a coach's set is not renamed or deleted by the student (the next sync would overwrite it anyway)
       (b.remote || noDelete ? '' :
-        '<button type="button" class="icon-btn" data-renbook="' + id + '" title="Переименовать книгу" aria-label="Переименовать книгу «' + esc(b.name) + '»">✎</button>' +
+        (isAppBookName(b.name) ? '' : '<button type="button" class="icon-btn" data-renbook="' + id + '" title="Переименовать книгу" aria-label="Переименовать книгу «' + esc(b.name) + '»">✎</button>') +
         '<button type="button" class="icon-btn' + (armed ? ' danger' : '') + '" data-delbook="' + id + '" title="Удалить книгу" aria-label="Удалить книгу «' + esc(b.name) + '»">' + (armed ? 'Удалить?' : '×') + '</button>') + '</div>';
   }).join('');
 }

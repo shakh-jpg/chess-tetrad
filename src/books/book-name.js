@@ -2,7 +2,18 @@
 // Clean, readable book and set titles from raw filenames or user input.
 // Pure functions: no DOM, no storage, no network.
 
+import { isStudentDataName } from '../coach/local-data.js';
+
 export var BOOK_NAME_MAX = 120;
+// books the app itself finds by name (ui/record.js, play/save.js, ui/editor-dialog.js)
+var OWN = ['Мои партии', 'Уроки', 'Сыгранные партии', 'Мои позиции'];
+
+/**
+ * A name the app uses for its own books. Such a book is not renamed (the app would start a new one, and
+ * the students' games would stay on the device after the sign-out), and no other book gets the name.
+ * @param {any} name
+ */
+export function isAppBookName(name) { return OWN.indexOf(name) >= 0 || isStudentDataName(name); }
 
 /**
  * One line of plain text: strips invisible/control characters, collapses whitespace, limits length.
@@ -90,6 +101,8 @@ export function legacyScanBookName(file) {
 
 /**
  * Finds an existing local book for a scan by fingerprint, current name, legacy name, or item fingerprint.
+ * A book of another file with the same name («book.pdf» and «book (1).pdf») is not taken: its records
+ * have the same ids.
  * @param {any[]} books
  * @param {string} fp
  * @param {string} name
@@ -102,17 +115,13 @@ export function findScanBook(books, fp, name, legacyName) {
     var byFp = local.filter(function (b) { return b.scanFp === fp; })[0];
     if (byFp) return byFp;
   }
-  var byName = local.filter(function (b) { return b.name === name; })[0];
-  if (byName) return byName;
-  if (legacyName && legacyName !== name) {
-    var byLegacy = local.filter(function (b) { return b.name === legacyName; })[0];
-    if (byLegacy) return byLegacy;
-  }
   if (fp) {
     var byItemFp = local.filter(function (b) {
-      return Array.isArray(b.items) && b.items.some(function (it) { return it && it.fp === fp; });
+      return !b.scanFp && Array.isArray(b.items) && b.items.some(function (it) { return it && it.fp === fp; });
     })[0];
     if (byItemFp) return byItemFp;
+    local = local.filter(function (b) { return !b.scanFp && !(b.items || []).some(function (/** @type {any} */ it) { return it && it.fp; }); });
   }
-  return null;
+  return local.filter(function (b) { return b.name === name; })[0] ||
+    (legacyName && local.filter(function (b) { return b.name === legacyName; })[0]) || null;
 }

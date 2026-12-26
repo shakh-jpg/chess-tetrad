@@ -30,7 +30,7 @@ import { openScanSource } from '../scan/source.js';
 import { scanBookName, scanUpdate, looseItems, mergeScanItems, puzzleIdOf } from '../scan/to-items.js';
 import { keyCount, keyPage, keyLabel, keyBarHTML, clampKey, lineOf, lineSource, storeLineText, keyAt, lineKeys, keyNode } from './key-positions.js';
 import { pathNode } from '../core/key-lines.js';
-import { BOOK_NAME_MAX, cleanTitle, legacyScanBookName, findScanBook } from '../books/book-name.js';
+import { BOOK_NAME_MAX, cleanTitle, isAppBookName, legacyScanBookName, findScanBook } from '../books/book-name.js';
 import { resultLabel } from './record.js';
 import { movesLabel, plural, countLabel } from './plural.js';
 import { booksHTML, itemsHTML, filterItems } from './library.js';
@@ -624,7 +624,9 @@ import { savePageImages } from '../pdf-import/page-images.js';
     function scanBook() {
       var b = findScanBook(S.books, fp, name, oldName);
       if (b) { if (fp && !b.scanFp) b.scanFp = fp; return b; }
-      b = { id: uid('b'), name: name, scanFp: fp, created: Date.now(), items: [] };
+      // another file with the same name: «… (скан) 2»
+      for (var free = name, k = 2; S.books.some(function (x) { return !x.remote && x.name === free; }); k++) free = name + ' ' + k;
+      b = { id: uid('b'), name: free, scanFp: fp, created: Date.now(), items: [] };
       S.books.push(b);
       return b;
     }
@@ -840,7 +842,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
   // «✎» at an own book: rename modal modeled after «Переименовать группу» (ui/groups.js)
   function renameBook(id) {
     var book = S.books.filter(function (b) { return b.id === id && !b.remote; })[0];
-    if (!book) return;
+    if (!book || isAppBookName(book.name)) return;
     S.delArm = null;
     var m = openModal('<h3>Переименовать книгу</h3>' +
       '<label class="fld">Название<input class="gr-title" type="text" maxlength="' + BOOK_NAME_MAX + '" autocomplete="off" value="' + esc(book.name) + '"></label>' +
@@ -852,6 +854,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
     btn.addEventListener('click', function () {
       var title = cleanTitle(input.value, BOOK_NAME_MAX);
       if (!title) { st.className = 'status bad gr-st'; st.textContent = 'Введите название книги.'; input.focus(); return; }
+      if (isAppBookName(title)) { st.className = 'status bad gr-st'; st.textContent = 'Это название занято программой. Придумайте другое.'; input.focus(); return; }
       if (title !== book.name) {
         book.name = title;
         Store.put(JSON.parse(JSON.stringify(book)));
