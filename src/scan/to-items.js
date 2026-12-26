@@ -12,6 +12,7 @@
 import { scanGroups, groupOf, pagesLabel } from './games.js';
 import { gameLines } from './game-moves.js';
 import { toMovetext } from './moves.js';
+import { niceBookName } from '../books/book-name.js';
 
 /**
  * @typedef {{ id: string, page: number, index: number, fen: string, side: string, task: boolean,
@@ -19,7 +20,7 @@ import { toMovetext } from './moves.js';
  */
 
 /** @param {string} file @returns {string} */
-export function scanBookName(file) { return String(file || 'Скан').replace(/\.[^.]+$/, '').slice(0, 80) + ' (скан)'; }
+export function scanBookName(file) { return (niceBookName(file, 80) || 'Скан') + ' (скан)'; }
 
 /**
  * @param {ScanResult} r

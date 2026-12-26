@@ -10,6 +10,7 @@ import { fileToText } from '../pdf-import/files.js';
 import { savePageImages, pagesByFile } from '../pdf-import/page-images.js';
 import { fileFingerprint } from '../scan/source.js';
 import { countLabel, movesLabel } from './plural.js';
+import { niceBookName } from '../books/book-name.js';
 import { itemType } from './library.js';
 import { nav } from './shell.js';
 
@@ -72,7 +73,7 @@ export function createImportDialog(ctx) {
           var texts = [], name = 'Моя книга', info = { pages: 0, empty: 0, files: {} }, structured = [], pageTexts = null;
           if (pasted !== undefined) { texts.push(pasted); name = 'Вставленный текст'; }
           else {
-            name = files[0].name.replace(/\.[^.]+$/, '');
+            name = niceBookName(files[0].name) || 'Моя книга';
             for (var i = 0; i < files.length; i++) {
               var r = await fileToText(files[i], function (p, n) { $('#pfill', m.el).style.width = (p / n * 100) + '%'; $('#ptxt', m.el).textContent = 'Читаю страницы: ' + p + ' из ' + n; });
               // a scan (DjVu, or a PDF whose pages have no text layer) can be recognized instead

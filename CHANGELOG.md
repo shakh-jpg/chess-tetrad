@@ -7,6 +7,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- Clean book names from filenames and renaming of books and assigned sets (`ag/set-names`): importing or scanning a file now turns raw filenames into readable titles (strips extension and « (1)» copy tails, replaces `_` and slug `-` with spaces, moves a leading year to the end in parentheses, capitalizes the first letter, keeps Cyrillic and internal dots; scans keep « (скан)» and still find previously scanned books). Own books in the library now have a «✎» rename button (1–120 chars, persisted across reload); coaches can rename already assigned sets from a group's «Задания» tab and from a student's card («По наборам»), updating `sets.title` so students receive the new title on sync. No new SQL.
 - Groups of students for the coach (E12-1). «Ученики» has a switch «Группы | Все ученики»: cards of the groups, a page
   for every group (numbers, students, «+ Добавить учеников», «Переименовать», «Удалить группу»); a student may be in
   several groups. Students of no group are in «Индивидуально» (computed, not a group in the cloud). Groups can be

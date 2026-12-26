@@ -30,7 +30,7 @@ import { openScanSource } from '../scan/source.js';
 import { scanBookName, scanUpdate, looseItems, mergeScanItems, puzzleIdOf } from '../scan/to-items.js';
 import { keyCount, keyPage, keyLabel, keyBarHTML, clampKey, lineOf, lineSource, storeLineText, keyAt, lineKeys, keyNode } from './key-positions.js';
 import { pathNode } from '../core/key-lines.js';
-import { ensureBook } from './record.js';
+import { BOOK_NAME_MAX, cleanTitle, legacyScanBookName, findScanBook } from '../books/book-name.js';
 import { resultLabel } from './record.js';
 import { movesLabel, plural, countLabel } from './plural.js';
 import { booksHTML, itemsHTML, filterItems } from './library.js';
@@ -620,7 +620,14 @@ import { savePageImages } from '../pdf-import/page-images.js';
   // stage D: found diagrams go to the review screen; confirmed ones are added to «<file> (скан)»
   setScanResultsHandler(function (state, file, modal) {
     if (modal) modal.close();
-    var name = scanBookName(file.name), prof = profileName(file), fp = state.fingerprint, touched = false;
+    var name = scanBookName(file.name), oldName = legacyScanBookName(file.name), prof = profileName(file), fp = state.fingerprint, touched = false;
+    function scanBook() {
+      var b = findScanBook(S.books, fp, name, oldName);
+      if (b) { if (fp && !b.scanFp) b.scanFp = fp; return b; }
+      b = { id: uid('b'), name: name, scanFp: fp, created: Date.now(), items: [] };
+      S.books.push(b);
+      return b;
+    }
     openScanReview({
       state: state, profile: prof,
       save: function (st) { return saveJob(st); },
@@ -640,31 +647,31 @@ import { savePageImages } from '../pdf-import/page-images.js';
       },
       // is this diagram in the book as a record of its own?
       savedAlone: function (r) {
-        var b = S.books.filter(function (x) { return x.name === name; })[0], id = puzzleIdOf(r);
+        var b = findScanBook(S.books, fp, name, oldName), id = puzzleIdOf(r);
         return !!b && b.items.some(function (it) { return it.id === id; });
       },
       addToBook: function (results) {
-        var r = ensureBook(S.books, name, function () { return uid('b'); }, Date.now());
+        var book = scanBook();
         // diagrams merged into one game become one 'game' record (scan/games.js)
-        var up = scanUpdate(results, state.results, name, fp);
-        var res = mergeScanItems(r.book, up.items, up.remove);
-        Store.put(JSON.parse(JSON.stringify(r.book)));
-        touched = r.book;
+        var up = scanUpdate(results, state.results, book.name, fp);
+        var res = mergeScanItems(book, up.items, up.remove);
+        Store.put(JSON.parse(JSON.stringify(book)));
+        touched = book;
         // a record replaced by the game (or the other way round) that is open on the board
-        if (S.item && S.book === r.book && r.book.items.indexOf(S.item) < 0) { S.item = null; S.root = Core.makeRoot(); S.cur = S.root; S.keyIdx = 0; S.keyLine = -1; }
+        if (S.item && S.book === book && book.items.indexOf(S.item) < 0) { S.item = null; S.root = Core.makeRoot(); S.cur = S.root; S.keyIdx = 0; S.keyLine = -1; }
         // the pictures of the pages with diagrams stay on the device: the panel «Страница книги»
         var pg = [];
         up.items.forEach(function (it) { (it.keys || [{ page: it.srcPage }]).forEach(function (k) { if (pg.indexOf(k.page) < 0) pg.push(k.page); }); });
         if (pg.length) savePageImages(file, pg, null, fp).catch(function () {});
-        return { added: res.added, updated: res.updated, removed: res.removed, name: name };
+        return { added: res.added, updated: res.updated, removed: res.removed, name: book.name };
       },
       // games printed without a diagram: records with moves only
       addGames: function (games) {
-        var r = ensureBook(S.books, name, function () { return uid('b'); }, Date.now()), items = looseItems(games, name, fp), res = mergeScanItems(r.book, items, []);
-        Store.put(JSON.parse(JSON.stringify(r.book)));
-        touched = r.book;
+        var book = scanBook(), items = looseItems(games, book.name, fp), res = mergeScanItems(book, items, []);
+        Store.put(JSON.parse(JSON.stringify(book)));
+        touched = book;
         savePageImages(file, items.map(function (it) { return it.srcPage; }).filter(function (p, i, a) { return a.indexOf(p) === i; }), null, fp).catch(function () {});
-        return { added: res.added, updated: res.updated, name: name };
+        return { added: res.added, updated: res.updated, name: book.name };
       },
       learn: function (boardUrl, cells) { return learnBoard(prof, boardUrl, cells); },
       again: function (result, boardUrl) { return recognizeAgain(result, boardUrl, prof); },
@@ -763,6 +770,11 @@ import { savePageImages } from '../pdf-import/page-images.js';
       var a;
       if ((a = e.target.closest('.mv'))) { e.preventDefault(); if (S.mode === 'solve' && !S.solve.done) return; go(S.nodes[a.getAttribute('data-id')]); return; }
       if ((a = e.target.closest('[data-book]'))) { S.book = S.books.filter(function (b) { return b.id === a.getAttribute('data-book'); })[0]; S.delArm = null; renderLibrary(); return; }
+      if ((a = e.target.closest('[data-renbook]'))) {
+        if (Live.editBlocked()) return;
+        renameBook(a.getAttribute('data-renbook'));
+        return;
+      }
       if ((a = e.target.closest('[data-delbook]'))) {
         if (Live.editBlocked()) return;
         var id = a.getAttribute('data-delbook');
@@ -825,6 +837,30 @@ import { savePageImages } from '../pdf-import/page-images.js';
     return root.getAttribute('data-theme') === 'dark' || (!root.getAttribute('data-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
   }
   function themeLabel() { var el = $('#pf-theme-sub'); if (el) el.textContent = 'Сейчас ' + (isDark() ? 'тёмная' : 'светлая') + '. Нажмите, чтобы сменить.'; }
+  // «✎» at an own book: rename modal modeled after «Переименовать группу» (ui/groups.js)
+  function renameBook(id) {
+    var book = S.books.filter(function (b) { return b.id === id && !b.remote; })[0];
+    if (!book) return;
+    S.delArm = null;
+    var m = openModal('<h3>Переименовать книгу</h3>' +
+      '<label class="fld">Название<input class="gr-title" type="text" maxlength="' + BOOK_NAME_MAX + '" autocomplete="off" value="' + esc(book.name) + '"></label>' +
+      '<p class="status gr-st" role="status"></p>' +
+      '<div class="modal-act"><button type="button" class="btn" data-close>Отмена</button><button type="button" class="btn primary gr-save">Сохранить</button></div>', 'gr-modal');
+    var input = $('.gr-title', m.el), btn = $('.gr-save', m.el), st = $('.gr-st', m.el);
+    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') btn.click(); });
+    input.focus();
+    btn.addEventListener('click', function () {
+      var title = cleanTitle(input.value, BOOK_NAME_MAX);
+      if (!title) { st.className = 'status bad gr-st'; st.textContent = 'Введите название книги.'; input.focus(); return; }
+      if (title !== book.name) {
+        book.name = title;
+        Store.put(JSON.parse(JSON.stringify(book)));
+      }
+      m.close();
+      renderAll();
+      toast('Книга «' + book.name + '» сохранена.');
+    });
+  }
   // «×» at an item: removed at once, «Вернуть» in the toast brings it back (design review, P1)
   function deleteItem(iid) {
     var book = S.book; if (!book || isRemoteBook(book)) return;

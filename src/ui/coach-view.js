@@ -150,8 +150,9 @@ export function studentDetailHTML(s, opts) {
       (s.avgSeconds ? '. Среднее время на решённую задачу: ' + fmtSeconds(s.avgSeconds) : '') + '.</p>';
   }
   html += '<h4>По наборам</h4>' + (s.sets.length ? '<div class="cv-sets">' + s.sets.map(function (r) {
-    return '<div class="cv-set"><span class="cv-set-t">' + esc(r.title) + (r.source && r.source !== r.title ? ' <span class="hint-note">· ' + esc(r.source) + '</span>' : '') + '</span>' +
-      progressBar(r.solved, r.failed, r.total) + '<span class="cv-set-n">' + r.solved + '/' + r.total + (r.due ? ' · <b class="due">' + r.due + '</b>' : '') + '</span></div>';
+    return '<div class="cv-set" data-set="' + esc(r.id) + '"><span class="cv-set-t">' + esc(r.title) + (r.source && r.source !== r.title ? ' <span class="hint-note">· ' + esc(r.source) + '</span>' : '') + '</span>' +
+      progressBar(r.solved, r.failed, r.total) + '<span class="cv-set-r"><span class="cv-set-n">' + r.solved + '/' + r.total + (r.due ? ' · <b class="due">' + r.due + '</b>' : '') + '</span>' +
+      '<button type="button" class="icon-btn" data-renset="' + esc(r.id) + '" title="Переименовать набор" aria-label="Переименовать набор «' + esc(r.title) + '»"' + (opts.offline ? ' disabled' : '') + '>✎</button></span></div>';
   }).join('') + '</div><p class="hint-note">Зелёное — решено, красное — не решено, синее число — пора повторить.</p>' : '<p class="empty-note">Наборов нет.</p>');
   if (s.dueItems.length) {
     html += '<h4>Пора повторить</h4><ul class="cv-list">' + s.dueItems.slice(0, 12).map(function (d) {

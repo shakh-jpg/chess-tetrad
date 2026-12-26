@@ -204,6 +204,8 @@ export function createApi(client, opts) {
       return { setId: plan.setId, already: studentIds.filter(function (id) { return have.indexOf(id) >= 0; }) };
     },
     setStudents: setStudents,
+    // false: there is no such set any more
+    renameSet: async function (id, title) { return (unwrap(await client.from('sets').update({ title: title }).eq('id', id).select('id')) || []).length > 0; },
     // Everything the coach's screen needs. since: attempts newer than this (ms); default 5 weeks.
     // Tables of later migrations may be missing: then the field is empty and flagged.
     coachOverview: async function (since) {
