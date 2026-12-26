@@ -66,8 +66,8 @@ test('coach renames set in group «Задания» and student card; student se
   expect(log1).toEqual([['renameSet', 'A', 'Практикум: мат в 1 ход']]);
 
   // 2. Open student card: sees updated title, and rename again from student card
-  await page.evaluate(() => { location.hash = '#/students/s1'; });
-  const cardSet = body.locator('.cv-set[data-set="A"]');
+  await page.evaluate(() => { location.hash = '#/students/s1/sets'; });
+  const cardSet = body.locator('.sp-set[data-set="A"]');
   await expect(cardSet.locator('.cv-set-t')).toContainText('Практикум: мат в 1 ход');
   await cardSet.locator('[data-renset="A"]').click();
   await expect(modal.locator('h3')).toHaveText('Переименовать набор');
@@ -149,12 +149,12 @@ test('responsive layout and screenshots (375×812, 768×1024, 1440×900, light &
       await shot('group-sets');
 
       // Student card «По наборам» + rename set modal
-      await page.evaluate(() => { location.hash = '#/students/s1'; });
-      await expect(body.locator('.cv-set[data-set="A"] [data-renset="A"]')).toBeVisible();
+      await page.evaluate(() => { location.hash = '#/students/s1/sets'; });
+      await expect(body.locator('.sp-set[data-set="A"] [data-renset="A"]')).toBeVisible();
       expect(await page.locator('#sec-students').evaluate((s) => s.scrollWidth - s.clientWidth)).toBeLessThanOrEqual(0);
       await shot('student-card');
 
-      await body.locator('.cv-set[data-set="A"] [data-renset="A"]').click();
+      await body.locator('.sp-set[data-set="A"] [data-renset="A"]').click();
       const modal = page.locator('.modal');
       await expect(modal.locator('h3')).toHaveText('Переименовать набор');
       expect(await modal.evaluate((m) => m.scrollWidth - m.clientWidth)).toBeLessThanOrEqual(0);

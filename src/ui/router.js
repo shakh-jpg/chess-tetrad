@@ -9,7 +9,7 @@
 //               #/students still opens and explains how to connect the cloud, but has no tab.
 
 /** @typedef {'coach'|'student'|'local'} Role */
-/** @typedef {{section: string, id?: string}} Route */
+/** @typedef {{section: string, id?: string, sub?: string}} Route sub: a part of a student's card (#/students/<id>/games) */
 
 export var SECTIONS = {
   tetrad: { title: 'Тетрадь' },
@@ -53,19 +53,19 @@ export function allowed(role, section) {
  * @returns {Route|null}
  */
 export function parseHash(hash) {
-  var m = /^#\/([a-z]+)(?:\/([^/?#]{1,80}))?\/?$/.exec(String(hash || ''));
-  if (!m || !Object.prototype.hasOwnProperty.call(SECTIONS, m[1])) return null;
+  var m = /^#\/([a-z]+)(?:\/([^/?#]{1,80})(?:\/([a-z]{1,20}))?)?\/?$/.exec(String(hash || ''));
+  if (!m || !Object.prototype.hasOwnProperty.call(SECTIONS, m[1]) || (m[3] && m[1] !== 'students')) return null;
   /** @type {Route} */
   var r = { section: m[1] };
   if (m[2] && m[1] === 'students') {
-    try { r.id = decodeURIComponent(m[2]); } catch (e) { /* a broken escape: the list */ }
+    try { r.id = decodeURIComponent(m[2]); if (m[3]) r.sub = m[3]; } catch (e) { /* a broken escape: the list */ }
   }
   return r;
 }
 
 /** @param {Route} r */
 export function toHash(r) {
-  return '#/' + r.section + (r.id ? '/' + encodeURIComponent(r.id) : '');
+  return '#/' + r.section + (r.id ? '/' + encodeURIComponent(r.id) + (r.sub ? '/' + r.sub : '') : '');
 }
 
 /**
@@ -77,7 +77,7 @@ export function resolve(r, role) {
   return r;
 }
 
-/** Title in the header (the student's card shows the nick, given by the caller). @param {Route} r */
+/** Title in the header (a student's page shows the nick, given by the caller). @param {Route} r */
 export function titleOf(r) { return (SECTIONS[/** @type {keyof typeof SECTIONS} */ (r.section)] || SECTIONS.tetrad).title; }
 
 /** The tab that is lit for a route (the student's card belongs to «Ученики», «Новая партия» to «Тетрадь»). @param {Route} r */

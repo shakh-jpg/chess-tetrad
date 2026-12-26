@@ -14,22 +14,23 @@ import { createSync } from '../sync/sync.js';
 import { normalizeCode, errorText, checkLogin, coachPasswordOk, COACH_PASSWORD_RULE } from '../sync/code.js';
 import { setFromBook, isRemoteBook, gameRowToItem } from '../sync/model.js';
 import { coachStats, studentStats } from '../coach/stats.js';
-import { groupHTML, studentRowHTML, studentLinkHTML, studentDetailHTML, studentGamesHTML } from './coach-view.js';
+import { groupHTML, studentRowHTML, studentLinkHTML } from './coach-view.js';
 import { renderParentReport } from './coach-report.js';
-import { tipsSteps, tipsHTML, TIPS_KEY, LESSON_FLAG } from './coach-tips.js';
+import { tipsSteps, tipsHTML, tipsShown, TIPS_KEY, LESSON_FLAG } from './coach-tips.js';
 import { makeCloudBackup, parseCloudBackup, backupToData, backupSetsToBooks } from '../coach/backup.js';
 import { countLabel } from './plural.js';
 import { itemDoubtCount, doubtBadgeHTML, doubtSummary, doubtWarningText } from './assign-doubt.js';
 import { ensureBook } from './record.js';
 import { BOOK_NAME_MAX, cleanTitle } from '../books/book-name.js';
 import { groupLeadersHTML } from './leaders.js';
+import { PARTS, COMMON, navRow, pageHead, tabsHTML, firstVisitHTML, attentionHTML, studentHTML, setsHTML, gamesHTML, statsHTML, accessHTML } from './students-pages.js';
 import { setCloudCopy } from './data-dialog.js';
 import { nav } from './shell.js';
 import { playHooks } from '../play/play.js';
 import { liveHooks } from '../live/live.js';
 
-import { createGroupsUI, groupsOn, sortedGroups, groupsEmptyHTML, groupError } from './groups.js';
-import { ALL, SOLO, SOLO_NAME, hasGroups, pageStudents, pageGroup, studentTag, switchHTML, groupCardsHTML, groupPageHTML, groupSets, groupSetsHTML, studentGroupsHTML, studyModeHTML, bindStudyMode } from './groups-view.js';
+import { createGroupsUI, groupsOn, groupsEmptyHTML, groupError } from './groups.js';
+import { SOLO, SOLO_NAME, hasGroups, pageStudents, pageGroup, studentTag, groupCardsHTML, groupPageHTML, groupSets, groupSetsHTML, studentGroupsHTML, studyModeHTML, bindStudyMode } from './groups-view.js';
 import { STUDENT_GAMES_BOOK, studentDataBooks } from '../coach/local-data.js';
 import { attachPreview } from './preview.js';
 import { pendingInvite, clearInvite, openCoachesDialog, readInviteHash } from './coach-invites.js';
@@ -512,7 +513,7 @@ export function initAccount(ctx) {
     try { await api.signOut(); } catch (e) { /* offline: sign out locally anyway */ }
     ctx.lsSet('st.cloud', false);
     try { localStorage.removeItem(COACH_CACHE); } catch (e) { /* storage blocked */ } // the students' data does not stay on a shared device
-    lastGot = null; from = ALL;
+    lastGot = null; from = null;
     var n = dropGames ? removeBooks(studentDataBooks(ctx.S.books)) : 0;
     sync.state.role = 'none'; sync.state.profile = null; roleChanged(); renderSignedOut(m, body);
     ctx.toast(n ? 'Вы вышли. Партии учеников удалены с этого устройства.' : 'Вы вышли из аккаунта.');
@@ -521,14 +522,17 @@ export function initAccount(ctx) {
   // ---------------------------------------------------------------- «Ученики» section
   // Coach's data: from the cloud, or (offline) the last copy saved on this device.
   var COACH_CACHE = 'st.coachCache', lastGot = null, loading = null;
-  // The list a student's card belongs to: 'all', 'g-<group>' or 'solo' (the header «Назад» leads there).
-  var from = ALL;
+  // The list a student's page was opened from: null (all students), 'g-<group>' or 'solo'.
+  var from = null;
   function cardParent() {
     var d = lastGot && lastGot.data;
-    return !d || !hasGroups(d) ? null : from !== ALL && pageStudents(d, from) ? from : ALL;
+    return d && from && pageStudents(d, from) ? from : null;
   }
-  function isListPage(id) { return id === ALL || id === SOLO || /^g-/.test(id || ''); }
-  nav.setStudentsParent(function (route) { return isListPage(route.id) ? null : cardParent(); });
+  function isGroupPage(id) { return id === SOLO || /^g-/.test(id || ''); }
+  // one step up: a part -> the student -> the list it was opened from; a group -> the groups
+  nav.setStudentsParent(function (route) {
+    return route.sub ? route.id : isGroupPage(route.id) ? 'groups' : COMMON[route.id] ? null : cardParent();
+  });
   var groupsUI = createGroupsUI({
     api: function () { return api; }, data: function () { return lastGot ? lastGot.data : {}; }, openModal: ctx.openModal, toast: ctx.toast, errMsg: errMsg,
     changed: groupsChanged
@@ -551,16 +555,16 @@ export function initAccount(ctx) {
   // section (or by «Обновить»), not when moving between the list and a card
   async function showStudents(route, prev) {
     var h = host(); if (!h) return;
-    if (nav.role() !== 'coach') { h.innerHTML = studentsExplainHTML(true); return; }
+    if (nav.role() !== 'coach') { setBody(h, studentsExplainHTML(true)); return; }
     var fresh = !lastGot || !prev || prev.section !== 'students';
     if (fresh) {
-      if (!lastGot) h.innerHTML = '<p class="hint-note">Загружаю учеников…</p>';
-      try { await ensure(); } catch (e) { h.innerHTML = '<p class="status bad">' + esc(errMsg(e)) + '</p>'; return; }
+      if (!lastGot) setBody(h, '<p class="hint-note">Загружаю учеников…</p>');
+      try { await ensure(); } catch (e) { setBody(h, '<p class="status bad">' + esc(errMsg(e)) + '</p>'); return; }
       try {
         loading = loading || loadCoachData();
         lastGot = await loading;
       } catch (e) {
-        if (!lastGot) { h.innerHTML = '<p class="status bad">' + esc(errMsg(e)) + '</p>'; return; }
+        if (!lastGot) { setBody(h, '<p class="status bad">' + esc(errMsg(e)) + '</p>'); return; }
       } finally { loading = null; }
       if (nav.section() !== 'students') return;
     }
@@ -569,70 +573,87 @@ export function initAccount(ctx) {
   function reload() { lastGot = null; showStudents(nav.route(), null); }
 
   function gamesOf(data, sid) { return (data.games || []).filter(function (g) { return g.student_id === sid; }); }
+  function byNewest(a, b) { return Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a.updated_at || a.created_at || 0); }
+  function isNew(g) { return !g.reviewed_at; }
 
-  // Left: the groups, or a list of students. Right: a group's page or a student's card. A phone shows one
-  // of them. Before the groups' SQL: the list of students and the card, as before the groups.
+  // «Начать онлайн-урок» is a fixed button of live/live.js: it stands among the actions of the main page
+  // and must not be wiped with the page.
+  function setBody(h, html) {
+    var live = document.getElementById('btn-live');
+    if (live && h.contains(live)) h.parentNode.insertBefore(live, h);
+    h.innerHTML = html;
+    var slot = h.querySelector('#sp-live');
+    if (live && slot) slot.appendChild(live);
+    var sec = document.getElementById('sec-students');
+    if (sec) sec.setAttribute('data-sub', !slot && h.querySelector('.st-wrap') ? '1' : '');
+  }
+
+  // One page at a time (ui/students-pages.js): the list, a page about everybody, a group, a student or a
+  // part of a student's page.
   function drawStudents(route) {
     var h = host(); if (!h || !lastGot) return;
-    var got = lastGot, data = got.data, on = groupsOn(data), has = hasGroups(data);
-    var st = coachStats(data, Date.now());
-    var noAttempts = (data.missing || []).indexOf('attempts') >= 0;
-    var tipsHidden = !!(ctx.lsGet(TIPS_KEY, {}) || {}).hidden;
-    var off = got.offline ? ' disabled' : '';
-    var wide = window.innerWidth >= 1100;
-    var page = has && isListPage(route.id) ? route.id : null, sel = null;
-    if (!route.id && has && wide) page = 'g-' + sortedGroups(data)[0].id;
-    if (page) from = page;
-    if (route.id && !page) sel = st.students.filter(function (s) { return s.id === route.id; })[0] || null;
-    // no such student, or a group that was deleted: the list
-    if (route.id && !sel && !(page && (page === ALL || pageStudents(data, page)))) { nav.go('students', null, { replace: true }); return; }
-    var leftAll = !has || page === ALL || !!(sel && cardParent() === ALL);
-    if (page === ALL) page = null;
-    if (!sel && !page && wide && leftAll) sel = st.students[0] || null;
-    var tips = tipsHidden ? '' : tipsHTML(tipsSteps(data, { lessonStarted: !!ctx.lsGet(LESSON_FLAG, 0), groups: has }));
-    var sum = groupHTML(st, { noAttempts: noAttempts, title: on ? 'Все ученики' : '' });
-    var add = '<button class="btn add-dashed" id="acc-add"' + off + '>+ Добавить ученика</button><div id="acc-panel"></div>';
-    var list = '<div class="st-list" id="st-list" data-left="' + (leftAll ? ALL : '') + '"></div>';
-    h.innerHTML = '<div class="st-wrap" data-view="' + (route.id && route.id !== ALL ? 'card' : 'list') + '">' +
-      '<div class="st-listcol">' +
-      (got.offline ? '<p class="status warn">Нет связи с облаком. Показаны данные, загруженные ' + esc(new Date(got.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) + '. Добавлять учеников и назначать наборы можно, когда появится интернет.</p>' : '') +
-      (on ? '<div id="st-switch"></div>' + tips + (leftAll ? add : '') + list + sum
-        : tips + sum + '<h2 class="page-sub">Ученики</h2>' + list + add) +
-      '<div class="seg wrap st-more"><button class="btn" id="acc-refresh">Обновить</button>' + (tipsHidden ? '<button class="btn" id="cv-tips-show">Показать подсказки снова</button>' : '') + '</div>' +
-      '</div>' +
-      '<div class="st-cardcol" id="st-card">' + (sel || page ? '' : '<p class="empty-note">Выберите ученика в списке.</p>') + '</div></div>';
-    drawList(st, sel ? sel.id : page);
-    var tipsClose = h.querySelector('#cv-tips-close'), tipsShow = h.querySelector('#cv-tips-show');
-    if (tipsClose) tipsClose.addEventListener('click', function () { ctx.lsSet(TIPS_KEY, { hidden: true }); drawStudents(nav.route()); });
-    if (tipsShow) tipsShow.addEventListener('click', function () { ctx.lsSet(TIPS_KEY, { hidden: false }); drawStudents(nav.route()); });
+    var got = lastGot, data = got.data, on = groupsOn(data), st = coachStats(data, Date.now()), id = route.id, sub = route.sub;
+    var missing = data.missing || [], noAttempts = missing.indexOf('attempts') >= 0;
+    var group = isGroupPage(id), common = !group && !sub && COMMON[id];
+    var sel = id && !group && !common && id !== 'groups' ? st.students.filter(function (s) { return s.id === id; })[0] || null : null;
+    // no such student or part, or a group that was deleted: the list
+    if (sub && sel && !PARTS[sub]) { nav.go('students', id, { replace: true }); return; }
+    if (id && !sel && !common && !(id === 'groups' && on && st.students.length) && !(group && !sub && pageStudents(data, id))) { nav.go('students', group && on ? 'groups' : null, { replace: true }); return; }
+    if (!id) from = null; else if (group) from = id;
+    var offline = got.offline ? '<p class="status warn">Нет связи с облаком. Показаны данные, загруженные ' + esc(new Date(got.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) + '. Добавлять учеников и назначать наборы можно, когда появится интернет.</p>' : '';
+    function page(html, view) { setBody(h, '<div class="st-wrap" data-view="' + view + '">' + offline + html + '</div>'); var up = h.querySelector('[data-up]'); if (up) up.addEventListener('click', function () { nav.back(); }); return h.querySelector('#st-card'); }
+    if (sel && sub) {
+      nav.setTitle(PARTS[sub]);
+      drawPart(page(pageHead(sel.nick, PARTS[sub], sel.nick) + '<div id="st-card"></div>', sub), sel.id, sub);
+    } else if (sel) {
+      var up = cardParent();
+      nav.setTitle(sel.nick);
+      drawCard(page(pageHead(up ? (pageGroup(data, up) || { name: SOLO_NAME }).name : 'Ученики', '') + '<div id="st-card"></div>', 'student'), sel.id);
+    } else if (group) drawGroupPage(page(pageHead('Группы', '') + '<div class="sp-card" id="st-card"></div>', 'group'), id, id);
+    else if (common) {
+      nav.setTitle(common);
+      var el = page(pageHead('Ученики', common) + '<div id="st-card"></div>', id);
+      if (id === 'stats') el.innerHTML = groupHTML(st, { noAttempts: noAttempts, page: true }) || '<p class="empty-note">Учеников пока нет.</p>';
+      else if (id === 'consent') {
+        var no = missing.indexOf('consent') >= 0 ? [] : st.students.filter(function (s) { return !s.consentAt; });
+        el.innerHTML = no.length ? '<div class="sp-grid">' + no.map(function (s) { return navRow({ to: s.id + '/access', icon: 'access', title: s.nick, sub: 'Согласие не отмечено' }); }).join('') + '</div>' : '<p class="empty-note">Согласие отмечено у всех.</p>';
+      } else drawGames(el, newGames(st), { all: true });
+    } else if (id === 'groups') {
+      page('<div class="sp-top">' + tabsHTML(st.students.length, 'groups') + '</div><div id="st-list">' + (hasGroups(data) ? groupCardsHTML(data, st, { offline: got.offline, noAttempts: noAttempts }) : groupsEmptyHTML(got.offline)) + '</div>' + REFRESH, 'groups');
+      h.querySelector('#acc-refresh').addEventListener('click', reload);
+      h.querySelector('#gr-new').addEventListener('click', function () { groupsUI.edit(null, { done: function (g) { nav.go('students', 'g-' + g); } }); });
+    } else drawHome(h, page, st, on);
+  }
+
+  var REFRESH = '<div class="seg wrap st-more"><button class="btn" id="acc-refresh">Обновить</button></div>';
+  function newGames(st) {
+    var nick = {};
+    st.students.forEach(function (s) { nick[s.id] = s.nick; });
+    return (lastGot.data.games || []).filter(function (g) { return isNew(g) && nick[g.student_id]; }).map(function (g) { return Object.assign({}, g, { nick: nick[g.student_id] }); }).sort(byNewest);
+  }
+
+  function drawHome(h, page, st, on) {
+    var data = lastGot.data, off = lastGot.offline, n = st.students.length;
+    var steps = tipsSteps(data, { lessonStarted: !!ctx.lsGet(LESSON_FLAG, 0) }), tips = n > 0 && tipsShown(steps, ctx.lsGet(TIPS_KEY, null));
+    var more = '<div class="seg wrap st-more"><button class="btn" id="acc-refresh">Обновить</button>' + (n && !tips ? '<button class="btn" id="cv-tips-show">Показать подсказки</button>' : '') + '</div>';
+    page(n ? '<div class="sp-top">' + (on ? tabsHTML(n, '') : '<h2 class="page-sub">Ученики · ' + n + '</h2>') + '<div class="sp-acts"><span id="sp-live"></span><button class="btn primary" id="acc-add"' + (off ? ' disabled' : '') + '>+ Добавить ученика</button></div></div><div id="acc-panel"></div>' +
+      (tips ? tipsHTML(steps) : '') +
+      attentionHTML({ games: newGames(st), consent: (data.missing || []).indexOf('consent') >= 0 ? [] : st.students.filter(function (s) { return !s.consentAt; }) }) +
+      '<section class="sp-sec"><h2 class="page-sub">Все ученики</h2><div class="acc-list sp-grid" id="st-list">' + studentRows(st, null) + '</div></section>' +
+      navRow({ to: 'stats', icon: 'stats', title: COMMON.stats, sub: 'Активность и наборы всех учеников' }) + more
+      : firstVisitHTML(off) + '<div id="acc-panel"></div>' + more, 'home');
+    var hide = h.querySelector('#cv-tips-close'), show = h.querySelector('#cv-tips-show');
+    if (hide) hide.addEventListener('click', function () { ctx.lsSet(TIPS_KEY, { hidden: true }); drawStudents(nav.route()); });
+    if (show) show.addEventListener('click', function () { ctx.lsSet(TIPS_KEY, { hidden: false }); drawStudents(nav.route()); });
     h.querySelector('#acc-refresh').addEventListener('click', reload);
-    var addBtn = h.querySelector('#acc-add');
-    if (addBtn) addBtn.addEventListener('click', function () { addStudentPanel(h.querySelector('#acc-panel')); });
-    if (route.id && sel) nav.setTitle(sel.nick);
-    if (sel) drawCard(h.querySelector('#st-card'), sel.id);
-    else if (page) drawGroupPage(h.querySelector('#st-card'), page, route.id);
+    h.querySelector('#acc-add').addEventListener('click', function () { var p = h.querySelector('#acc-panel'); addStudentPanel(p); p.scrollIntoView({ block: 'nearest' }); });
   }
 
-  function studentRows(st, ids, onId, tags) {
-    var data = lastGot.data, noConsent = (data.missing || []).indexOf('consent') >= 0;
+  function studentRows(st, ids) {
+    var data = lastGot.data;
     return st.students.filter(function (s) { return !ids || ids.indexOf(s.id) >= 0; }).map(function (s) {
-      return studentLinkHTML(s, { consent: !noConsent, on: onId === s.id, newGames: gamesOf(data, s.id).filter(function (g) { return !g.reviewed_at; }).length, tag: tags ? studentTag(data, s.id) : '' });
+      return studentLinkHTML(s, { newGames: gamesOf(data, s.id).filter(isNew).length });
     }).join('');
-  }
-
-  // The switch and the list on the left; drawn apart, so that a change of groups does not wipe the
-  // new student's form or the code shown there. onId: the student or the page on the right.
-  function drawList(st, onId) {
-    var el = document.getElementById('st-list'), sw = document.getElementById('st-switch');
-    var data = lastGot.data, has = hasGroups(data), all = el.getAttribute('data-left') === ALL;
-    if (sw) sw.innerHTML = has ? switchHTML(st.students.length, all ? ALL : '') : groupsEmptyHTML(lastGot.offline);
-    if (all) {
-      el.innerHTML = st.students.length ? '<div class="acc-list">' + studentRows(st, null, onId, has) + '</div>' : '<p class="empty-note">Учеников пока нет. Нажмите «+ Добавить ученика».</p>';
-    } else {
-      el.innerHTML = groupCardsHTML(data, st, { on: onId && !isListPage(onId) ? cardParent() : onId, offline: lastGot.offline, noAttempts: (data.missing || []).indexOf('attempts') >= 0 });
-    }
-    var create = document.getElementById('gr-new');
-    if (create) create.addEventListener('click', function () { groupsUI.edit(null, { done: function (id) { nav.go('students', 'g-' + id); } }); });
   }
 
   var groupTab = { page: '', tab: '' }; // the open tab of the group's page
@@ -641,7 +662,7 @@ export function initAccount(ctx) {
     var data = lastGot.data, group = pageGroup(data, page), ids = pageStudents(data, page), name = group ? group.name : SOLO_NAME;
     var st = coachStats(Object.assign({}, data, { students: data.students.filter(function (s) { return ids.indexOf(s.id) >= 0; }) }), Date.now());
     if (groupTab.page !== page) groupTab = { page: page, tab: '' };
-    el.innerHTML = groupPageHTML(page, name, st.group, studentRows(st, null, null, false), { offline: lastGot.offline, noAttempts: (data.missing || []).indexOf('attempts') >= 0,
+    el.innerHTML = groupPageHTML(page, name, st.group, studentRows(st, null), { offline: lastGot.offline, noAttempts: (data.missing || []).indexOf('attempts') >= 0,
       tab: groupTab.tab, sets: groupSets(data, st).length, setsHTML: groupSetsHTML(data, st, { offline: lastGot.offline }),
       leadersHTML: group && data.leaders ? groupLeadersHTML({ on: !!group.leaders, unit: board.unit, offline: lastGot.offline, rows: board.group === group.id ? board.rows : null, error: board.group === group.id ? board.error : '', students: st.students }) : undefined });
     if (routeId) nav.setTitle(name);
@@ -695,7 +716,7 @@ export function initAccount(ctx) {
     api.groupLeaders(group.id).then(function (r) { mine.rows = r; }, function (e) { mine.error = errMsg(e); }).then(function () { if (board === mine) again(); });
   }
 
-  // «✎» at an assigned set (group «Задания» or student card): updates sets.title in the cloud
+  // «✎» at an assigned set («Задания» of a group or a student): updates sets.title in the cloud
   function renameSetDialog(setId) {
     if (!lastGot || lastGot.offline) return;
     var data = lastGot.data, set = (data.sets || []).filter(function (x) { return x.id === setId; })[0];
@@ -741,16 +762,11 @@ export function initAccount(ctx) {
     board.at = null; // another list of students: the points are asked for again
     if (!lastGot) return;
     ctx.lsSet(COACH_CACHE, { at: lastGot.at, data: lastGot.data });
-    if (nav.section() !== 'students' || !document.getElementById('st-list')) return;
+    if (nav.section() !== 'students' || !document.querySelector('#students-body .st-wrap')) return;
     var focus = document.activeElement && document.activeElement.id;
-    var card = document.getElementById('cv-groups');
-    if (card) {
-      // a student's card: only its line, a form opened in the card stays
-      var st = coachStats(lastGot.data, Date.now()), sid = card.getAttribute('data-card');
-      var s = st.students.filter(function (x) { return x.id === sid; })[0];
-      drawList(st, sid);
-      if (s) drawCardGroups(sid, s.nick);
-    } else drawStudents(nav.route());
+    var line = document.getElementById('cv-groups');
+    // «Данные и вход»: only its line, a code shown there stays
+    if (line) { var sid = line.getAttribute('data-card'); drawCardGroups(sid, (lastGot.data.students.filter(function (x) { return x.id === sid; })[0] || {}).nick); } else drawStudents(nav.route());
     var b = focus && document.getElementById(focus);
     if (b && b !== document.activeElement) b.focus({ preventScroll: true });
   }
@@ -773,12 +789,12 @@ export function initAccount(ctx) {
       try {
         var r = await api.createStudent(panel.querySelector('#acc-nick').value, consent.checked);
         if (!r.ok) { status(st2, 'bad', errorText(r.error)); return; }
-        if (r.consentNotStored) ctx.toast('Облако ещё не обновлено (этап 6, шаг 2): дата согласия не сохранилась. После обновления отметьте её кнопкой «Отметить согласие».', 'warn');
+        if (r.consentNotStored) ctx.toast('Облако ещё не обновлено (этап 6, шаг 2): дата согласия не сохранилась. После обновления отметьте её: ученик → «Данные и вход» → «Отметить».', 'warn');
         // the student exists already: a failure here must not hide the code
         var groups = chosenGroups(), warn = '';
         if (groups.length) {
           try { await api.addGroupMembers(groups.map(function (g) { return { group_id: g, student_id: r.student_id }; })); }
-          catch (e) { warn = 'Ученик создан, но в группу не добавлен. ' + groupError(e, errMsg) + ' Добавить можно позже: карточка ученика → «Добавить в группу».'; }
+          catch (e) { warn = 'Ученик создан, но в группу не добавлен. ' + groupError(e, errMsg) + ' Добавить можно позже: ученик → «Данные и вход» → «Добавить в группу».'; }
         }
         showCode(panel, r.nick, r.code, reload, warn);
       } catch (e) { status(st2, 'bad', errMsg(e)); }
@@ -787,40 +803,63 @@ export function initAccount(ctx) {
     var nick = panel.querySelector('#acc-nick'); if (nick) nick.focus();
   }
 
-  // One student's card (from the data already loaded: works offline too).
+  // A student's page (from the data already loaded: works offline too).
   function drawCard(el, sid) {
-    var got = lastGot, data = got.data, missing = data.missing || [];
-    var noAttempts = missing.indexOf('attempts') >= 0, noConsent = missing.indexOf('consent') >= 0;
-    var s = studentStats(data, sid, Date.now());
-    var row = (data.students || []).filter(function (x) { return x.id === sid; })[0] || {};
-    var off = got.offline ? ' disabled' : '';
-    var games = gamesOf(data, sid).slice().sort(function (a, b) { return Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a.updated_at || a.created_at || 0); });
-    el.innerHTML = studentDetailHTML(s, {
-      noAttempts: noAttempts, noBack: true, offline: got.offline,
-      headActions: '<div class="seg wrap cv-acts"><button class="btn primary" id="cv-assign"' + off + '>Назначить набор</button><button class="btn" id="cv-report">Отчёт для родителей</button><button class="btn" id="cv-play"' + off + '>Вызвать на партию</button></div>',
-      beforeTiles: groupsOn(data) ? '<div class="gr-line" id="cv-groups" data-card="' + esc(sid) + '"></div>' : '',
-      afterTiles: studentGamesHTML(games, { missing: missing.indexOf('games') >= 0, nick: s.nick, now: Date.now(), offline: got.offline })
-    }) +
-      '<div class="cv-foot"><button class="btn" id="cv-code"' + off + '>Код и пароль для входа</button>' +
-      (!noConsent && !row.consent_at ? '<button class="btn" id="cv-consent"' + off + '>Отметить согласие родителя</button>' : '') +
-      '<button class="btn danger" id="cv-del"' + off + '>Удалить ученика</button></div>';
-    // on a phone the header «Назад» does it
-    var up = cardParent();
-    if (up && up !== ALL && window.innerWidth >= 1100) el.insertAdjacentHTML('afterbegin', '<a class="btn gr-up" href="#/students/' + encodeURIComponent(up) + '">← ' + esc((pageGroup(data, up) || { name: SOLO_NAME }).name) + '</a>');
-    drawCardGroups(sid, s.nick);
-    var panel = el.querySelector('#cv-panel');
-    el.querySelector('#cv-report').addEventListener('click', function () {
-      renderParentReport(panel, s, { coachName: ((sync && sync.state.profile) || {}).display_name || '', noAttempts: noAttempts, toast: ctx.toast, appUrl: location.origin + location.pathname });
-      panel.scrollIntoView({ block: 'nearest' });
-    });
+    var data = lastGot.data, missing = data.missing || [], s = studentStats(data, sid, Date.now()), games = gamesOf(data, sid);
+    el.innerHTML = studentHTML(s, { offline: lastGot.offline, groups: groupsOn(data) ? studentTag(data, sid) : '', games: games.length, fresh: games.filter(isNew).length,
+      noGames: missing.indexOf('games') >= 0, noAttempts: missing.indexOf('attempts') >= 0, consentMissing: missing.indexOf('consent') < 0 && !s.consentAt });
     // «Играть»: the challenge form with this student chosen
     el.querySelector('#cv-play').addEventListener('click', function () { if (playHooks.challenge) playHooks.challenge(sid); });
-    el.querySelector('#cv-assign').addEventListener('click', function () { renderAssign(panel, data, { only: sid, changed: reload }, function () { panel.innerHTML = ''; reload(); }); panel.scrollIntoView({ block: 'nearest' }); });
+    bindAssign(el, sid);
+  }
+  function bindAssign(el, sid) {
+    var panel = el.querySelector('#cv-panel');
+    el.querySelector('#cv-assign').addEventListener('click', function () { renderAssign(panel, lastGot.data, { only: sid, changed: reload }, function () { panel.innerHTML = ''; reload(); }); panel.scrollIntoView({ block: 'nearest' }); });
+  }
+
+  // A part of a student's page: #/students/<id>/<part>
+  function drawPart(el, sid, part) {
+    var got = lastGot, data = got.data, missing = data.missing || [], noAttempts = missing.indexOf('attempts') >= 0, s = studentStats(data, sid, Date.now());
+    if (part === 'sets') {
+      el.innerHTML = setsHTML(s, { offline: got.offline });
+      bindAssign(el, sid);
+      el.querySelectorAll('[data-renset]').forEach(function (b) { b.addEventListener('click', function () { renameSetDialog(b.getAttribute('data-renset')); }); });
+    } else if (part === 'games') drawGames(el, gamesOf(data, sid).map(function (g) { return Object.assign({}, g, { nick: s.nick }); }).sort(byNewest), {});
+    else if (part === 'stats') el.innerHTML = statsHTML(s, { noAttempts: noAttempts });
+    else if (part === 'report') renderParentReport(el, s, { coachName: ((sync && sync.state.profile) || {}).display_name || '', noAttempts: noAttempts, toast: ctx.toast, appUrl: location.origin + location.pathname });
+    else drawAccess(el, s);
+  }
+
+  function drawGames(el, games, opts) {
+    el.innerHTML = gamesHTML(games, { missing: (lastGot.data.missing || []).indexOf('games') >= 0, now: Date.now(), offline: lastGot.offline, all: opts.all });
+    el.querySelectorAll('[data-game]').forEach(function (b) {
+      b.addEventListener('click', function () { var id = b.getAttribute('data-game'); openStudentGame(id, games.filter(function (g) { return g.id === id; })[0].nick); });
+    });
+    el.querySelectorAll('[data-review]').forEach(function (b) { b.addEventListener('click', function () { markReviewed(b); }); });
+  }
+  async function markReviewed(b) {
+    var got = lastGot, id = b.getAttribute('data-review'), g = (got.data.games || []).filter(function (x) { return x.id === id; })[0];
+    if (!g) return;
+    var to = !g.reviewed_at;
+    b.disabled = true;
+    try {
+      var r = await api.markGameReviewed(id, to);
+      if (!r || !r.ok) { ctx.toast(errorText(r && r.error)); b.disabled = false; return; }
+      g.reviewed_at = to ? (r.reviewed_at || new Date().toISOString()) : null;
+      ctx.lsSet(COACH_CACHE, { at: got.at, data: got.data });
+      if (nav.section() === 'students') drawStudents(nav.route());
+    } catch (e) { b.disabled = false; ctx.toast(errMsg(e)); }
+  }
+
+  function drawAccess(el, s) {
+    var data = lastGot.data, sid = s.id, row = (data.students || []).filter(function (x) { return x.id === sid; })[0] || {};
+    el.innerHTML = accessHTML(s, { offline: lastGot.offline, groups: groupsOn(data), noConsent: (data.missing || []).indexOf('consent') >= 0, consentAt: row.consent_at || null, hasPassword: !!row.has_password });
+    drawCardGroups(sid, s.nick);
+    var panel = el.querySelector('#cv-panel');
     el.querySelector('#cv-code').addEventListener('click', function () {
-      panel.innerHTML = '<div class="acc-card"><h4>Вход ученика «' + esc(s.nick) + '»</h4>' +
-        '<p class="hint-note">' + (row.has_password ? 'Ученик уже придумал логин и пароль: он входит с ними на любом устройстве. ' : 'Логина и пароля у ученика пока нет. ') +
-        'Пароль знает только ученик, тренер его не видит. Если ученик сменил телефон, забыл пароль или ещё не входил — выдайте новый код: он одноразовый и действует 7 дней.</p>' +
-        '<div class="seg wrap"><button class="btn primary" id="cv-newcode">Выдать новый код</button><button class="btn" id="cv-code-close">Закрыть</button></div></div>';
+      panel.innerHTML = '<div class="acc-card"><h4>Новый код для ученика «' + esc(s.nick) + '»</h4>' +
+        '<p class="hint-note">Пароль знает только ученик, тренер его не видит. Код одноразовый и действует 7 дней.</p>' +
+        '<div class="seg wrap"><button class="btn primary" id="cv-newcode">Показать код</button><button class="btn" id="cv-code-close">Отмена</button></div></div>';
       panel.querySelector('#cv-code-close').addEventListener('click', function () { panel.innerHTML = ''; });
       panel.querySelector('#cv-newcode').addEventListener('click', async function () {
         try { var r = await api.reissueInvite(sid); if (!r.ok) { ctx.toast(errorText(r.error)); return; } showCode(panel, s.nick, r.code); }
@@ -837,23 +876,6 @@ export function initAccount(ctx) {
     el.querySelector('#cv-del').addEventListener('click', async function () {
       if (!confirm('Удалить ученика «' + s.nick + '» и весь его прогресс и партии из облака? Это нельзя отменить.')) return;
       try { await api.deleteStudent(sid); ctx.toast('Ученик «' + s.nick + '» удалён.'); var up = cardParent(); lastGot = null; nav.go('students', up, { replace: true }); } catch (e) { ctx.toast(errMsg(e)); }
-    });
-    el.querySelectorAll('[data-game]').forEach(function (b) { b.addEventListener('click', function () { openStudentGame(b.getAttribute('data-game'), s.nick); }); });
-    el.querySelectorAll('[data-renset]').forEach(function (b) { b.addEventListener('click', function () { renameSetDialog(b.getAttribute('data-renset')); }); });
-    el.querySelectorAll('[data-review]').forEach(function (b) {
-      b.addEventListener('click', async function () {
-        var id = b.getAttribute('data-review'), g = (data.games || []).filter(function (x) { return x.id === id; })[0];
-        if (!g) return;
-        var to = !g.reviewed_at;
-        b.disabled = true;
-        try {
-          var r = await api.markGameReviewed(id, to);
-          if (!r || !r.ok) { ctx.toast(errorText(r && r.error)); b.disabled = false; return; }
-          g.reviewed_at = to ? (r.reviewed_at || new Date().toISOString()) : null;
-          ctx.lsSet(COACH_CACHE, { at: got.at, data: data });
-          drawStudents(nav.route());
-        } catch (e) { b.disabled = false; ctx.toast(errMsg(e)); }
-      });
     });
   }
 
@@ -1079,8 +1101,6 @@ export function initAccount(ctx) {
   nav.onShow('students', showStudents);
   window.addEventListener('online', function () { autoSync(true); });
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') autoSync(false); });
-  window.addEventListener('resize', function () { if (nav.section() === 'students' && lastGot) { var w = window.innerWidth >= 1100; if (w !== drawStudents.wide) { drawStudents.wide = w; drawStudents(nav.route()); } } });
-  drawStudents.wide = window.innerWidth >= 1100;
   // Returning from an e-mail link (sign-up, magic link, password reset) or a returning user.
   var landing = readAuthLanding(location.search, location.hash);
   if (landing) {

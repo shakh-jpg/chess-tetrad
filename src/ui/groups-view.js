@@ -1,10 +1,9 @@
 // @ts-check
 // «Ученики» with groups (the coach chose «every group has its own page», 23.12): HTML only, the
 // addresses and clicks are in ui/account.js, the dialogs in ui/groups.js.
-//   #/students          the cards of the groups (without groups: the list of all students)
-//   #/students/all      all students
+//   #/students/groups   the cards of the groups
 //   #/students/g-<id>   a group's page;  #/students/solo  «Индивидуально»
-//   #/students/<id>     a student's card, as before
+// The other pages: ui/students-pages.js.
 // «Индивидуально» is not a group in the cloud: it is every student who is in no group.
 import { esc } from './util.js';
 import { countLabel } from './plural.js';
@@ -13,7 +12,7 @@ import { tile, progressBar } from './coach-view.js';
 import { groupsOn, sortedGroups, memberIds, groupsOfStudent } from './groups.js';
 /** @typedef {import('./groups.js').Data} Data */
 
-export var ALL = 'all', SOLO = 'solo', SOLO_NAME = 'Индивидуально';
+export var SOLO = 'solo', SOLO_NAME = 'Индивидуально';
 
 /** @param {Data} data */
 export function hasGroups(data) { return groupsOn(data) && (data.groups || []).length > 0; }
@@ -31,21 +30,14 @@ export function pageStudents(data, page) {
 /** @param {Data} data @param {string} page */
 export function pageGroup(data, page) { return (data.groups || []).filter(function (g) { return 'g-' + g.id === page; })[0] || null; }
 
-/** «Начинающие, Клуб» or «индивидуально» (a line in «Все ученики»). @param {Data} data @param {string} studentId */
+/** «Начинающие, Клуб» or «индивидуально» (on the student's page). @param {Data} data @param {string} studentId */
 export function studentTag(data, studentId) {
   return groupsOfStudent(data, studentId).map(function (g) { return g.name; }).join(', ') || 'индивидуально';
 }
 
-/** @param {number} n @param {string} current 'all' | '' */
-export function switchHTML(n, current) {
-  /** @param {string} id @param {string} text */
-  function link(id, text) { return '<a class="btn' + (current === id ? ' on' : '') + '" href="#/students' + (id ? '/' + id : '') + '"' + (current === id ? ' aria-current="true"' : '') + '>' + text + '</a>'; }
-  return '<nav class="gr-switch" aria-label="Как показать учеников">' + link('', 'Группы') + link(ALL, 'Все ученики · ' + n) + '</nav>';
-}
-
 /**
  * The cards of the groups, «Индивидуально» last, and «+ Создать группу».
- * @param {Data} data @param {{students: any[]}} st @param {{on: string | null, offline: boolean, noAttempts: boolean}} opts on: the page shown beside
+ * @param {Data} data @param {{students: any[]}} st @param {{offline: boolean, noAttempts: boolean}} opts
  */
 export function groupCardsHTML(data, st, opts) {
   /** @param {string} page @param {string} name */
@@ -54,8 +46,7 @@ export function groupCardsHTML(data, st, opts) {
     if (!ids) return '';
     var list = st.students.filter(function (s) { return /** @type {string[]} */ (ids).indexOf(s.id) >= 0; });
     var active = list.filter(function (s) { return s.week.attempts > 0; }).length;
-    var on = opts.on === page;
-    return '<a class="gr-card' + (on ? ' on' : '') + (page === SOLO ? ' solo' : '') + '" href="#/students/' + encodeURIComponent(page) + '" data-page="' + esc(page) + '"' + (on ? ' aria-current="true"' : '') + '>' +
+    return '<a class="gr-card' + (page === SOLO ? ' solo' : '') + '" href="#/students/' + encodeURIComponent(page) + '" data-page="' + esc(page) + '">' +
       '<b class="gr-card-t">' + esc(name) + '</b><span class="hint-note">' +
       (list.length ? countLabel(list.length, 'ученик', 'ученика', 'учеников') + (opts.noAttempts ? '' : ' · за неделю занимались ' + active) : 'пока никого') + '</span>' +
       (list.length ? '<span class="gr-avas" aria-hidden="true">' + list.slice(0, 6).map(function (s) {
@@ -145,7 +136,7 @@ export function groupPageHTML(page, name, g, rowsHTML, opts) {
 export function studentGroupsHTML(data, studentId, offline) {
   if (!groupsOn(data)) return '';
   var mine = groupsOfStudent(data, studentId);
-  return '<span class="gr-line-t">' + (mine.length ? '<span class="hint-note">Группы:</span> <b>' + esc(studentTag(data, studentId)) + '</b>' : '<span class="hint-note">Занимается индивидуально.</span>') + '</span>' +
+  return '<div class="sp-row-t"><b class="gr-line-t">Группа</b><span class="hint-note">' + (mine.length ? esc(studentTag(data, studentId)) : 'Занимается индивидуально') + '</span></div>' +
     '<button type="button" class="btn" id="cv-gr"' + (offline ? ' disabled' : '') + '>' + (mine.length ? 'Изменить группы' : 'Добавить в группу') + '</button>';
 }
 

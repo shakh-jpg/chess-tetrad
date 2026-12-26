@@ -202,14 +202,17 @@ test('student on a phone: «Повторить N задач» opens the board; t
   await ctx.close();
 });
 
-test('coach, computer: four tabs; a student card by address; the list stays beside it', async ({ page }) => {
+test('coach, computer: the pages of a student by address; an unknown student or part', async ({ page }) => {
   await fakeCloud(page, 'coach');
   const errors = await openApp(page);
   await expect(visibleTabs(page)).toHaveText(['Тетрадь', 'Добавить', 'Играть', 'Ученики', 'Темы', 'Профиль']);
   await page.evaluate(() => { location.hash = '#/students/s2'; });
-  await expect(page.locator('#students-body .cv-head h4')).toHaveText('Алия');
-  await expect(page.locator('.acc-row[data-sid="s2"]')).toHaveAttribute('aria-current', 'true');
-  await expect(page.locator('#students-body .st-listcol')).toBeVisible(); // wide screen: list and card side by side
+  await expect(page.locator('#students-body .sp-title')).toHaveText('Алия');
+  await expect(page.locator('#students-body .acc-row')).toHaveCount(0); // one page at a time
+  await page.evaluate(() => { location.hash = '#/students/s2/access'; });
+  await expect(page.locator('#students-body .sp-title')).toHaveText('Данные и вход');
+  await page.evaluate(() => { location.hash = '#/students/s2/nothing'; }); // an unknown part: the student
+  await expect(page).toHaveURL(/#\/students\/s2$/);
   await expect(page.locator('.secnav-i[data-sec="students"]')).toHaveAttribute('aria-current', 'page');
   await page.evaluate(() => { location.hash = '#/students/nobody'; }); // an unknown student: the list
   await expect(page).toHaveURL(/#\/students$/);
@@ -227,9 +230,9 @@ test('tablet coach: six sections stay on one row from 768 px, with and without �
   const errors = await openApp(page);
   for (const [width, height] of [[768, 1024], [820, 1180], [999, 800], [1000, 800], [1024, 768], [1219, 800], [1220, 800], [1440, 900]]) {
     await page.setViewportSize({ width, height });
-    for (const hash of ['#/tetrad', '#/students/g-a']) {
+    for (const hash of ['#/tetrad', '#/new']) {
       await page.evaluate((h) => { location.hash = h; }, hash);
-      if (hash === '#/students/g-a') await expect(page.locator('#sec-back')).toBeVisible();
+      if (hash === '#/new') await expect(page.locator('#sec-back')).toBeVisible();
       else await expect(page.locator('#sec-back')).toBeHidden();
       await expect(visibleTabs(page)).toHaveText(['Тетрадь', 'Добавить', 'Играть', 'Ученики', 'Темы', 'Профиль']);
       const m = await page.evaluate((w) => {

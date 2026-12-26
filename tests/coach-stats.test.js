@@ -5,7 +5,8 @@ import { attemptToRow } from '../src/sync/model.js';
 import { createQueue } from '../src/sync/queue.js';
 import { createSync } from '../src/sync/sync.js';
 import { createApi, fetchAll, isMissing } from '../src/sync/api.js';
-import { activityChart, studentDetailHTML, groupHTML, studentRowHTML } from '../src/ui/coach-view.js';
+import { activityChart, groupHTML, studentRowHTML } from '../src/ui/coach-view.js';
+import { studentHTML, setsHTML, statsHTML } from '../src/ui/students-pages.js';
 
 const DAY = 864e5;
 // local noon, so day boundaries do not depend on the time zone of the test machine
@@ -102,14 +103,14 @@ describe('statistics screen (HTML)', () => {
     const st = coachStats(data, NOW);
     const svg = activityChart(st.students[0].days);
     expect((svg.match(/<g>/g) || []).length).toBe(28);
-    const html = studentDetailHTML(st.students[0], {}) + groupHTML(st) + studentRowHTML(st.students[0]);
+    const html = studentHTML(st.students[0], {}) + setsHTML(st.students[0], {}) + statsHTML(st.students[0], {}) + groupHTML(st) + studentRowHTML(st.students[0]);
     expect(html).not.toContain('<img');
     expect(html).not.toContain('<b>x</b>');
     expect(html).toContain('&lt;img');
   });
   it('without the attempts table it says so instead of showing zeros', () => {
     const st = coachStats(sample(), NOW);
-    expect(studentDetailHTML(st.students[0], { noAttempts: true })).toContain('после обновления облака');
+    expect(statsHTML(st.students[0], { noAttempts: true })).toContain('после обновления облака');
     expect(groupHTML(st, { noAttempts: true })).not.toContain('<svg');
   });
 });

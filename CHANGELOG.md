@@ -6,6 +6,14 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- «Ученики» is one thing per page instead of one long page. The main page: who needs attention (new games, a missing
+  consent), all students with one short line each, «Общая статистика», «+ Добавить ученика»; the tab «Группы». A student
+  has a page of its own with two actions («Назначить набор», «Вызвать на партию») and five parts: «Задания», «Партии»,
+  «Статистика», «Отчёт для родителей», «Данные и вход» (`#/students/<id>/<part>`). «Новые партии» of all students are
+  together. A coach without students sees three steps and one button; the first steps are shown until a student has a
+  set. On a computer the list no longer stands beside the student. Old addresses work. No new SQL.
+
 ### Added
 - Leaderboard of a group (E12-3), off until the coach turns it on. The coach's tab «Лидеры»: points of everybody for the
   week and the month. A student sees in «Задания» only the nicks of the first three, without numbers, and the own points

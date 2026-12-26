@@ -290,8 +290,9 @@ test.describe('online', () => {
     expect(rows.length).toBe(6);
     await goSection(c, 'students');
     await c.locator('.st-row', { hasText: 'Тимур' }).first().click();
+    await c.locator('[data-to$="/games"]').click();
     await expect(c.locator('#cv-games')).toContainText('игровой зал');
-    await expect(c.locator('#cv-games .sg-row')).toHaveCount(2);
+    await expect(c.locator('#cv-games .sp-game')).toHaveCount(2);
     for (const P of [C, A, B, Cc, D]) expect(P.errors).toEqual([]);
     expect(W.log.filter((x) => x.startsWith('denied'))).toEqual([]);
   });

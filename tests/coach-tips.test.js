@@ -1,6 +1,6 @@
 // Coach onboarding (stage 6): four first steps, ticked from the coach's own data.
 import { describe, it, expect } from 'vitest';
-import { tipsSteps, tipsHTML } from '../src/ui/coach-tips.js';
+import { tipsSteps, tipsHTML, tipsShown } from '../src/ui/coach-tips.js';
 
 describe('first steps for a coach', () => {
   it('a new coach: nothing is done, steps in the right order', () => {
@@ -20,5 +20,10 @@ describe('first steps for a coach', () => {
     expect(h).toContain('>2<');
     expect(h).not.toContain('всё готово');
     expect(tipsHTML(tipsSteps({ students: [{ bound_at: 'x' }], assignments: [{}] }, { lessonStarted: true }))).toContain('всё готово');
+  });
+  it('shown by itself until a student has a set; the coach\'s choice is stronger', () => {
+    const early = tipsSteps({ students: [{ id: 's' }] }), ready = tipsSteps({ students: [{ bound_at: 'x' }], assignments: [{}] });
+    expect([tipsShown(early, null), tipsShown(ready, null)]).toEqual([true, false]);
+    expect([tipsShown(early, { hidden: true }), tipsShown(ready, { hidden: false })]).toEqual([false, true]);
   });
 });

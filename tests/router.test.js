@@ -42,6 +42,9 @@ describe('addresses', () => {
   it('reads and writes #/section and #/students/<id>', () => {
     expect(parseHash('#/tetrad')).toEqual({ section: 'tetrad' });
     expect(parseHash('#/students/s1')).toEqual({ section: 'students', id: 's1' });
+    expect(parseHash('#/students/a%20b/games')).toEqual({ section: 'students', id: 'a b', sub: 'games' });
+    expect(toHash({ section: 'students', id: 'a b', sub: 'games' })).toBe('#/students/a%20b/games');
+    expect(parseHash('#/tetrad/x/y')).toBe(null);
     expect(parseHash('#/students/')).toEqual({ section: 'students' });
     expect(toHash({ section: 'students', id: 'a b' })).toBe('#/students/a%20b');
     expect(parseHash(toHash({ section: 'students', id: 'a b' }))).toEqual({ section: 'students', id: 'a b' });

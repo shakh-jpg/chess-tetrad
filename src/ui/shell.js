@@ -35,7 +35,7 @@ function render() {
   var chip = $('#role-chip');
   if (chip) { chip.hidden = state.role === 'local'; chip.textContent = state.role === 'coach' ? 'Тренер' : state.role === 'student' ? 'Ученик' : ''; }
   var back = $('#sec-back');
-  if (back) back.hidden = !(r.section === 'new' || (r.section === 'students' && r.id && r.id !== 'all'));
+  if (back) back.hidden = !(r.section === 'new' || (r.section === 'students' && r.id && r.id !== 'groups'));
   titleOverride = '';
   setTitle();
 }
@@ -81,10 +81,11 @@ export var nav = {
     hooks[section] = fn;
     if (bound && state.route.section === section) { try { fn(state.route, null, true); } catch (e) { setTimeout(function () { throw e; }); } }
   },
-  // go('students', 's1') / go('tetrad', null, { replace: true })
+  // go('students', 's1') / go('students', 's1/games') / go('tetrad', null, { replace: true })
   go: function (section, id, opts) {
     if (guard && !(opts && opts.force) && section !== state.route.section && !guard(section, id)) return;
-    var h = toHash({ section: section, id: id || undefined });
+    var part = section === 'students' && /^([^/]+)\/([a-z]+)$/.exec(id || '');
+    var h = toHash(part ? { section: section, id: part[1], sub: part[2] } : { section: section, id: id || undefined });
     if (location.hash === h && toHash(state.route) === h) { apply(); return; }
     try {
       if (opts && opts.replace) history.replaceState(history.state, '', location.pathname + location.search + h);
@@ -93,12 +94,12 @@ export var nav = {
     apply();
   },
   // header «Назад»: the previous screen of the app, or the parent section if the page was opened by a link
-  // (a student's card always goes back to its list: all students or the group it was opened from)
+  // (in «Ученики» always one step up: a part -> the student -> the list or the group it was opened from)
   back: function () {
     var r = state.route, p = state.prev, inApp = !!(history.state && history.state.inApp);
     if (r.section === 'students' && r.id) {
       var up = parentOf(r) || null;
-      if (inApp && p && p.section === 'students' && (p.id || null) === up) history.back();
+      if (inApp && p && p.section === 'students' && (p.id ? p.id + (p.sub ? '/' + p.sub : '') : null) === up) history.back();
       else nav.go('students', up, { replace: true });
       return;
     }
@@ -127,7 +128,7 @@ export function initShell() {
     var r = parseHash(a.getAttribute('href'));
     if (!r) return;
     e.preventDefault();
-    nav.go(r.section, r.id);
+    nav.go(r.section, r.sub ? r.id + '/' + r.sub : r.id);
   });
   var back = $('#sec-back'); if (back) back.addEventListener('click', function () { nav.back(); });
   apply();

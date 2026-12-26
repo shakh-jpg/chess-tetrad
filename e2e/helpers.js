@@ -32,6 +32,12 @@ export async function tap(page, sel) {
   await page.locator(sel).click();
 }
 
+// One step up in «Ученики»: the header's arrow on a phone, the path above the title on a computer.
+export async function up(page) {
+  const arrow = page.locator('#sec-back');
+  await (await arrow.isVisible() ? arrow : page.locator('#students-body [data-up]')).click();
+}
+
 // The «Закрыть» button at the bottom of the open dialog (every dialog also has «×» in its corner).
 export async function closeModal(page) {
   await page.locator('.modal .modal-act [data-close]').last().click();

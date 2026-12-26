@@ -3,7 +3,7 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { openApp, goSection, fakeCloud, consoleErrors } from './helpers.js';
+import { openApp, goSection, fakeCloud, consoleErrors, up } from './helpers.js';
 
 const SHOTS = process.env.GROUPS_SHOTS || ''; // folder for report screenshots (optional)
 const PHONE = { width: 375, height: 812 };
@@ -19,23 +19,26 @@ async function start(page, opts, size) {
   await goSection(page, 'students');
   const body = page.locator('#students-body');
   await expect(body.locator('.st-wrap')).toBeVisible();
+  if (opts && opts.groups) await body.locator('.sp-tabs a', { hasText: 'Группы' }).click();
   return { body, clean: () => { expect(errors).toEqual([]); expect(cerr).toEqual([]); } };
 }
 const sent = (page) => page.evaluate(() => window.__cloudLog.filter((x) => /Group/.test(x[0])));
 const hash = (page, h) => expect.poll(() => page.evaluate(() => location.hash)).toBe(h);
 
 for (const [name, size] of [['laptop', { width: 1366, height: 768 }], ['phone', PHONE]]) {
-  test(`before the SQL: no groups anywhere, the screen as before (${name})`, async ({ page }) => {
+  test(`before the SQL: no groups anywhere (${name})`, async ({ page }) => {
     const { body, clean } = await start(page, {}, size);
-    await expect(body.locator('.cv-group h4')).toHaveText('Группа');
+    await expect(body.locator('h2.page-sub').first()).toHaveText('Ученики · 3');
     await expect(body.locator('.acc-list .acc-row')).toHaveCount(3);
     await expect(body.locator('.gr-switch, .gr-card, .gr-empty, #gr-new, .st-tag, #cv-groups')).toHaveCount(0);
     await body.locator('#acc-add').click();
     await expect(body.locator('#acc-nick')).toBeVisible();
     await expect(body.locator('#acc-mode')).toHaveCount(0);
     await body.locator('.acc-row[data-sid="s1"]').click();
-    await expect(body.locator('.cv-head h4')).toHaveText('Тимур');
-    await expect(body.locator('#cv-groups, .gr-up')).toHaveCount(0);
+    await expect(body.locator('.sp-title')).toHaveText('Тимур');
+    await body.locator('[data-to="s1/access"]').click();
+    await expect(body.locator('#cv-code')).toBeVisible();
+    await expect(body.locator('#cv-groups, .gr-switch')).toHaveCount(0);
     clean();
   });
 }
@@ -43,10 +46,8 @@ for (const [name, size] of [['laptop', { width: 1366, height: 768 }], ['phone', 
 test('phone: the first group, two students at once, its page, rename, remove a student, delete', async ({ page }) => {
   const { body, clean } = await start(page, { groups: [] }, PHONE);
   const modal = page.locator('.modal');
-  // no groups yet: all students and a hint
+  // no groups yet: a hint
   await expect(body.locator('.gr-empty')).toContainText('Соберите первую группу');
-  await expect(body.locator('.acc-list .acc-row')).toHaveCount(3);
-  await expect(body.locator('.gr-switch')).toHaveCount(0);
   await body.locator('#gr-new').click();
   await modal.locator('.gr-title').fill('Начинающие');
   await modal.locator('.gr-row', { hasText: 'Тимур' }).click();
@@ -83,12 +84,13 @@ test('phone: the first group, two students at once, its page, rename, remove a s
   await body.locator('#gp-del').click();
   await modal.locator('.gr-save').click();
   await expect(body.locator('.gr-empty')).toBeVisible();
-  await expect(body.locator('.acc-list .acc-row')).toHaveCount(3);
-  await hash(page, '#/students');
+  await hash(page, '#/students/groups');
+  await body.locator('.sp-tabs a', { hasText: 'Ученики · 3' }).click();
+  await expect(body.locator('.acc-row')).toHaveCount(3);
   clean();
 });
 
-test('phone: a student without a group is in «Индивидуально» and «Все ученики»; after joining a group leaves «Индивидуально»', async ({ page }) => {
+test('phone: a student without a group is in «Индивидуально» and among all students; after joining a group leaves «Индивидуально»', async ({ page }) => {
   const { body, clean } = await start(page, { groups: G, members: M }, PHONE);
   await expect(body.locator('.gr-card-t')).toHaveText(['Начинающие', 'Суббота, 10:00', 'Индивидуально']);
   await body.locator('.gr-card.solo').click();
@@ -98,20 +100,22 @@ test('phone: a student without a group is in «Индивидуально» and 
   await expect(body.locator('#gp-rename, #gp-del, #gp-add, #gp-assign, #gp-lesson, .gp-tabs')).toHaveCount(0); // it is not a group in the cloud
   await page.locator('#sec-back').click();
 
-  await body.locator('.gr-switch a', { hasText: 'Все ученики · 3' }).click();
-  await expect(body.locator('.acc-row[data-sid="s1"] .st-tag')).toHaveText('Начинающие, Суббота, 10:00');
-  await expect(body.locator('.acc-row[data-sid="s3"] .st-tag')).toHaveText('индивидуально');
-  // the card: into a group; «Назад» leads to «Все ученики»
+  await body.locator('.sp-tabs a', { hasText: 'Ученики · 3' }).click();
+  // «Данные и вход» of the student: into a group; «Назад» leads to the student, then to all students
   await body.locator('.acc-row[data-sid="s3"]').click();
+  await expect(body.locator('.sp-top')).toContainText('индивидуально');
+  await body.locator('[data-to="s3/access"]').click();
   await expect(body.locator('#cv-groups')).toContainText('Занимается индивидуально');
   await body.locator('#cv-gr').click();
   await page.locator('.modal .gr-row', { hasText: 'Начинающие' }).click();
   await page.locator('.modal').getByRole('button', { name: 'Готово' }).click();
   await expect(body.locator('#cv-groups')).toContainText('Начинающие');
   await page.locator('#sec-back').click();
-  await hash(page, '#/students/all');
-  await expect(body.locator('.acc-row[data-sid="s3"] .st-tag')).toHaveText('Начинающие');
-  await body.locator('.gr-switch a', { hasText: 'Группы' }).click();
+  await hash(page, '#/students/s3');
+  await expect(body.locator('.sp-top')).toContainText('Начинающие');
+  await page.locator('#sec-back').click();
+  await hash(page, '#/students');
+  await body.locator('.sp-tabs a', { hasText: 'Группы' }).click();
   await expect(body.locator('.gr-card')).toHaveCount(2);
   await expect(body.locator('.gr-card.solo')).toHaveCount(0);
   clean();
@@ -119,7 +123,7 @@ test('phone: a student without a group is in «Индивидуально» and 
 
 test('a new student: alone by default, or into groups at once; a lost connection keeps the student and the code', async ({ page }) => {
   const { body, clean } = await start(page, { groups: G, members: M }, PHONE);
-  await body.locator('.gr-switch a', { hasText: 'Все ученики' }).click();
+  await body.locator('.sp-tabs a', { hasText: 'Ученики' }).click();
   await body.locator('#acc-add').click();
   const mode = body.locator('#acc-mode'), solo = mode.locator('[data-solo]');
   await expect(solo).toBeChecked();
@@ -136,7 +140,7 @@ test('a new student: alone by default, or into groups at once; a lost connection
   await expect(body.locator('.acc-code')).toContainText('ABCD-EFGH-JKMN');
   await expect(body.locator('.acc-code .warn')).toContainText('Ученик создан, но в группу не добавлен. Нет связи с облаком.');
   await body.locator('#acc-done').click();
-  await expect(body.locator('.acc-row[data-sid="s9"] .st-tag')).toHaveText('индивидуально');
+  await expect(body.locator('.acc-row[data-sid="s9"]').first()).toBeVisible();
   // the same with the connection
   await page.evaluate(() => { window.__cloudFail = ''; });
   await body.locator('#acc-add').click();
@@ -150,34 +154,36 @@ test('a new student: alone by default, or into groups at once; a lost connection
   clean();
 });
 
-test('laptop: groups on the left, the page on the right; a card returns to its group; an open form survives', async ({ page }) => {
+test('laptop: a student opened from a group returns to it; a code shown on the page survives a change of groups', async ({ page }) => {
   const { body, clean } = await start(page, { groups: G, members: M }, { width: 1366, height: 768 });
-  await expect(body.locator('.gr-card.on')).toContainText('Начинающие');
-  await expect(body.locator('#st-card .gp-head h4')).toHaveText('Начинающие');
+  await expect(body.locator('.gr-card')).toHaveCount(3);
   await body.locator('.gr-card', { hasText: 'Суббота' }).click();
-  await expect(body.locator('#st-card .gp-head h4')).toHaveText('Суббота, 10:00');
-  await body.locator('#st-card .acc-row[data-sid="s1"]').click();
-  await expect(body.locator('#st-card .cv-head h4')).toHaveText('Тимур');
-  await expect(body.locator('.gr-card.on')).toContainText('Суббота'); // the group stays lit
-  await page.locator('#sec-back').click();
-  await expect(body.locator('#st-card .gp-head h4')).toHaveText('Суббота, 10:00');
-  await body.locator('#st-card .acc-row[data-sid="s1"]').click();
-  // «Назначить набор» is open while the groups are changed
-  await body.locator('#cv-assign').click();
-  await body.locator('#as-title').fill('Мой набор');
+  await expect(body.locator('.gp-head h4')).toHaveText('Суббота, 10:00');
+  await expect(page.locator('#sec-back')).toBeHidden(); // the path above the title does it
+  await body.locator('.acc-row[data-sid="s1"]').click();
+  await expect(body.locator('.sp-title')).toHaveText('Тимур');
+  await expect(body.locator('[data-up]')).toHaveText('Суббота, 10:00');
+  await body.locator('[data-to="s1/access"]').click();
+  await body.locator('#cv-code').click();
+  await body.locator('#cv-newcode').click();
+  await expect(body.locator('.acc-code')).toContainText('ABCD-EFGH-JKMN');
   await body.locator('#cv-gr').click();
   await page.locator('.modal .gr-row', { hasText: 'Начинающие' }).click();
   await page.locator('.modal').getByRole('button', { name: 'Готово' }).click();
-  await expect(body.locator('#cv-groups b')).toHaveText('Суббота, 10:00');
-  await expect(body.locator('#as-title')).toHaveValue('Мой набор');
+  await expect(body.locator('#cv-groups .hint-note')).toHaveText('Суббота, 10:00');
+  await expect(body.locator('.acc-code')).toContainText('ABCD-EFGH-JKMN');
+  await up(page);
+  await up(page);
+  await expect(body.locator('.gp-head h4')).toHaveText('Суббота, 10:00');
+  await up(page);
+  await hash(page, '#/students/groups');
   await expect(body.locator('.gr-card', { hasText: 'Начинающие' })).toContainText('1 ученик');
-  await body.locator('.gr-up').click();
-  await expect(body.locator('#st-card .gp-head h4')).toHaveText('Суббота, 10:00');
-  // «Все ученики»: the list on the left, a card on the right
-  await body.locator('.gr-switch a', { hasText: 'Все ученики' }).click();
-  await expect(body.locator('.st-listcol .acc-row')).toHaveCount(3);
-  await expect(body.locator('#st-card .cv-head h4')).toHaveText('Тимур');
-  await expect(body.locator('.cv-group h4')).toHaveText('Все ученики');
+  // the browser's «Назад» and an old address of the list
+  await page.goBack();
+  await expect(body.locator('.gp-head h4')).toHaveText('Суббота, 10:00');
+  await page.evaluate(() => { location.hash = '#/students/all'; });
+  await hash(page, '#/students');
+  await expect(body.locator('.acc-row')).toHaveCount(3);
   clean();
 });
 
@@ -193,9 +199,9 @@ test('no network: said in the dialog, nothing is lost; a name with markup is onl
   await page.evaluate(() => { window.__cloudFail = ''; });
   await page.locator('.modal .gr-save').click();
   await expect(page.locator('#sec-title')).toHaveText('Клуб');
-  // an address of a group that does not exist any more: the list
+  // an address of a group that does not exist any more: the groups
   await page.evaluate(() => { location.hash = '#/students/g-gone'; });
-  await hash(page, '#/students');
+  await hash(page, '#/students/groups');
   await expect(body.locator('.gr-card')).toHaveCount(3);
   await body.locator('.gr-card').first().click();
   await expect(body.locator('.gp-head h4')).toHaveText(evil);
@@ -213,7 +219,9 @@ test('offline: the groups of the last visit are shown, nothing can be changed', 
   await body.locator('.gr-card').first().click();
   for (const b of ['#gp-assign', '#gp-lesson', '#gp-rename', '#gp-add', '#gp-del']) await expect(body.locator(b)).toBeDisabled();
   await body.locator('#st-card .acc-row').first().click();
-  await expect(body.locator('#cv-gr')).toBeDisabled();
+  for (const b of ['#cv-assign', '#cv-play']) await expect(body.locator(b)).toBeDisabled();
+  await body.locator('[data-to="s1/access"]').click();
+  for (const b of ['#cv-gr', '#cv-code', '#cv-del']) await expect(body.locator(b)).toBeDisabled();
   clean();
 });
 
@@ -222,7 +230,7 @@ test('tap targets of the groups are at least 44 px and nothing sticks out (375 p
   const small = (sel) => page.locator(sel).evaluateAll((els) => els.filter((e) => e.offsetParent && (e.getBoundingClientRect().height < 43.5 || e.getBoundingClientRect().width < 43.5)).map((e) => e.outerHTML.slice(0, 80)));
   const wide = () => page.evaluate(() => { const s = document.querySelector('#sec-students'); return s.scrollWidth - s.clientWidth; });
   const sel = '#students-body a, #students-body button, .modal button, .modal label, .modal input[type=text]';
-  for (const h of ['#/students', '#/students/all', '#/students/g-l', '#/students/g-a', '#/students/solo', '#/students/s1']) {
+  for (const h of ['#/students', '#/students/groups', '#/students/g-l', '#/students/g-a', '#/students/solo', '#/students/stats', '#/students/games', '#/students/s1', '#/students/s1/access']) {
     await page.evaluate((x) => { location.hash = x; }, h);
     await hash(page, h);
     expect(await small(sel)).toEqual([]);
@@ -242,7 +250,7 @@ test('screenshots', async ({ page }) => {
   const only = members.filter((m) => m.student_id !== 'm4');
   const { body } = await start(page, { groups: G, members: only, moreStudents: more }, PHONE);
   await page.evaluate(() => { localStorage.setItem('st.coachTips', '{"hidden":true}'); });
-  const views = [['groups', '#/students'], ['all', '#/students/all'], ['group', '#/students/g-a'], ['solo', '#/students/solo'], ['card', '#/students/s1']];
+  const views = [['groups', '#/students/groups'], ['all', '#/students'], ['group', '#/students/g-a'], ['solo', '#/students/solo'], ['access', '#/students/s1/access']];
   for (const [dev, size] of [['phone', PHONE], ['laptop', { width: 1366, height: 768 }]]) {
     await page.setViewportSize(size);
     for (const theme of ['light', 'dark']) {
@@ -263,7 +271,7 @@ test('screenshots', async ({ page }) => {
       await page.evaluate(() => { location.hash = '#/students/g-a'; });
       await body.locator('#gp-del').click(); await shot('dialog-delete');
       await page.keyboard.press('Escape');
-      await page.evaluate(() => { location.hash = '#/students/all'; });
+      await page.evaluate(() => { location.hash = '#/students'; });
       await body.locator('#acc-add').click();
       await body.locator('#acc-mode .gr-row').nth(1).click();
       await body.locator('#acc-mode').scrollIntoViewIfNeeded();

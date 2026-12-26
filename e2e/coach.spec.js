@@ -6,7 +6,7 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { openApp, move, goSection, tap, closeModal, fakeCloud, consoleErrors, GAME1 } from './helpers.js';
+import { openApp, move, goSection, tap, closeModal, fakeCloud, consoleErrors, GAME1, GAME2, up } from './helpers.js';
 
 const SHOTS = process.env.STAGE6_SHOTS || ''; // folder for report screenshots (optional)
 
@@ -33,35 +33,45 @@ test('coach: tips, group and student statistics, parents report, consent, cloud 
   await expect(page.locator('#role-chip')).toHaveText('Тренер');
   // («Начать онлайн-урок» on top of this section is tested in live.spec.js: the fake cloud has no lesson backend)
 
-  // first steps: shown, three of four done (students, a student joined, a set assigned)
-  await expect(body.locator('#cv-tips')).toBeVisible();
-  await expect(body.locator('#cv-tips li.done')).toHaveCount(3);
-  // group summary with a 28-day chart
-  await expect(body.locator('.cv-group')).toContainText('Группа');
-  await expect(body.locator('.cv-group svg g')).toHaveCount(28);
-  await expect(body.locator('.cv-group')).toContainText('пора повторить');
-  // students list: progress, new games and the missing consent
+  // who needs attention, then the students: one short line each
+  const attention = body.locator('#sp-attention');
+  await expect(attention.locator('.sp-row')).toHaveCount(2);
+  await expect(attention).toContainText('2 новые партии');
+  await expect(attention).toContainText('Алия · отметьте, когда получите');
   await expect(body.locator('.acc-row')).toHaveCount(3);
   await expect(body.locator('.acc-row[data-sid="s1"]')).toContainText('решено 9 из 16');
-  await expect(body.locator('.acc-row[data-sid="s1"]')).toContainText('2 новые партии');
-  await expect(body.locator('.acc-row[data-sid="s2"]')).toContainText('согласие не отмечено');
-  await expect(body.locator('.acc-row[data-sid="s1"]')).not.toContainText('согласие не отмечено');
+  await expect(body.locator('.acc-row[data-sid="s1"] .sp-badge')).toHaveText('2 партии');
+  await expect(body.locator('.acc-row[data-sid="s3"]')).toContainText('заданий нет · ещё не ввёл код');
+  await expect(body.locator('svg g')).toHaveCount(0); // no charts here
   await shot(page, 'coach-overview-' + info.project.name + '.png');
 
-  // tips: hide -> gone, «Показать подсказки снова» -> back
-  await body.locator('#cv-tips-close').click();
+  // the statistics of everybody have their own page
+  await body.locator('[data-to="stats"]').click();
+  await expect(page).toHaveURL(/#\/students\/stats$/);
+  await expect(body.locator('.cv-group svg g')).toHaveCount(28);
+  await expect(body.locator('.cv-group')).toContainText('пора повторить');
+  await expect(body.locator('.cv-group')).toContainText('По наборам');
+  await up(page);
+  await expect(page).toHaveURL(/#\/students$/);
+
+  // tips: not shown to a coach who has students with sets; «Показать подсказки» -> back, hide -> gone
   await expect(body.locator('#cv-tips')).toHaveCount(0);
   await body.locator('#cv-tips-show').click();
-  await expect(body.locator('#cv-tips')).toBeVisible();
+  await expect(body.locator('#cv-tips li.done')).toHaveCount(3);
   await body.locator('#cv-tips-close').click();
+  await expect(body.locator('#cv-tips')).toHaveCount(0);
 
-  // mark consent for a student added earlier (in the student's card)
+  // mark consent for a student added earlier: «Требует внимания» leads to «Данные и вход» of the student
   await page.evaluate(() => { window.confirm = () => true; }); // openApp() dismisses real dialogs
-  await body.locator('.acc-row[data-sid="s2"]').click();
-  await expect(page).toHaveURL(/#\/students\/s2$/);
+  await attention.locator('[data-to="s2/access"]').click();
+  await expect(page).toHaveURL(/#\/students\/s2\/access$/);
   await body.locator('#cv-consent').click();
-  await expect(body.locator('.acc-row[data-sid="s2"]')).not.toContainText('согласие не отмечено');
+  await expect(body).toContainText('Отмечено');
   await expect(body.locator('#cv-consent')).toHaveCount(0);
+  await up(page);
+  await expect(page).toHaveURL(/#\/students\/s2$/);
+  await up(page);
+  await expect(attention).not.toContainText('Нет согласия');
 
   // add a student: no consent tick -> the button is disabled; with it -> code
   await body.locator('#acc-add').click();
@@ -73,26 +83,36 @@ test('coach: tips, group and student statistics, parents report, consent, cloud 
   expect(await page.evaluate(() => window.__cloudLog.filter((x) => x[0] === 'createStudent'))).toEqual([['createStudent', 'Новенький', true]]);
   await body.locator('#acc-done').click();
 
-  // one student's card: statistics by address
+  // one student: two actions and five parts, each with its own address
   await body.locator('.acc-row[data-sid="s1"]').click();
   await expect(page).toHaveURL(/#\/students\/s1$/);
-  await expect(body.locator('.cv-head h4')).toHaveText('Тимур');
-  await expect(body.locator('#st-card .cv-chart svg g')).toHaveCount(28); // the card's chart (the group chart is beside it on a wide screen)
-  await expect(body).toContainText('По наборам');
-  await expect(body).toContainText('Двойной удар');
-  await expect(body).toContainText('Пора повторить');
-  await expect(body).toContainText('Где больше всего ошибок');
+  await expect(body.locator('.sp-title')).toHaveText('Тимур');
+  await expect(body.locator('#sp-sum')).toContainText('Решено 9 из 16 задач');
+  await expect(body.locator('.sp-row')).toHaveCount(5);
   await shot(page, 'coach-student-' + info.project.name + '.png');
+  await body.locator('[data-to="s1/sets"]').click();
+  await expect(body.locator('.sp-set')).toHaveCount(2);
+  await expect(body).toContainText('Двойной удар');
+  await expect(body.locator('#sp-due')).toContainText('Пора повторить · 6');
+  await body.locator('#sp-due summary').click();
+  await expect(body.locator('#sp-due li:visible')).toHaveCount(6);
+  await up(page);
+  await body.locator('[data-to="s1/stats"]').click();
+  await expect(body.locator('.cv-chart svg g')).toHaveCount(28);
+  await expect(body).toContainText('Где больше всего ошибок');
+  await up(page);
 
-  // «Код и пароль для входа»: explanation, a new code on request
+  // «Данные и вход»: explanation, a new code on request
+  await body.locator('[data-to="s1/access"]').click();
   await body.locator('#cv-code').click();
   await expect(body.locator('#cv-panel')).toContainText('Пароль знает только ученик');
   await body.locator('#cv-newcode').click();
   await expect(body.locator('.acc-code')).toContainText('ABCD-EFGH-JKMN');
   await body.locator('#acc-done').click();
+  await up(page);
 
   // parents report: text with the comment, copy
-  await body.locator('#cv-report').click();
+  await body.locator('[data-to="s1/report"]').click();
   await body.locator('#rp-comment').fill('Хорошо считает варианты.');
   const text = await body.locator('#rp-text').innerText();
   expect(text).toContain('отчёт за неделю — Тимур');
@@ -104,8 +124,9 @@ test('coach: tips, group and student statistics, parents report, consent, cloud 
   await expect.poll(() => page.evaluate(() => window.__copied || '')).toContain('Хорошо считает варианты.');
   await shot(page, 'coach-report-' + info.project.name + '.png');
 
-  // back to the list (header «Назад»), then the cloud copy in «Профиль → Данные»
-  await page.locator('#sec-back').click();
+  // back to the list, then the cloud copy in «Профиль → Данные»
+  await up(page);
+  await up(page);
   await expect(page).toHaveURL(/#\/students$/);
   await tap(page, '#btn-data');
   const modal = page.locator('.modal');
@@ -138,12 +159,13 @@ test('coach: the student\'s games in the card open on the board and can be marke
   const errors = await openApp(page);
   const body = await openStudents(page);
   await body.locator('.acc-row[data-sid="s1"]').click();
+  await expect(body.locator('[data-to="s1/games"] .sp-badge')).toHaveText('2 новые');
+  await body.locator('[data-to="s1/games"]').click();
   const games = body.locator('#cv-games');
-  await expect(games.locator('.badge')).toHaveText('2 новые');
-  await expect(games.locator('.sg-row.new')).toHaveCount(2);
-  await expect(games.locator('.sg-row').first()).toContainText('Тимур — Айдана, 0-1');
-  await expect(games.locator('.sg-row').first()).toContainText('Первенство клуба, 3 тур · сегодня · не разобрана');
-  await expect(games.locator('.sg-row').nth(1)).toContainText('Ерлан — Тимур, ½-½');
+  await expect(games.locator('.sp-game.new')).toHaveCount(2);
+  await expect(games.locator('.sp-game').first()).toContainText('Тимур — Айдана, 0-1');
+  await expect(games.locator('.sp-game').first()).toContainText('Первенство клуба, 3 тур · сегодня');
+  await expect(games.locator('.sp-game').nth(1)).toContainText('Ерлан — Тимур, ½-½');
 
   // open: the game is on the board («Тетрадь»), in the coach's book «Партии учеников»
   await games.locator(`[data-game="${GAME1}"]`).click();
@@ -154,15 +176,21 @@ test('coach: the student\'s games in the card open on the board and can be marke
   await expect(page.locator('#books .book.on')).toContainText('Партии учеников');
   expect(await page.evaluate(() => window.__cloudLog.filter((x) => x[0] === 'studentGame').map((x) => x[1]))).toEqual([GAME1]);
 
-  // browser «Назад»: the card again; mark the game as reviewed
+  // browser «Назад»: the games again; mark the game as reviewed
   await page.goBack();
-  await expect(page).toHaveURL(/#\/students\/s1$/);
+  await expect(page).toHaveURL(/#\/students\/s1\/games$/);
   await body.locator(`[data-review="${GAME1}"]`).click();
-  await expect(games.locator('.badge')).toHaveText('1 новая');
+  await expect(games.locator('.sp-game.new')).toHaveCount(1);
   await expect(body.locator(`[data-review="${GAME1}"]`)).toHaveAttribute('aria-pressed', 'true');
-  await expect(games.locator('.sg-row').first()).toContainText('разобрана');
-  await expect(body.locator('.acc-row[data-sid="s1"]')).toContainText('1 новая партия');
-  expect(await page.evaluate(() => window.__cloudLog.filter((x) => x[0] === 'reviewed'))).toEqual([['reviewed', GAME1, true]]);
+  await expect(body.locator(`[data-review="${GAME1}"]`)).toHaveText('Разобрана ✓');
+  // the list: one new game left; «Новые партии» has only it
+  await page.evaluate(() => { location.hash = '#/students'; });
+  await expect(body.locator('.acc-row[data-sid="s1"] .sp-badge')).toHaveText('1 партия');
+  await body.locator('#sp-attention [data-to="games"]').click();
+  await expect(games.locator('.sp-game')).toHaveCount(1);
+  await body.locator(`[data-review="${GAME2}"]`).click();
+  await expect(games).toContainText('Новых партий нет');
+  expect(await page.evaluate(() => window.__cloudLog.filter((x) => x[0] === 'reviewed'))).toEqual([['reviewed', GAME1, true], ['reviewed', GAME2, true]]);
   expect(errors).toEqual([]);
   expect(cerr).toEqual([]);
 });
@@ -172,11 +200,12 @@ test('coach: a cloud without the games migration says so in the card', async ({ 
   const errors = await openApp(page);
   const body = await openStudents(page);
   await body.locator('.acc-row[data-sid="s1"]').click();
+  await body.locator('[data-to="s1/games"]').click();
   await expect(body.locator('#cv-games')).toContainText('после обновления облака');
   expect(errors).toEqual([]);
 });
 
-test('coach on a phone (375×812): bottom bar, list -> card -> back, nothing is cut off', async ({ browser }) => {
+test('coach on a phone (375×812): bottom bar, list -> student -> part -> back, nothing is cut off', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   const page = await context.newPage();
   await fakeCloud(page, 'coach');
@@ -185,15 +214,15 @@ test('coach on a phone (375×812): bottom bar, list -> card -> back, nothing is 
   await expect(tabs).toHaveText(['Тетрадь', 'Добавить', 'Играть', 'Ученики', 'Темы', 'Профиль']);
   const body = await openStudents(page);
   await expect(page.locator('#sec-title')).toHaveText('Ученики');
-  await expect(body.locator('.cv-group')).toBeVisible();
+  await expect(body.locator('.acc-row')).toHaveCount(3);
   // no horizontal overflow in the section, every button fits and is at least 44 px high
   const check = async () => page.evaluate(() => {
     const sec = document.querySelector('#sec-students'), bad = [], small = [];
-    sec.querySelectorAll('button, a, .cv-tile, .cv-set, .acc-row, svg, pre').forEach((el) => {
+    sec.querySelectorAll('button, a, .cv-tile, .cv-set, .sp-card, .acc-row, svg, pre').forEach((el) => {
       const r = el.getBoundingClientRect();
       if (!r.width) return;
       if (r.right > 376 || r.left < -1) bad.push(el.tagName + '.' + el.className + ':' + (el.textContent || '').slice(0, 30));
-      if ((el.matches('button') || el.matches('a.btn, a.acc-row')) && r.height < 44) small.push(el.tagName + '.' + el.className + ':' + (el.textContent || '').slice(0, 30) + ' ' + Math.round(r.height));
+      if ((el.matches('button') || el.matches('a.btn, a.acc-row, a.sp-row')) && r.height < 44) small.push(el.tagName + '.' + el.className + ':' + (el.textContent || '').slice(0, 30) + ' ' + Math.round(r.height));
     });
     return { scroll: document.documentElement.scrollWidth - 375, bad, small };
   });
@@ -201,13 +230,20 @@ test('coach on a phone (375×812): bottom bar, list -> card -> back, nothing is 
   // the card replaces the list; the header shows the nick and «Назад»
   await body.locator('.acc-row[data-sid="s1"]').click();
   await expect(page.locator('#sec-title')).toHaveText('Тимур');
-  await expect(body.locator('.st-listcol')).toBeHidden();
-  await expect(body.locator('#cv-games')).toBeVisible();
-  await body.locator('#cv-report').click();
+  await expect(body.locator('.acc-row')).toHaveCount(0);
   expect(await check()).toEqual({ scroll: 0, bad: [], small: [] });
+  for (const [part, title] of [['sets', 'Задания'], ['games', 'Партии'], ['stats', 'Статистика'], ['report', 'Отчёт для родителей'], ['access', 'Данные и вход']]) {
+    await body.locator(`[data-to="s1/${part}"]`).click();
+    await expect(page.locator('#sec-title')).toHaveText(title);
+    await expect(body.locator('.sp-who')).toHaveText('Тимур');
+    expect(await page.locator('#sec-title').evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0); // the title is not cut
+    expect(await check()).toEqual({ scroll: 0, bad: [], small: [] });
+    await page.locator('#sec-back').click();
+    await expect(page.locator('#sec-title')).toHaveText('Тимур');
+  }
   await page.locator('#sec-back').click();
   await expect(page.locator('#sec-title')).toHaveText('Ученики');
-  await expect(body.locator('.st-listcol')).toBeVisible();
+  await expect(body.locator('.acc-row')).toHaveCount(3);
   expect(errors).toEqual([]);
   await context.close();
 });
@@ -323,7 +359,8 @@ test('coach: assigning the same set again in a student card makes no duplicate a
   const errors = await openApp(page);
   const body = await openStudents(page);
   await body.locator('.acc-row[data-sid="s1"]').click();
-  const cardSets = body.locator('.st-cardcol .cv-set');
+  await body.locator('[data-to="s1/sets"]').click();
+  const cardSets = body.locator('.sp-set');
   await expect(cardSets).toHaveCount(2);
 
   // First assignment with a lost connection before saving, then retry -> creates only one set
@@ -380,6 +417,7 @@ for (const del of [true, false]) {
     const errors = await openApp(page);
     const body = await openStudents(page);
     await body.locator('.acc-row[data-sid="s1"]').click();
+    await body.locator('[data-to="s1/games"]').click();
     await body.locator(`#cv-games [data-game="${GAME1}"]`).click();
     await expect(page.locator('#books .book.on')).toContainText('Партии учеников');
     await tap(page, '#btn-account');
@@ -430,4 +468,26 @@ test('student: «Выйти из аккаунта» asks, signs out, removes the
     .toEqual(['false', '{}', '{}', '{}']);
   expect(errors).toEqual([]);
   expect(cerr).toEqual([]);
+});
+
+test('coach: no students yet: three steps and one button; the first student brings the rest', async ({ page }) => {
+  await fakeCloud(page, 'coach', { groups: [] });
+  const errors = await openApp(page);
+  await page.evaluate(() => {
+    const a = window.__tetradCloudTest.api, all = a.coachOverview;
+    a.coachOverview = async () => { const d = await all(); d.students = d.students.filter((s) => s.id === 's9'); for (const k of ['sets', 'items', 'assignments', 'progress', 'attempts', 'games', 'members']) d[k] = []; return d; };
+  });
+  const body = await openStudents(page);
+  await expect(body.locator('.sp-first')).toContainText('Начните с первого ученика');
+  await expect(body.locator('.sp-first li')).toHaveCount(3);
+  await expect(body.locator('.sp-tabs, .sp-row, #cv-tips')).toHaveCount(0);
+  await body.locator('#acc-add').click();
+  await body.locator('#acc-nick').fill('Новенький');
+  await body.locator('#acc-consent').check();
+  await body.locator('#acc-create').click();
+  await body.locator('#acc-done').click();
+  await expect(body.locator('.acc-row')).toHaveCount(1);
+  await expect(body.locator('.sp-tabs')).toBeVisible();
+  await expect(body.locator('#cv-tips li.done')).toHaveCount(1); // the next steps, until a set is assigned
+  expect(errors).toEqual([]);
 });

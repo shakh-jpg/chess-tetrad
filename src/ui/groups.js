@@ -59,8 +59,8 @@ function studentsLabel(n) { return countLabel(n, 'ученик', 'ученика
 
 /** Shown while the coach has no groups. @param {boolean} offline */
 export function groupsEmptyHTML(offline) {
-  return '<div class="gr-empty"><b>Соберите первую группу</b><p class="hint-note">Например, «Начинающие» или «Суббота, 10:00». Группы видите только вы.</p>' +
-    '<button type="button" class="btn" id="gr-new"' + (offline ? ' disabled' : '') + '>Создать группу</button></div>';
+  return '<div class="gr-empty"><b>Соберите первую группу</b><p class="hint-note">Набор и урок можно будет дать сразу всем, а результаты увидеть в одной таблице. Например, «Начинающие» или «Суббота, 10:00». Группы видите только вы.</p>' +
+    '<button type="button" class="btn primary" id="gr-new"' + (offline ? ' disabled' : '') + '>Создать группу</button></div>';
 }
 
 /** @param {Array<{id: string, label: string}>} rows @param {string[]} checked */

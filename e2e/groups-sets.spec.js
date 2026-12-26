@@ -248,15 +248,17 @@ test('screenshots', async ({ page }) => {
   }
 });
 
-test('a group\'s page has one lesson button; «Все ученики» and an empty group keep the common one', async ({ page }) => {
+test('a group\'s page has its own lesson button; the common one is on the main page only', async ({ page }) => {
   const { body, clean } = await start(page);
   const common = page.locator('#btn-live');
   await expect(body.locator('#gp-lesson')).toBeVisible();
   await expect(common).toBeHidden();
-  await page.evaluate(() => { location.hash = '#/students/all'; });
+  await page.evaluate(() => { location.hash = '#/students'; });
   await expect(common).toBeVisible();
   await page.evaluate(() => { location.hash = '#/students/g-b'; });
   await expect(body.locator('#gp-lesson')).toBeDisabled();
+  await expect(common).toBeHidden();
+  await page.evaluate(() => { location.hash = '#/students'; }); // drawn again: the button is still there
   await expect(common).toBeVisible();
   clean();
 });

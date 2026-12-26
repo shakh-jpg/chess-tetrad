@@ -7,7 +7,8 @@ import { createQueue } from '../src/sync/queue.js';
 import { createSync } from '../src/sync/sync.js';
 import { createApi } from '../src/sync/api.js';
 import { makeCloudBackup, parseCloudBackup } from '../src/coach/backup.js';
-import { studentGamesHTML, studentLinkHTML } from '../src/ui/coach-view.js';
+import { studentLinkHTML } from '../src/ui/coach-view.js';
+import { gamesHTML, attentionHTML, studentHTML, firstVisitHTML, tabsHTML } from '../src/ui/students-pages.js';
 import { dueQueue, setSummary, setNote, tasksHTML, dueStripHTML, puzzleStatus } from '../src/ui/tasks.js';
 import { itemsHTML, booksHTML } from '../src/ui/library.js';
 
@@ -67,24 +68,43 @@ describe('the coach opens a student game', () => {
       { id: ID, opponent: '<img src=x onerror=alert(1)>', event: 'Клуб', result: '0-1', color: 'b', played_on: '2026-11-23', reviewed_at: null },
       { id: 'g2', opponent: 'Ерлан', event: '', result: '1/2-1/2', color: 'w', created_at: '2026-11-22T10:00:00Z', reviewed_at: '2026-11-23T10:00:00Z' }
     ];
-    const h = studentGamesHTML(games, { nick: 'Тимур', now: NOW });
-    expect(h).toContain('1 новая');
-    expect(h).toContain('не разобрана');
+    const h = gamesHTML(games.map((g) => Object.assign({ nick: 'Тимур' }, g)), { now: NOW, offline: false, missing: false });
+    expect(h.match(/Разобрать на доске/g)).toHaveLength(1);
     expect(h).toContain('Разобрана ✓');
     expect(h).toContain('сегодня');
     expect(h).toContain('вчера');
     expect(h).toContain('½-½');
     expect(h).not.toContain('<img');
     expect(h).toContain('data-game="' + ID + '"');
-    expect(studentGamesHTML([], { missing: true })).toContain('после обновления облака');
-    expect(studentGamesHTML([], {})).toContain('Партий пока нет');
+    expect(gamesHTML([], { missing: true })).toContain('после обновления облака');
+    expect(gamesHTML([], {})).toContain('Партий пока нет');
+    expect(gamesHTML([], { all: true })).toContain('Новых партий нет');
   });
-  it('the students list: the whole line opens the card, new games and a missing consent are shown', () => {
-    const h = studentLinkHTML({ id: 's 1', nick: '<Тимур>', total: 16, solved: 9, failed: 1, due: 6, joined: true, lastSeen: NOW, consentAt: 0 }, { consent: true, newGames: 2 });
+  it('the students list: the whole line opens the student, new games are a badge', () => {
+    const h = studentLinkHTML({ id: 's 1', nick: '<Тимур>', total: 16, solved: 9, failed: 1, due: 6, joined: true, lastSeen: NOW, consentAt: 0 }, { newGames: 2 });
     expect(h).toContain('href="#/students/s%201"');
-    expect(h).toContain('решено 9 из 16 · пора повторить 6 · 2 новые партии');
-    expect(h).toContain('согласие не отмечено');
+    expect(h).toContain('решено 9 из 16 · был ');
+    expect(h).toContain('2 партии');
     expect(h).not.toContain('<Тимур>');
+    expect(studentLinkHTML({ id: 'x', nick: 'А', total: 0 })).toContain('заданий нет · ещё не ввёл код');
+  });
+  it('«Требует внимания»: only when something does; one student without a consent opens at once, several — the list', () => {
+    expect(attentionHTML({ games: [], consent: [] })).toBe('');
+    const one = attentionHTML({ games: [{ nick: '<b>А' }, { nick: '<b>А' }], consent: [{ id: 's1', nick: 'Б' }] });
+    expect(one).toContain('2 новые партии');
+    expect(one).toContain('&lt;b&gt;А · ещё не разобраны');
+    expect(one).toContain('#/students/s1/access');
+    const many = attentionHTML({ games: [], consent: ['А', 'Б', 'В', 'Г', 'Д'].map((n) => ({ id: n, nick: n })) });
+    expect(many).toContain('#/students/consent');
+    expect(many).toContain('А, Б, В и ещё 2');
+  });
+  it('a student without sets, the first visit and the tabs', () => {
+    const h = studentHTML({ id: 's', nick: 'А', total: 0, sets: [], activeDays: 0, joined: false }, { offline: true, groups: '', games: 0, fresh: 0, noGames: false, noAttempts: false, consentMissing: true });
+    expect(h).toContain('Заданий пока нет');
+    expect(h).toContain('нет согласия');
+    expect(h.match(/ disabled/g)).toHaveLength(2);
+    expect(firstVisitHTML(true)).toContain('disabled');
+    expect(tabsHTML(3, 'groups')).toContain('Ученики · 3');
   });
 });
 
