@@ -45,7 +45,7 @@ const rpc = async (user, fn, args) => {
   const keys = Object.keys(args || {});
   return (await as(user, `select public.${fn}(${keys.map((k, i) => `${k} => $${i + 1}`).join(', ')}) as r`, keys.map((k) => args[k]))).rows[0].r;
 };
-const mv = (user, game, ply, m, end) => rpc(user, 'play_move', { p_game: game, p_ply: ply, p_uci: m[0], p_san: m[1], p_fen: m[2], p_end: end || null });
+const mv = (user, game, ply, m, end) => rpc(user, 'play_move', { p_game: game, p_ply: ply, p_uci: m[0], p_san: m[1] || '', p_fen: m[2] || '', p_end: end || null });
 // the server's clock moves on: the last move happened `ms` earlier
 const age = (game, ms) => db.query("update public.play_games set last_move_at = last_move_at - make_interval(secs => $2::double precision / 1000) where id = $1", [game, ms]);
 async function canRead(user, topic, ext) {
@@ -70,6 +70,8 @@ beforeAll(async () => {
   await db.exec(read('./realtime-shim.sql'));
   for (const f of ALL) await db.exec(MIG(f));
   await db.exec(MIG(NEW)); await db.exec(MIG(NEW));
+  // the later versions of play_move: takeback, then the check by the rules (twice)
+  for (const f of ['20261130000001_takeback.sql', '20261227000001_move_check.sql', '20261227000001_move_check.sql']) await db.exec(MIG(f));
   for (const u of Object.values(U)) await db.query('insert into auth.users (id, email, is_anonymous) values ($1, $2, $3)', [u.sub, u.email || null, !!u.is_anonymous]);
   await db.exec("insert into public.coach_allowlist (email) values ('coach@example.com'), ('coach2@example.com')");
   expect(await rpc(U.coach, 'become_coach', { p_display_name: 'Тренер Тест' })).toEqual({ ok: true });
@@ -146,9 +148,8 @@ describe('play: the coach challenges a student', () => {
     expect(await mv(U.a, game, 0, FOOL[0])).toEqual({ ok: false, error: 'not_your_turn' });
     expect(await mv(U.coach, game, 1, FOOL[0])).toMatchObject({ ok: false, error: 'bad_ply', ply: 0 });
     expect(await mv(U.coach, game, 0, ['f2f9', 'f3', FOOL[0][2]])).toEqual({ ok: false, error: 'bad_move' });
-    expect(await mv(U.coach, game, 0, ['f2f3', 'f3', 'not a fen'])).toEqual({ ok: false, error: 'bad_move' });
-    expect(await mv(U.coach, game, 0, ['f2f3', 'f3', START])).toEqual({ ok: false, error: 'bad_move' }); // still white to move
-    expect(await mv(U.coach, game, 0, FOOL[0], 'checkmate!')).toEqual({ ok: false, error: 'bad_move' });
+    // the position, notation and end sent by an app are not used (attacks.test.js): only the move counts
+    expect(await mv(U.coach, game, 0, ['f2f5', 'f3', FOOL[0][2]], 'mate')).toEqual({ ok: false, error: 'bad_move' });
     // 7 seconds pass on the server before white moves; increment 5 s
     await age(game, 7000);
     const r = await mv(U.coach, game, 0, FOOL[0]);
@@ -291,8 +292,9 @@ describe('play: the hall', () => {
   it('flag against a bare king is a draw', async () => {
     const r = await rpc(U.coach, 'play_start_hall', { p_title: '', p_base: 60, p_inc: 0, p_pairs: JSON.stringify([{ w: sa, b: sb }]) });
     const g = r.games[0].id;
-    // white is left with a bare king (a position the apps reached; the server only keeps it)
-    expect((await mv(U.a, g, 0, ['e2e4', 'e4', '4k3/8/8/8/8/8/8/q3K3 b - - 0 1'])).ok).toBe(true);
+    // white is left with a bare king
+    await db.query("update public.play_games set fen = '4k3/8/8/8/8/8/8/q3K3 w - - 0 1' where id = $1", [g]);
+    expect((await mv(U.a, g, 0, ['e1e2'])).ok).toBe(true);
     await age(g, 61000);
     expect(await rpc(U.a, 'play_flag', { p_game: g })).toEqual({ ok: true, ended: true });
     expect(await rpc(U.b, 'play_get', { p_game: g })).toMatchObject({ result: '1/2-1/2', reason: 'flag_draw' });

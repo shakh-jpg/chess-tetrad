@@ -1,7 +1,7 @@
 // @ts-check
 // Rules of a played game: replaying the moves with chess.js, how a game ends, results and their texts.
-// Pure functions (no DOM). The server (SQL) keeps the order of moves and the time; legality is
-// checked here, in every player's app, before a move is sent and when it arrives.
+// Pure functions (no DOM). The server (SQL) keeps the order of moves and the time and checks every move
+// by the same rules (migration 20261227000001); the check here answers at once and shows the move.
 import { Chess } from '../core/chess.js';
 
 export var START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';

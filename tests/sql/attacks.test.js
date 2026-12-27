@@ -17,6 +17,7 @@ const ALL = ['20261114000001_init.sql', '20261116000001_student_password.sql', '
   '20261126000001_play.sql', '20261130000001_takeback.sql'];
 const TOPICS = MIG('20261203000001_topics_coaches.sql').replace("'ВПИШИТЕ_СВОЮ_ПОЧТУ'", "'admin@example.com'");
 const SEC = '20261213000001_security.sql';
+const RULES = '20261227000001_move_check.sql';
 
 const uuid = (n) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const U = {
@@ -72,6 +73,7 @@ beforeAll(async () => {
   await db.exec(TOPICS);
   await db.exec(MIG('20261204000001_admin_delete_coach.sql'));
   await db.exec(MIG(SEC)); await db.exec(MIG(SEC)); // twice: idempotent
+  await db.exec(MIG(RULES)); await db.exec(MIG(RULES));
   for (const u of Object.values(U)) {
     await db.query('insert into auth.users (id, email, is_anonymous, email_confirmed_at) values ($1, $2, $3, $4)', [u.sub, u.email || null, !!u.is_anonymous, u.email ? new Date() : null]);
   }
@@ -304,15 +306,67 @@ describe('takeback requests (migration 20261213000001)', () => {
   });
 });
 
-describe('KNOWN GAP: the server does not check that a move is legal (open item, see the audit report)', () => {
-  it('a player can send an impossible move and claim mate; the game ends with his win', async () => {
-    const h = (await rpc(U.coach, 'play_start_hall', { p_title: 'Зал 2', p_base: 0, p_inc: 0, p_pairs: JSON.stringify([{ w: X.s3, b: X.s2 }]), p_bye: null, p_bye_mode: null })).games[0].id;
+describe('«Играть»: the server plays by the rules (migration 20261227000001)', () => {
+  const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  const hall = async () => (await rpc(U.coach, 'play_start_hall', { p_title: 'Зал 2', p_base: 0, p_inc: 0, p_pairs: JSON.stringify([{ w: X.s3, b: X.s2 }]), p_bye: null, p_bye_mode: null })).games[0].id;
+  // what the app (or a cheat) says about the move is optional here: the server must not need it
+  const play = (g, ply, uci, say = {}) => rpc(ply % 2 ? U.s2 : U.s3, 'play_move', { p_game: g, p_ply: ply, p_uci: uci, p_san: say.san || 'e4', p_fen: say.fen || START, p_end: say.end || null });
+  const all = async (g, list) => { let r; for (let i = 0; i < list.length; i++) { r = await play(g, i, list[i]); expect(r.ok, list[i]).toBe(true); } return r; };
+  const state = (g) => rpc(U.s2, 'play_get', { p_game: g });
+
+  it('an impossible move with a claim of mate is refused; nothing changes and nothing is stored', async () => {
+    const g = await hall(), stored = async () => (await rows(U.coach, 'select count(*)::int as n from public.student_games where student_id = $1', [X.s2]))[0].n, n = await stored();
     // white «plays» Qd1-h5 on move 1 through the pawn and says it is mate
-    const r = await rpc(U.s3, 'play_move', { p_game: h, p_ply: 0, p_uci: 'd1h5', p_san: 'Qh5#', p_fen: 'rnbqkbnr/pppppppp/8/7Q/8/8/PPPPPPPP/RNB1KBNR b KQkq - 1 1', p_end: 'mate' });
-    expect(r.ok).toBe(true);
-    const g = await rpc(U.s2, 'play_get', { p_game: h });
-    expect(g).toMatchObject({ status: 'over', result: '1-0', reason: 'mate' });
-    // and the forged result is stored in both students' game lists, where the students cannot edit it
-    expect((await rows(U.coach, "select result, source from public.student_games where student_id = $1 and source = 'room'", [X.s2]))[0]).toEqual({ result: '1-0', source: 'room' });
+    expect(await play(g, 0, 'd1h5', { san: 'Qh5#', fen: 'rnbqkbnr/pppppppp/8/7Q/8/8/PPPPPPPP/RNB1KBNR b KQkq - 1 1', end: 'mate' })).toEqual({ ok: false, error: 'bad_move' });
+    for (const u of ['e2e5', 'e7e5', 'e1g1', 'e2e4q', 'b1d2', 'a1a1']) expect(await play(g, 0, u, { end: 'mate' }), u).toEqual({ ok: false, error: 'bad_move' });
+    expect(await state(g)).toMatchObject({ status: 'live', result: '*', moves: [], fen: START });
+    expect(await stored()).toBe(n);
+  });
+
+  it('a legal move with a false claim, notation and position: the server keeps its own', async () => {
+    const g = await hall();
+    expect(await play(g, 0, 'e2e4', { san: 'Qh5#', fen: '7k/8/8/8/8/8/8/K6Q b - - 0 1', end: 'mate' })).toMatchObject({ ok: true, end: null });
+    expect(await state(g)).toMatchObject({ status: 'live', sans: ['e4'], fen: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1' });
+    expect((await play(g, 1, 'e7e5', { end: 'stalemate' })).end).toBe(null); // a false draw
+    expect((await state(g)).status).toBe('live');
+  });
+
+  it('a real mate ends the game even when the app does not say so', async () => {
+    const g = await hall();
+    expect(await all(g, ['f2f3', 'e7e5', 'g2g4', 'd8h4'])).toMatchObject({ ok: true, end: 'mate' });
+    expect(await state(g)).toMatchObject({ status: 'over', result: '0-1', reason: 'mate', sans: ['f3', 'e5', 'g4', 'Qh4#'] });
+    const st = (await rows(U.coach, "select result, source, movetext from public.student_games where id = $1", [g]))[0];
+    expect(st).toEqual({ result: '0-1', source: 'room', movetext: '1. f3 e5 2. g4 Qh4#' });
+  });
+
+  it('the king may not stay in check', async () => {
+    const g = await hall();
+    await all(g, ['e2e4', 'f7f6', 'd1h5']);
+    expect(await play(g, 3, 'a7a6')).toEqual({ ok: false, error: 'bad_move' });
+    expect(await play(g, 3, 'g7g6')).toMatchObject({ ok: true });
+  });
+
+  it('threefold repetition is counted by the server; a move taken back does not count', async () => {
+    const g = await hall(), dance = ['g1f3', 'g8f6', 'f3g1', 'f6g8'];
+    await all(g, dance.concat(dance.slice(0, 3)));
+    expect((await state(g)).status).toBe('live');
+    expect(await rpc(U.s3, 'play_takeback', { p_game: g, p_action: 'ask' })).toEqual({ ok: true });
+    expect(await rpc(U.s2, 'play_takeback', { p_game: g, p_action: 'accept' })).toMatchObject({ ok: true, ply: 6 });
+    expect(await play(g, 6, 'f3g1')).toMatchObject({ ok: true, end: null });
+    expect(await play(g, 7, 'f6g8')).toMatchObject({ ok: true, end: 'repetition' });
+    expect(await state(g)).toMatchObject({ status: 'over', result: '1/2-1/2', reason: 'repetition' });
+  });
+
+  it('50 moves without a capture or a pawn move', async () => {
+    const g = await hall();
+    await db.query("update public.play_games set fen = '4k3/8/8/8/8/8/8/R3K3 w - - 98 90' where id = $1", [g]);
+    expect(await play(g, 0, 'a1a2')).toMatchObject({ ok: true, end: null });
+    expect(await play(g, 1, 'e8d8')).toMatchObject({ ok: true, end: 'fifty' });
+    expect(await state(g)).toMatchObject({ status: 'over', result: '1/2-1/2', reason: 'fifty' });
+  });
+
+  it('the helpers cannot be called through the API', async () => {
+    for (const q of ["select public._chess_move('x', 'e2e4')", "select public._chess_repeated('{}', 'x')", "select public._chess_any('', 'w', 0)"])
+      await expect(as(U.s3, q)).rejects.toThrow(/permission denied/);
   });
 });

@@ -61,6 +61,7 @@ beforeAll(async () => {
   await db.exec(read('./realtime-shim.sql'));
   for (const f of ALL) await db.exec(MIG(f));
   await db.exec(MIG(NEW)); await db.exec(MIG(NEW)); // twice: idempotent
+  await db.exec(MIG('20261227000001_move_check.sql')); // play_move with the rules
   for (const u of Object.values(U)) await db.query('insert into auth.users (id, email, is_anonymous) values ($1, $2, $3)', [u.sub, u.email || null, !!u.is_anonymous]);
   await db.exec("insert into public.coach_allowlist (email) values ('coach@example.com'), ('coach2@example.com')");
   expect(await rpc(U.coach, 'become_coach', { p_display_name: 'Тренер' })).toEqual({ ok: true });

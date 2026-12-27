@@ -47,9 +47,14 @@ export async function closeModal(page) {
 export async function clickSquare(page, sq, flipped) {
   const svg = page.locator('#board svg');
   await expect(svg, `clickSquare(${sq}): board #board svg is not visible`).toBeVisible();
+  // measured inside the page in one step: the app replaces the svg when it draws, and an element found
+  // first and measured later (boundingBox) could be gone by then on a busy computer
   let box = null;
   await expect.poll(async () => {
-    box = await svg.boundingBox({ timeout: 500 }).catch(() => null);
+    box = await page.evaluate(() => {
+      const e = document.querySelector('#board svg'), b = e && e.getBoundingClientRect();
+      return b ? { x: b.x, y: b.y, width: b.width, height: b.height } : null;
+    });
     return !!box && box.width > 0 && box.height > 0;
   }, { message: `clickSquare(${sq}): board #board svg has no non-zero bounding box` }).toBe(true);
   const f = 'abcdefgh'.indexOf(sq[0]), r = parseInt(sq[1], 10);

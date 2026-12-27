@@ -14,7 +14,7 @@ const ALL = ['20261114000001_init.sql', '20261116000001_student_password.sql', '
   '20261126000001_play.sql', '20261130000001_takeback.sql'];
 const NEW = MIG('20261203000001_topics_coaches.sql').replace("'ВПИШИТЕ_СВОЮ_ПОЧТУ'", "'admin@example.com'");
 const DEL = MIG('20261204000001_admin_delete_coach.sql');
-const LATER = [MIG('20261213000001_security.sql'), MIG('20261223000001_groups.sql')];
+const LATER = [MIG('20261213000001_security.sql'), MIG('20261223000001_groups.sql'), MIG('20261227000001_move_check.sql')];
 
 const U = {
   A: { sub: '00000000-0000-4000-8000-0000000000a1', email: 'a@example.com' },

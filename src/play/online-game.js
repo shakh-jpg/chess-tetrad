@@ -184,7 +184,7 @@ export function createOnlineGame(o) {
           row.last_move_ms = typeof r.at_ms === 'number' ? r.at_ms : row.last_move_ms;
           if (row.draw_offer && row.draw_offer !== mySide()) row.draw_offer = null;
           send('mv', { ply: ply, uci: uciOf(m), san: m.san, w: row.white_ms, b: row.black_ms, at: row.last_move_ms });
-          if (end) { await refresh(); send('sync'); }
+          if (end || r.end) { await refresh(); send('sync'); } // the server decides how a game ends
           changed();
           return true;
         }

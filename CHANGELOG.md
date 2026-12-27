@@ -6,6 +6,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+- «Играть»: the server checks every move by the rules of chess (E3-1, audit item M1). An impossible move is refused; the
+  notation, the position, mate and draws are the server's own, so a false «mate» from the browser console no longer wins
+  a game. Needs the SQL `20261227000001_move_check.sql`; before it the games work as they did.
+
 ### Changed
 - «Ученики» is one thing per page instead of one long page. The main page: who needs attention (new games, a missing
   consent), all students with one short line each, «Общая статистика», «+ Добавить ученика»; the tab «Группы». A student

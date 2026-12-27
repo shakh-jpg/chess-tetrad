@@ -39,6 +39,7 @@ function makeRelay() {
 const movesOf = (page) => page.locator('#moves .mv').allInnerTexts();
 
 test('online lesson: coach leads, student follows, moves when allowed, lesson saved on both sides', async ({ browser }) => {
+  test.setTimeout(120000); // two browsers and a whole lesson: about a minute in WebKit on a busy computer
   const R = makeRelay();
   const coach = await livePage(browser, { role: 'coach', profile: { display_name: 'Тренер' }, students: [{ id: 's1', nick: 'Петя', bound_at: '2026-11-18T10:00:00Z' }, { id: 's2', nick: 'Маша', bound_at: null }] }, R.relay);
   const student = await livePage(browser, { role: 'student', profile: { nick: 'Петя', student_id: 's1' } }, R.relay);
