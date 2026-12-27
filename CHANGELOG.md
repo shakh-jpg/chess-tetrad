@@ -6,6 +6,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- Scan: games no longer fall apart in books that print the main line as a table in full notation. Castling printed with
+  a long dash («0—0») is read, with White's move beside it; rows the OCR lost are put back from the rows after them and
+  are «?». Scans saved earlier are read again by the new rules when their review is opened; the lost castling comes back
+  only when the pages are scanned again.
+
 ### Security
 - «Играть»: the server checks every move by the rules of chess (E3-1, audit item M1). An impossible move is refused; the
   notation, the position, mate and draws are the server's own, so a false «mate» from the browser console no longer wins

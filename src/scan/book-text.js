@@ -22,6 +22,7 @@ import { tokenize, MAIN, VAR } from './moves.js';
 import { reachable } from './same-game.js';
 import { placeAnswers } from './answers.js';
 import { bookType, tidyText, isLong, longForm, pawnFiles } from './book-type.js';
+import { readTable, tableItems } from './table-line.js';
 import { Core } from '../core/index.js';
 
 export var RESULT = 'ⓡ', HEAD = 'ⓗ';
@@ -56,6 +57,8 @@ export var P = {
   varBeam: 6, varFar: 1.4, varProbe: 2, varHit: 3, varPasses: 4, varFroms: 4, varPlace: 1.5, varGuess: 1, varFixes: 3, msPerGame: 8000, debug: false,
   // a bare «1.» (no header) cuts a game also in a book with game headers
   bareCut: false, signCost: 0.2,
+  // a table of moves in full notation: the fewest numbered moves of one
+  tableMin: 16,
   // without bold type a bare «1.» starts a game when this many words read on from it (an example
   // of an opening in the text is shorter); a game no diagram is in needs as many main-line moves read
   exampleMax: 8, looseMin: 10,
@@ -1457,7 +1460,7 @@ export function readBookGames(pages, diagrams, opts) {
 
 // The version of the reading rules: raise it when a release changes them, or the review of a scan
 // saved earlier goes on showing the readings made by the old rules (no version: before 2026-12-24).
-export var READING = 3;
+export var READING = 4;
 
 /**
  * The stream and its game segments, each with a key of everything its reading depends on (the
@@ -1559,6 +1562,36 @@ function readGame(cls, lo, hi, opts) {
 }
 
 /**
+ * The main line. In a book that prints it as a table in full notation a reading that broke off, missed
+ * a diagram, made moves up or left rows out is compared with the table's own reading (scan/table-line.js),
+ * which puts lost rows back from the rows after them.
+ * @param {Tok[]} cls @param {number} from @param {number} hi @param {string[]} fens @param {number} num @param {any} opts as in readMain
+ */
+function readLine(cls, from, hi, fens, num, opts) {
+  var main = readMain(cls, from, hi, fens, num, opts), type = /** @type {any} */ (cls)._type || {};
+  if (!type.contrast || type.bold || opts.byType) return main;
+  /** @param {any} r @param {(m: Mv) => boolean} f */
+  var count = function (r, f) { return r.moves.filter(f).length; };
+  /** @param {Mv} m */
+  var read = function (m) { return m.how === 'exact' || m.how === 'close'; };
+  /** @param {Mv} m */
+  var made = function (m) { return m.how === 'ins' || m.how === 'sub'; };
+  /** @param {Mv} m */
+  var broken = function (m) { return m.how === 'break'; };
+  var rows = tableItems(cls, from, hi, usable).filter(function (x) { return x.ply >= 0 && !x.hint; }).length;
+  if (rows < P.tableMin || (!main.misses.length && !count(main, broken) && !count(main, made) && count(main, read) >= rows)) return main;
+  // (half of the time left: the variations are still to read)
+  var now = Date.now(), dl = opts.deadline ? now + (opts.deadline - now) / 2 : undefined;
+  var table = readTable(cls, from, hi, fens, num, { prefix: opts.prefix, deadline: dl, usable: usable, withSide: withSide,
+    sidesAt: function (at) { return sidesAt(cls, at); }, hitSides: function (at) { return hitSides(cls, at); } });
+  if (!table || table.timedOut) return main;
+  /** What a reading is worth: words read, diagrams met by moves; rows left out, new starts and moves made up count against it. @param {any} r */
+  var worth = function (r) { var breaks = count(r, broken), got = count(r, read); return got - Math.max(0, rows - got) - count(r, made) - 8 * breaks + 5 * (r.hits.length - breaks); };
+  // (a table reading that lost its way misses the diagrams after it and reads few words)
+  return table.misses.length <= main.misses.length && count(table, read) >= count(main, read) - 2 && worth(table) > worth(main) + 1 ? table : main;
+}
+
+/**
  * One reading of a segment (see readGame). @param {Tok[]} cls @param {number} lo @param {number} hi
  * @param {{ fixes?: Object<string, { sans: string[], from: number }> }} opts @param {number} dl deadline @param {boolean} byType as in readMain
  * @returns {{ games: BookGame[], guessed: boolean, timedOut: boolean }}
@@ -1569,7 +1602,7 @@ function readOnce(cls, lo, hi, opts, dl, byType) {
   var id = gameId(cls, st), t0 = Date.now();
   var fix = opts.fixes && opts.fixes[id];
   if (fix && !(fix.from > st.from && fix.from <= hi)) fix = undefined;
-  var main = readMain(cls, fix ? fix.from : st.from, hi, st.fens, st.kind === 'start' ? 1 : 0, { prefix: fix ? fix.sans : undefined, deadline: dl, startDiag: st.diag, byType: byType });
+  var main = readLine(cls, fix ? fix.from : st.from, hi, st.fens, st.kind === 'start' ? 1 : 0, { prefix: fix ? fix.sans : undefined, deadline: dl, startDiag: st.diag, byType: byType });
   // lines: a new one where the reading restarted at a diagram
   /** @type {Line[]} */ var lines = [];
   var curLine = { fen: pickStart(st.fens, main.moves), rid: st.diag ? st.diag.id : null, moves: /** @type {Mv[]} */ ([]), idx: /** @type {number[]} */ ([]), from: st.kind === 'start' ? st.at : lo };

@@ -361,7 +361,8 @@ export function diagramNumber(words, o) {
 /** Looks like part of a move record: a move number, a square, castling, or a lone sign (figurine). @param {string} t */
 export function movey(t) {
   // «66!»: a square with a garbled file letter (italic b read as 6)
-  return /\d\.|[a-hа-яё!][1-8зб]|^[0OО]-[0OО]|^[^\wА-Яа-яё]{1,2}$|^\d[1-8][!?+#]*[,;.]?$/.test(t);
+  // (castling is often printed, or read by the first pass, with a long dash: «0—0»)
+  return /\d\.|[a-hа-яё!][1-8зб]|^[0OО][-–—−][0OО]|^[^\wА-Яа-яё]{1,2}$|^\d[1-8][!?+#]*[,;.]?$/.test(t);
 }
 
 /**

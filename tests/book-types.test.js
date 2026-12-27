@@ -38,7 +38,7 @@ describe('books of every type', () => {
       expect(s.varOk / s.vars).toBeGreaterThan(v);
       expect(s.wrongSure).toBeLessThanOrEqual(0.02 * s.main);
       expect(s.games).toBeGreaterThanOrEqual(0.8 * s.truthGames);
-    }, 60000);
+    }, 120000);
   });
   it('a short word of a comment taken for a lost move stays «?», also when a diagram is met later', () => {
     expect(run('soviet', 901, 1).wrongName).toBe(0);

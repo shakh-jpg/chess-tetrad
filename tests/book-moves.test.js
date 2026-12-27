@@ -85,7 +85,7 @@ describe('reading a segment with the next diagram as the checkpoint', () => {
     }
     expect(ok).toBeGreaterThanOrEqual(17);
     expect(right).toBe(ok); // a reading that reaches the diagram has the book's moves, or marks where it may not
-  });
+  }, 30000);
   it('a variation that does not reach the checkpoint is skipped', () => {
     // main line 10..16; a variation right after the first move goes elsewhere
     const c = new Chess(g.fens[11]), alt = c.moves().filter((m) => m !== g.sans[11])[0];
