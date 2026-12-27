@@ -6,6 +6,7 @@ import { esc } from './util.js';
 import { puzzleStatus } from './tasks.js';
 import { movesLabel } from './plural.js';
 import { isAppBookName } from '../books/book-name.js';
+import { isScanGame, pagesOf } from '../scan/to-items.js';
 
 export function itemType(it) { return it && it.type === 'puzzle' ? 'puzzle' : 'game'; }
 function num(v) { var n = Number(v); return isFinite(n) && n > 0 ? Math.floor(n) : 0; }
@@ -46,12 +47,14 @@ export function itemsHTML(list, currentId, q, opts) {
   var searching = !!String(q || '').trim(), lastSec = null;
   return list.map(function (it) {
     var on = currentId === it.id, head = '', id = esc(it.id), type = itemType(it);
-    if (it.section && it.section !== lastSec && !searching) head = '<div class="sec-title">' + esc(it.section) + '</div>';
-    if (!searching) lastSec = it.section || lastSec;
+    // a game of a scanned book: its pages stand under its name, not as a heading over every game
+    var pages = pagesOf(it), scanned = isScanGame(it);
+    if (it.section && it.section !== lastSec && !searching && !scanned) head = '<div class="sec-title">' + esc(it.section) + '</div>';
+    if (!searching) lastSec = scanned ? null : it.section || lastSec;
     return head + '<div class="item' + (on ? ' on' : '') + '" data-item="' + id + '">' +
       '<span class="tag ' + type + '">' + (type === 'puzzle' ? 'З' : 'П') + '</span>' +
       '<button class="it-main" data-open="' + id + '"><span class="it-title">' + esc(it.title) + '</span>' +
-      '<span class="it-meta">' + (type === 'puzzle' ? 'Задача · ' + puzzleStatus(it, now) : Array.isArray(it.keys) && it.keys.length > 1 ? 'Позиций из книги: ' + num(it.keys.length) : movesLabel(it.plies)) + (it.err ? ' · <b class="warn">ошибка разбора</b>' : '') +
+      '<span class="it-meta">' + (type === 'puzzle' ? 'Задача · ' + puzzleStatus(it, now) : (pages ? pages + ' · ' : '') + (Array.isArray(it.keys) && it.keys.length > 1 && !(scanned && it.plies) ? 'Позиций из книги: ' + num(it.keys.length) : movesLabel(it.plies)) + (scanned && it.unchecked && !/не проверено/.test(it.title) ? ' · не проверено' : '')) + (it.err ? ' · <b class="warn">ошибка разбора</b>' : '') +
       (it.shared ? ' · <span class="bk-tag">видит тренер</span>' : '') + '</span></button>' +
       (noEdit ? '' : '<button class="icon-btn" data-edit="' + id + '" title="Править текст ходов" aria-label="Править">✎</button>') +
       (noDelete ? '' : '<button class="icon-btn" data-delitem="' + id + '" title="Удалить" aria-label="Удалить «' + esc(it.title) + '»">×</button>') + '</div>';

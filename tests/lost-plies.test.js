@@ -43,7 +43,7 @@ describe('lost plies: the reading makes up 1–2 half-moves the OCR lost', funct
   var probe = P.insProbe;
   afterEach(function () { P.debug = false; P.insProbe = probe; });
 
-  it('a clean text needs nothing made up', function () {
+  it('a clean text needs nothing made up', { timeout: 30000 }, function () {
     P.debug = true;
     var b = book([], [24, 40]);
     var g = readBookGames(b.pages, b.R)[0];

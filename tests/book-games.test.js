@@ -195,7 +195,7 @@ describe('the game record in the book', () => {
     expect(up.items).toHaveLength(1);
     const g = up.items[0];
     expect(g).toMatchObject({ id: 'scan-game-44-0', type: 'game', startFen: RUY_A, srcPage: 45, num: 1, fp: 'fp1', text: '', source: 'Книга, стр. 45–48' });
-    expect(g.title).toBe('Партия, стр. 45–48 (позиций: 3)');
+    expect(g.title).toBe('Партия, стр. 45–48');
     expect(g.keys.map((k) => [k.page, k.num, k.fen])).toEqual([[45, 1, RUY_A], [46, 1, RUY_B], [48, 1, RUY_C]]);
     expect(g.keys[1].text).toBe('9. d4');
     expect(g.keys[0].text).toBeUndefined(); // key 0 = the item's own text
@@ -260,7 +260,6 @@ describe('the game record in the book', () => {
     const g = scanUpdate([R[1]], R, 'К').items[0];
     expect(g.id).toBe('scan-game-44-0');
     expect(g.unchecked).toBe(true);
-    expect(g.title).toContain('не проверено');
     expect(g.keys.map((k) => !!k.unchecked)).toEqual([true, false, true]);
   });
   it('the game moves its first diagram: the old game record is removed', () => {

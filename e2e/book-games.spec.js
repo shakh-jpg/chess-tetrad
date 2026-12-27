@@ -98,7 +98,7 @@ test('book diagrams of one game: suggested, merged on the review screen, one gam
   // the book: one game record, the task and the next game as puzzles
   const items = page.locator('#items .item');
   await expect(items).toHaveCount(3);
-  const game = items.filter({ hasText: 'Партия, стр. 1–3 (позиций: 3)' });
+  const game = items.filter({ hasText: 'Партия, стр. 1–3' });
   await expect(game).toBeVisible();
   await expect(game).toContainText('Позиций из книги: 3');
   await expect(items.filter({ hasText: 'задание' })).toHaveCount(1);
@@ -327,7 +327,10 @@ test('game header: players, place and year reach the saved game, a reference in 
   }
   await page.locator('.sr-act [data-close]').click();
   await goSection(page, 'tetrad');
-  await expect(page.locator('#items .item', { hasText: 'Ivan Sokol — Pyotr Gorn, Lindau 1931 · стр. 1–2' })).toBeVisible();
+  // the list: only the surnames, the pages under them, the games first
+  await expect(page.locator('#items .item .it-title')).toHaveText(['Sokol-Gorn']);
+  await expect(page.locator('#items .item .it-meta')).toContainText('стр. 1–2 · 10 ходов');
+  await expect(page.locator('.chip[data-f="game"]')).toHaveClass(/on/);
   expect(errors).toEqual([]);
 });
 

@@ -66,7 +66,7 @@ export function scanItemsFrom(results, source, fp) {
  */
 export function looseItems(loose, source, fp) {
   return loose.map(function (x) {
-    var tg = x.text, l0 = tg.lines[0], where = 'стр. ' + (x.page + 1), who = tagsLabel(tg.tags), title = looseTitle(x) + ' · не проверено';
+    var tg = x.text, l0 = tg.lines[0], where = 'стр. ' + (x.page + 1), title = looseTitle(x);
     /** @type {any} */ var it = {
       id: 'scan-text-' + x.page + '-' + x.n, type: 'game', title: title, autoTitle: title, startFen: l0.fen, text: l0.text, autoText: l0.text,
       plies: tg.main, result: '', err: null, warn: 0, keys: [],
@@ -75,13 +75,13 @@ export function looseItems(loose, source, fp) {
         (tg.unsure ? ' Ходов под вопросом: ' + tg.unsure + ' (отмечены «?»).' : ''),
       unchecked: true, section: 'Стр. ' + (x.page + 1), srcPage: x.page + 1, num: 100 + x.n, source: source + ', ' + where
     };
-    var hd = who ? headersOf(tg.tags) : null; if (hd) it.headers = hd;
+    var hd = headersOf(tg.tags); if (hd) it.headers = hd;
     if (fp) it.fp = fp;
     return it;
   });
 }
 /** @param {{ page: number, n: number, text: any }} x */
-export function looseTitle(x) { var who = tagsLabel(x.text.tags); return (who ? who + ' · ' : 'Партия ' + x.n + ', ') + 'стр. ' + (x.page + 1); }
+export function looseTitle(x) { return gameName(x.text.tags) || 'Партия ' + x.n + ', стр. ' + (x.page + 1); }
 
 /** @param {{ page: number, index: number }} r */
 export function puzzleIdOf(r) { return 'scan-' + r.page + '-' + r.index; }
@@ -90,9 +90,39 @@ export function gameIdOf(r) { return 'scan-game-' + r.page + '-' + r.index; }
 
 /** @param {ScanResult[]} members @param {any} [tags] the game's header (players, place, year) */
 function gameTitle(members, tags) {
-  var unchecked = members.some(function (r) { return r.status !== 'confirmed'; });
-  var who = tagsLabel(tags);
-  return (who ? who + ' · ' : 'Партия, ') + pagesLabel(members) + ' (позиций: ' + members.length + ')' + (unchecked ? ' · не проверено' : '');
+  return gameName(tags) || 'Партия, ' + pagesLabel(members);
+}
+
+// words before a surname that belong to it («ван Вели», «де Ла Вега»)
+var PARTICLE_RE = /^(ван|фон|де|дер|ден|ла|ди|да|van|von|de|der|den|la|di|da)$/i;
+/** «Иван Соколов», «И. Соколов», «Соколов И.» -> «Соколов». @param {string} name */
+function surname(name) {
+  var ws = String(name || '').split(/\s+/).filter(function (w) { return w && !/^([A-ZА-ЯЁ][a-zа-яё]?\.-?)+$/.test(w) && !/^[A-ZА-ЯЁ]$/.test(w) && !/^(мл|ст|jr|sr)\.?$/i.test(w); });
+  if (!ws.length) return String(name || '').trim();
+  var i = ws.length - 1;
+  while (i > 0 && PARTICLE_RE.test(ws[i - 1])) i--;
+  return ws.slice(i).join(' ');
+}
+/** The game's name in the list: «Ласкер-Алехин»; without players «Партия № 72»; '' without a header. @param {any} tags */
+export function gameName(tags) {
+  if (!tags) return '';
+  if (tags.White || tags.Black) return (surname(tags.White) || '?') + '-' + (surname(tags.Black) || '?');
+  return tags.No ? 'Партия № ' + tags.No : '';
+}
+/** «стр. 155–156» of a scanned game ('' for other records). @param {any} it */
+export function pagesOf(it) {
+  if (!isScanGame(it)) return '';
+  var ps = (Array.isArray(it.keys) ? it.keys : []).map(function (/** @type {any} */ k) { return +k.page; }).concat(+it.srcPage).filter(function (/** @type {number} */ n) { return n > 0; });
+  if (!ps.length) return '';
+  var a = Math.min.apply(null, ps), b = Math.max.apply(null, ps);
+  return 'стр. ' + a + (b > a ? '–' + b : '');
+}
+/** A game read from a scanned book. @param {any} it */
+export function isScanGame(it) { return !!it && it.type !== 'puzzle' && /^scan-(game|text)-/.test(String(it.id)); }
+/** What the list shows first in a book: the games, when a scanned book has at least as many of them as positions. @param {any} book */
+export function firstFilter(book) {
+  var items = (book && book.items) || [], games = items.filter(isScanGame).length;
+  return games && games * 2 >= items.length ? 'game' : 'all';
 }
 
 /**
@@ -101,7 +131,7 @@ function gameTitle(members, tags) {
  * @param {any[]} members @returns {{ White?: string, Black?: string, Site?: string, Event?: string, Date?: string }|null}
  */
 export function tagsOf(members) {
-  for (var i = 0; i < members.length; i++) { var g = members[i] && members[i].tgame; if (g && g.tags && (g.tags.White || g.tags.Black)) return g.tags; }
+  for (var i = 0; i < members.length; i++) { var g = members[i] && members[i].tgame; if (g && g.tags && (g.tags.White || g.tags.Black || g.tags.No)) return g.tags; }
   return null;
 }
 /** «Соколов — Горный, Нижнеозёрск 1968» ('' without players). @param {any} tags */

@@ -3,7 +3,7 @@
 // do not start a game. All names, places and moves here are made up (never from real books).
 import { describe, it, expect } from 'vitest';
 import { headerTags, headerMark, structureMarks } from '../src/scan/page-text.js';
-import { bookStream, segments, gameStart, readBookGames, START_FEN, P } from '../src/scan/book-text.js';
+import { bookStream, sameNames, segments, gameStart, readBookGames, START_FEN, P } from '../src/scan/book-text.js';
 import { Chess } from '../src/core/chess.js';
 
 /** A line of words at height y, from x on, 30 px per word and 10 px apart. */
@@ -49,7 +49,24 @@ describe('structureMarks: numbered headers and misread letters', function () {
   it('«№ 46. Spanish game» over the players is a header with the players', function () {
     var h = heads(['№ 46. Spanish game', 'Ivan Sokol – Pyotr Gorn']);
     expect(h.length).toBe(1);
-    expect(bookStream([{ page: 0, text: h[0].text + ' 1. e4' }], [])[0].tags).toEqual({ White: 'Ivan Sokol', Black: 'Pyotr Gorn' });
+    expect(bookStream([{ page: 0, text: h[0].text + ' 1. e4' }], [])[0].tags).toEqual({ No: '46', White: 'Ivan Sokol', Black: 'Pyotr Gorn' });
+  });
+  it('names in capitals under the number, the sign «№» misread, Latin look-alikes', function () {
+    var tags = function (ls) { var h = heads(ls); expect(h.length).toBe(1); return bookStream([{ page: 0, text: h[0].text + ' 1. e4' }], [])[0].tags; };
+    expect(tags(['№ 5. Лесная защита', 'ОЗЁРНЫЙ — ЛУГОВОЙ'])).toEqual({ No: '5', White: 'Озёрный', Black: 'Луговой' });
+    expect(tags(['Ne 6. Лесная защита', 'ЛУГОВОЙ — ОЗЁРНЫЙ'])).toEqual({ No: '6', White: 'Луговой', Black: 'Озёрный' });
+    expect(tags(['№ 7. Лесная защита', 'KOPHEB — ЛУГОВОЙ'])).toEqual({ No: '7', White: 'Корнев', Black: 'Луговой' });
+    expect(tags(['№ 8. Лесная защита', 'SBE — ЛУГОВОЙ'])).toEqual({ No: '8', Black: 'Луговой' });
+  });
+  it('words of a heading in capitals are not players', function () {
+    var h = heads(['КОРОЛЬ — ЛАДЬЯ']);
+    expect(h.some(function (m) { return /White/.test(m.text); })).toBe(false);
+  });
+  it('a name misread by one letter takes the spelling of the other headers', function () {
+    var t = [{ White: 'Соболев' }, { Black: 'Соболев' }, { White: 'Соболев' }, { Black: 'Соволев' }, { White: 'Соколев' }];
+    sameNames(t);
+    expect(t[3].Black).toBe('Соболев');
+    expect(t[4].White).toBe('Соколев');
   });
   it('a bare «№ 75» is the number of a diagram, not a header', function () {
     expect(heads(['№ 75']).length).toBe(0);

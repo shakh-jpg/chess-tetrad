@@ -39,7 +39,7 @@ import { movesHTML } from './moves-view.js';
 import { pathNode } from '../core/key-lines.js';
 import { readingUnits, linksMayWin, decide, applyPicks, unitOf, hasOther, pickOther, linksSnapshot, keepBetterLinks } from '../scan/best-of.js';
 import { readLinks } from '../scan/links-run.js';
-import { tagsOf, tagsLabel, looseTitle } from '../scan/to-items.js';
+import { tagsOf, tagsLabel, gameName, looseTitle } from '../scan/to-items.js';
 
 var FILTERS = [['todo', 'Не проверенные'], ['bad', 'С ошибками'], ['done', 'Подтверждённые'], ['skipped', 'Пропущенные'], ['games', 'Партии'], ['all', 'Все']];
 
@@ -171,7 +171,7 @@ export function openScanReview(o) {
       '<details' + (V.looseOpen ? ' open' : '') + '><summary>Показать ходы</summary>' + list.map(function (x) {
         var ln = x.text.lines[0], root = Core.parseMovetext(ln.fen, ln.text).root, marks = {};
         x.text.doubt.forEach(function (d) { if (d.line !== 0) return; var node = pathNode(root, d.path); if (node) marks[node.id] = { doubt: true }; });
-        return '<p><b>' + esc(looseTitle(x)) + '</b>' + (x.text.unsure ? ' · под вопросом: ' + x.text.unsure : '') + '</p><div class="sr-tg moves">' + movesHTML(root, null, null, function (s) { return s; }, marks) + '</div>';
+        return '<p><b>' + esc(looseTitle(x)) + '</b> · стр. ' + (x.page + 1) + (x.text.unsure ? ' · под вопросом: ' + x.text.unsure : '') + '</p><div class="sr-tg moves">' + movesHTML(root, null, null, function (s) { return s; }, marks) + '</div>';
       }).join('') + '</details>';
     $('details', box).addEventListener('toggle', function (e) { V.looseOpen = e.target.open; });
   }
@@ -222,7 +222,7 @@ export function openScanReview(o) {
   }
   // the players, place and year from the game's header in the book (they go into the saved game)
   function playersHTML(g) {
-    var who = tagsLabel(tagsOf(g.members));
+    var tags = tagsOf(g.members), who = tagsLabel(tags) || gameName(tags);
     return who ? '<p class="sr-g-pl"><b>' + esc(who) + '</b></p>' : '';
   }
 

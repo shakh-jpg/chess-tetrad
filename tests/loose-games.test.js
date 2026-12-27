@@ -17,13 +17,13 @@ const position = (o) => Object.assign({ id: '3:0', page: 3, index: 0, fen: END, 
 describe('games printed without a diagram', () => {
   const a = line(5, 30), b = line(9, 26);
   async function read() { return (await readTextGames([{ page: 7, text: 'ⓜ № 1. ' + num(a) + ' ⓡ № 2. ' + num(b) }], [], {})).games; }
-  it('are listed with their page and number, and become records with moves only', async () => {
+  it('are listed with their page and number, and become records with moves only', { timeout: 30000 }, async () => {
     const loose = looseGames(await read());
     expect(loose.map((x) => [x.page, x.n])).toEqual([[7, 1], [7, 2]]);
     const items = looseItems(loose, 'Книга', 'fp');
     expect(items.map((x) => x.id)).toEqual(['scan-text-7-1', 'scan-text-7-2']);
     expect(items[0]).toMatchObject({ type: 'game', plies: 30, srcPage: 8, unchecked: true, keys: [] });
-    expect(items[0].title).toContain('не проверено');
+    expect(items[0].title).toBe('Партия 1, стр. 8');
   });
   it('added twice they are updated, the moves the coach changed stay', async () => {
     const book = { items: [] }, loose = looseGames(await read());

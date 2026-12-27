@@ -27,7 +27,7 @@ import { processScanPage, readScanPageText, onScanResults, setScanResultsHandler
 import { openScanReview } from './scan-review.js';
 import { saveJob, getImages, getPageText, getPageLayer, getLinksText, putLinksText } from '../scan/scan-store.js';
 import { openScanSource } from '../scan/source.js';
-import { scanBookName, scanUpdate, looseItems, mergeScanItems, puzzleIdOf } from '../scan/to-items.js';
+import { scanBookName, scanUpdate, looseItems, mergeScanItems, puzzleIdOf, firstFilter } from '../scan/to-items.js';
 import { keyCount, keyPage, keyLabel, keyBarHTML, clampKey, lineOf, lineSource, storeLineText, keyAt, lineKeys, keyNode } from './key-positions.js';
 import { pathNode } from '../core/key-lines.js';
 import { BOOK_NAME_MAX, cleanTitle, isAppBookName, legacyScanBookName, findScanBook } from '../books/book-name.js';
@@ -686,7 +686,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
         return getImages(fp, result.id).then(function (im) { return im ? referenceFromScan(result, im.board, prof, fp + ':' + result.id) : null; })
           .then(function (ref) { return ref ? Refs.add(ref) : 0; });
       },
-      onClose: function () { if (touched) { S.book = touched; S.filter = 'all'; if (nav.section() !== 'tetrad') nav.go('tetrad'); } renderAll(); }
+      onClose: function () { if (touched) { S.book = touched; S.filter = firstFilter(touched); if (nav.section() !== 'tetrad') nav.go('tetrad'); } renderAll(); }
     });
   });
   var openProgress = createProgressDialog(dialogCtx).openProgress;
@@ -776,7 +776,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
     $('#layout').addEventListener('click', function (e) {
       var a;
       if ((a = e.target.closest('.mv'))) { e.preventDefault(); if (S.mode === 'solve' && !S.solve.done) return; go(S.nodes[a.getAttribute('data-id')]); return; }
-      if ((a = e.target.closest('[data-book]'))) { S.book = S.books.filter(function (b) { return b.id === a.getAttribute('data-book'); })[0]; S.delArm = null; renderLibrary(); return; }
+      if ((a = e.target.closest('[data-book]'))) { var was = S.book; S.book = S.books.filter(function (b) { return b.id === a.getAttribute('data-book'); })[0]; if (S.book !== was) S.filter = firstFilter(S.book); S.delArm = null; renderLibrary(); return; }
       if ((a = e.target.closest('[data-renbook]'))) {
         if (Live.editBlocked()) return;
         renameBook(a.getAttribute('data-renbook'));

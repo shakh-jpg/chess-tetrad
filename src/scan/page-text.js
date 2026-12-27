@@ -83,8 +83,8 @@ export function readingLines(words, cols) {
   return out;
 }
 
-// A name in a header: a capitalised word («Соколов», «Ван», «Sokol»), initials allowed («А.»).
-var NAME = "[A-ZА-ЯЁ][a-zа-яёäöüßéè'’.-]*";
+// A name in a header: a capitalised word («Соколов», «Ван», «Sokol»), initials allowed («А.»), or all capitals («СОКОЛОВ»).
+var NAME = "[A-ZА-ЯЁ](?:[A-ZА-ЯЁ'’-]{2,}|[a-zа-яёäöüßéè'’.-]*)";
 var NAMES = '(' + NAME + '(?:\\s+' + NAME + '){0,3})';
 // the dash between the players: a long dash, or a hyphen with spaces (a hyphen inside a word is a compound name)
 var DASH = '(?:\\s*[—–−]+\\s*|\\s+-+\\s+)';
@@ -97,6 +97,28 @@ var NAMES_OPEN_RE = new RegExp('^' + LEAD + NAMES + ',?' + '\\s*(?:[—–−]+|
 var NUMBERED_RE = /^(Партия|Partie|Game|Spiel|Party|№)\s*(№\s*)?\d+/i;
 /** «Партия 5», «№ 46. Испанская партия» (a bare «№ 75» is a diagram's number, not a header). @param {string} t */
 function numbered(t) { return NUMBERED_RE.test(t) && !/^№\s*\d+[.)]?\s*$/.test(t); }
+// «Ne 72. …», «Me 73. …»: the sign «№» misread; taken for one only over a line of names
+var MISREAD_RE = /^[NMМJ][a-zа-я°]{1,2}\s*(?=\d{1,3}\.\s*[A-ZА-ЯЁ])/;
+// words of a heading in capitals that are no players («КОРОЛЬ — ЛАДЬЯ», «ГЛАВА 2 — ДЕБЮТ»)
+var NOT_NAMES_RE = /^(КОРОЛ|ФЕРЗ|ЛАД|СЛОН|КОН[ЬИЕЯ]|ПЕШ|ФИГУР|ГЛАВ|ЧАСТ|РАЗДЕЛ|УРОК|ТЕСТ|ТЕМА|ДЕБЮТ|НАЧАЛ|МИТТЕЛ|ЭНДШП|ОКОНЧ|ЗАЩИТ|ГАМБИТ|ПАРТИ|СИСТЕМ|ВАРИАНТ|АТАК|БЕЛЫ|ЧЕРНЫ|ЧЁРНЫ|ТУР$|ТУРНИР|ХОД|МАТ$|ШАХ|ЗАДАЧ|ОТВЕТ|РЕШЕН|СОДЕРЖ|ОГЛАВ|ПРЕДИС|KING|QUEEN|ROOK|BISHOP|KNIGHT|PAWN|CHAPTER|PART|GAME|OPENING|DEFEN|GAMBIT|ATTACK|WHITE|BLACK|ENDGAME|ENDING|CHESS|SOLUTION|CONTENT|INTRO|INDEX|TEST|LESSON)/;
+// capitals the OCR takes for Latin ones of the same shape («KOPHEB»)
+var ALIKE = { A: 'А', B: 'В', C: 'С', E: 'Е', H: 'Н', K: 'К', M: 'М', O: 'О', P: 'Р', T: 'Т', X: 'Х', Y: 'У' };
+
+/**
+ * A player's name as it is shown: capitals to «Соколов», Latin look-alikes to Cyrillic in a Russian header.
+ * '' when a word in capitals of a Russian header is Latin and has no Cyrillic twin (it was misread).
+ * @param {string} name @param {boolean} russian
+ */
+function nameOf(name, russian) {
+  var bad = false, out = name.split(' ').map(function (w) {
+    if (!/^[A-ZА-ЯЁ][A-ZА-ЯЁ'’-]{2,}$/.test(w)) return w;
+    if (russian && /[A-Z]/.test(w)) { w = w.replace(/[A-Z]/g, function (c) { return /** @type {any} */ (ALIKE)[c] || c; }); if (/[A-Z]/.test(w)) bad = true; }
+    return w.split('-').map(function (p) { return p.charAt(0) + p.slice(1).toLowerCase(); }).join('-');
+  }).join(' ');
+  return bad ? '' : out;
+}
+/** Are the names of a header line words of a chapter's heading? @param {string} t */
+function heading(t) { return t.split(/[^A-Za-zА-Яа-яЁё]+/).some(function (w) { return w.length > 2 && w === w.toUpperCase() && NOT_NAMES_RE.test(w); }); }
 var YEAR_RE = /(^|[\s,(])((?:1[5-9]|20)\d\d)(?=[\s,.)]|$)/;
 
 /**
@@ -104,13 +126,20 @@ var YEAR_RE = /(^|[\s,(])((?:1[5-9]|20)\d\d)(?=[\s,.)]|$)/;
  * first line (or «A –» / «B» on two), then the place and the year from the line with a year (an
  * event may stand before the place). Only these facts are kept, never other words of the book.
  * @param {string[]} lines
- * @returns {{ White?: string, Black?: string, Site?: string, Event?: string, Date?: string }}
+ * A line «№ 5. …» may stand over the names: its number is kept too (No).
+ * @returns {{ White?: string, Black?: string, Site?: string, Event?: string, Date?: string, No?: string }}
  */
 export function headerTags(lines) {
   var ls = lines.map(function (l) { return String(l).replace(/\s+/g, ' ').trim(); }).filter(Boolean), out = /** @type {any} */ ({});
+  var russian = (ls.join(' ').match(/[А-Яа-яЁё]/g) || []).length >= 3;
+  if (ls.length > 1 && MISREAD_RE.test(ls[0]) && (NAMES_RE.test(ls[1]) || NAMES_OPEN_RE.test(ls[1]))) ls[0] = ls[0].replace(MISREAD_RE, '№ ');
+  if (ls.length && numbered(ls[0])) {
+    out.No = String(+(/\d+/.exec(ls[0]) || [''])[0]);
+    if (ls.length > 1 && (NAMES_RE.test(ls[1]) || (ls.length > 2 && NAMES_OPEN_RE.test(ls[1])))) ls.shift();
+  }
   var rest = '', m = ls.length ? NAMES_RE.exec(ls[0]) : null, o = ls.length ? NAMES_OPEN_RE.exec(ls[0]) : null;
   /** @param {string} s */
-  function clean(s) { return s.replace(/[,.;:]+$/, '').trim(); }
+  function clean(s) { return nameOf(s.replace(/[,.;:]+$/, '').trim(), russian); }
   if (m) { out.White = clean(m[2]); out.Black = clean(m[3]); rest = [ls[0].slice(m[0].length)].concat(ls.slice(1)).join(', '); }
   else if (o && ls.length > 1) {
     var b = new RegExp('^' + NAMES + '(?=[\\s,.;:]|$)').exec(ls[1]);
@@ -169,6 +198,18 @@ export function structureMarks(words, opts) {
     if (isResult(t)) out.push({ x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1, text: RESULT });
   });
   flush();
+  // a dash is a thin word: its middle is off the line's, and it was put on a line of its own
+  for (var q = lines.length - 1; q >= 0; q--) {
+    var dl = lines[q], my = (dl.y0 + dl.y1) / 2;
+    if (dl.ws.length !== 1 || !/^[—–−-]+$/.test(dl.text)) continue;
+    var home = lines.slice(Math.max(0, q - 2), q + 3).find(function (ln) {
+      return ln !== dl && ln.col === dl.col && my > ln.y0 && my < ln.y1 && !ln.ws.some(function (w) { return w.x0 < dl.x1 && w.x1 > dl.x0; });
+    });
+    if (!home) continue;
+    home.ws = home.ws.concat(dl.ws).sort(function (a, b) { return a.x0 - b.x0; });
+    home.text = home.ws.map(function (w) { return w.text; }).join(' '); home.x0 = Math.min(home.x0, dl.x0); home.x1 = Math.max(home.x1, dl.x1);
+    lines.splice(q, 1);
+  }
   // the text column of each line: its margins and the usual line pitch (from the full lines)
   /** @type {Object<number, { l: number, r: number, pitch: number }>} */ var geo = {};
   lines.forEach(function (ln) { if (!geo[ln.col]) geo[ln.col] = { l: 0, r: 0, pitch: 0 }; });
@@ -188,8 +229,13 @@ export function structureMarks(words, opts) {
   }
   /** A short line without moves; parentheses only below the first line («Город (3) 1971»). @param {number} i @param {boolean} [below] */
   function headish(i, below) { var ln = lines[i]; return !ln.moves && ln.ws.length <= 10 && (below || !/[()]/.test(ln.text)); }
+  /** «№ 5. …» with space above it and the names on the next line: a header also when it is as wide as its column. @param {number} i */
+  function titled(i) {
+    var a = lines[i], b = lines[i + 1], pv = i > 0 && lines[i - 1].col === a.col ? lines[i - 1] : null, g = geo[a.col];
+    return !!b && b.col === a.col && (numbered(a.text) || MISREAD_RE.test(a.text)) && NAMES_RE.test(b.text) && !heading(b.text) && headish(i + 1) && (!pv || (g.pitch > 0 && a.y0 - pv.y0 > 1.45 * g.pitch));
+  }
   for (var i = 0; i < lines.length; i++) {
-    if (!headish(i) || !setApart(i)) continue;
+    if (!headish(i) || !(setApart(i) || titled(i))) continue;
     // the block: the next short lines of the same column, close below, set apart too (centred or short)
     var block = [i];
     for (var j = i + 1; j < lines.length && block.length < 5; j++) {
@@ -197,20 +243,20 @@ export function structureMarks(words, opts) {
       if (c.col !== a.col || !headish(j, true) || (g.pitch > 0 && c.y0 - a.y0 > 1.6 * g.pitch)) break;
       // centred (a little space on both sides; a paragraph line touches the right margin)
       var w = Math.max(1, g.r - g.l);
-      if (!(c.x0 - g.l > 0.03 * w && g.r - c.x1 > 0.03 * w)) break;
+      if (!(c.x0 - g.l > 0.03 * w && g.r - c.x1 > 0.03 * w) && !(j === i + 1 && titled(i))) break;
       block.push(j);
     }
     var texts = block.map(function (k) { return lines[k].text; });
     // «Партия 5» may stand over the names; the names are the first words after it: «A – B» on one
     // line, or «A –» and «B» on two
-    var lead = numbered(texts[0]) ? 1 : 0, at = texts[lead] || '';
-    var nm = NAMES_RE.test(at) ? 1 : NAMES_OPEN_RE.test(at) && texts.length > lead + 1 && /^[A-ZА-ЯЁ]/.test(texts[lead + 1]) ? 2 : 0;
+    var lead = numbered(texts[0]) || (texts.length > 1 && MISREAD_RE.test(texts[0]) && NAMES_RE.test(texts[1]) && !heading(texts[1])) ? 1 : 0, at = texts[lead] || '';
+    var nm = heading(at) ? 0 : NAMES_RE.test(at) ? 1 : NAMES_OPEN_RE.test(at) && texts.length > lead + 1 && /^[A-ZА-ЯЁ]/.test(texts[lead + 1]) ? 2 : 0;
     var used = lead + nm;
     // then up to two lines that end with the line holding the year (an event, a place and year)
     for (var u = used; u < block.length && u < used + 2; u++) if (YEAR_RE.test(texts[u])) { used = u + 1; break; }
-    var tags = headerTags(texts.slice(nm ? lead : 0, used));
+    var tags = headerTags(texts.slice(0, used));
     // a player has a name of 3+ letters (two misread letters around a dash are not players)
-    if (nm && !(/[A-Za-zА-Яа-яЁё]{3}/.test(tags.White || '') && /[A-Za-zА-Яа-яЁё]{3}/.test(tags.Black || ''))) { if (!lead) continue; nm = 0; used = 1; tags = headerTags(texts.slice(0, 1)); }
+    if (nm && !(/[A-Za-zА-Яа-яЁё]{3}/.test(tags.White || (lead ? 'xxx' : '')) && /[A-Za-zА-Яа-яЁё]{3}/.test(tags.Black || ''))) { if (!lead) continue; nm = 0; used = 1; tags = headerTags(texts.slice(0, 1)); }
     if (!lead && !nm) continue;
     block = block.slice(0, used);
     var bx = block.reduce(function (acc, k) { var l = lines[k]; return { x0: Math.min(acc.x0, l.x0), y0: Math.min(acc.y0, l.y0), x1: Math.max(acc.x1, l.x1), y1: Math.max(acc.y1, l.y1) }; }, { x0: 1e9, y0: 1e9, x1: 0, y1: 0 });

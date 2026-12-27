@@ -3,7 +3,8 @@
 import { describe, it, expect } from 'vitest';
 import { headerMark } from '../src/scan/page-text.js';
 import { readBookGames } from '../src/scan/book-text.js';
-import { gameItemFromText, gameItemFrom, tagsOf, tagsLabel } from '../src/scan/to-items.js';
+import { itemsHTML } from '../src/ui/library.js';
+import { gameItemFromText, gameItemFrom, tagsOf, tagsLabel, gameName, pagesOf, firstFilter } from '../src/scan/to-items.js';
 import { pgnOf } from '../src/ui/backup.js';
 import { normalizeHeaders } from '../src/ui/record.js';
 import { Chess } from '../src/core/chess.js';
@@ -24,7 +25,7 @@ describe('to-items: the tags reach the saved game', function () {
     var g = readBookGames(pages, m)[0];
     var it2 = gameItemFromText({ id: g.id, members: m, text: g }, 'Book', 'fp');
     expect(it2.headers).toEqual({ White: 'Ivan Sokol', Black: 'Pyotr Gorn', Event: '', Date: '1931.??.??', Result: '*', Site: 'Lindau' });
-    expect(it2.title).toBe('Ivan Sokol — Pyotr Gorn, Lindau 1931 · стр. 1 (позиций: 2)');
+    expect(it2.title).toBe('Sokol-Gorn');
     var pgn = pgnOf(it2, it2.text);
     expect(pgn).toContain('[White "Ivan Sokol"]');
     expect(pgn).toContain('[Black "Pyotr Gorn"]');
@@ -38,14 +39,32 @@ describe('to-items: the tags reach the saved game', function () {
     expect(tagsOf(m)).toEqual(tags);
     var it2 = gameItemFrom({ id: '0:0', members: m }, 'Book');
     expect(it2.headers.White).toBe('Ivan Sokol');
-    expect(it2.title.indexOf('Ivan Sokol — Pyotr Gorn')).toBe(0);
+    expect(it2.title).toBe('Sokol-Gorn');
   });
   it('no header: the title and the item stay as before', function () {
     var m = members();
     var it2 = gameItemFrom({ id: '0:0', members: m }, 'Book');
     expect(it2.headers).toBeUndefined();
-    expect(it2.title).toBe('Партия, стр. 1 (позиций: 2)');
+    expect(it2.title).toBe('Партия, стр. 1');
     expect(tagsLabel(null)).toBe('');
+  });
+  it('the name in the list: surnames, then the number', function () {
+    expect(gameName({ White: 'И. Озёрный', Black: 'Пётр Луговой' })).toBe('Озёрный-Луговой');
+    expect(gameName({ White: 'Озёрный И.', Black: 'Ян ван Берг' })).toBe('Озёрный-ван Берг');
+    expect(gameName({ Black: 'Луговой', No: '5' })).toBe('?-Луговой');
+    expect(gameName({ No: '72' })).toBe('Партия № 72');
+    expect(gameName(null)).toBe('');
+  });
+  it('the pages stand apart from the name; a book of games opens on its games', function () {
+    var g = { id: 'scan-game-155-0', type: 'game', srcPage: 155, keys: [{ page: 155 }, { page: 156 }] }, p = { id: 'scan-155-0', type: 'puzzle' };
+    expect(pagesOf(g)).toBe('стр. 155–156');
+    expect(pagesOf(p)).toBe('');
+    expect(firstFilter({ items: [g, p] })).toBe('game');
+    expect(firstFilter({ items: [g, p, p] })).toBe('all');
+    expect(firstFilter({ items: [{ id: 'x', type: 'game' }] })).toBe('all');
+    var html = itemsHTML([Object.assign({ title: 'Озёрный-Луговой', plies: 40, unchecked: true, section: 'Стр. 155' }, g)], null, '', {});
+    expect(html).toContain('стр. 155–156 · 20 ходов · не проверено');
+    expect(html).not.toContain('sec-title');
   });
   it('the place survives a backup (normalizeHeaders), a recorded game has none', function () {
     expect(normalizeHeaders({ White: 'A', Black: 'B', Site: 'Lindau', Date: '1931.??.??', Result: '*', Event: '' }, 0).Site).toBe('Lindau');

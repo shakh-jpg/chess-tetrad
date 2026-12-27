@@ -18,6 +18,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a game. Needs the SQL `20261227000001_move_check.sql`; before it the games work as they did.
 
 ### Changed
+- Games of a scanned book are listed by the players' surnames («White-Black»), or by their number in the book when the
+  names were not read; pages, moves and «не проверено» stand under the name. A book of games opens on its games.
+- Scan: names in capitals, under a line with the game's number, are read. Books scanned earlier need a new scan.
 - «Ученики» is one thing per page instead of one long page. The main page: who needs attention (new games, a missing
   consent), all students with one short line each, «Общая статистика», «+ Добавить ученика»; the tab «Группы». A student
   has a page of its own with two actions («Назначить набор», «Вызвать на партию») and five parts: «Задания», «Партии»,

@@ -37,6 +37,7 @@ export function sanitizeItem(it) {
   };
   if (it.err && typeof it.err === 'object') out.err = { token: str(it.err.token, 100), ply: int(it.err.ply, 0, 10000), before: str(it.err.before, 100) };
   ['note', 'section', 'raw'].forEach(function (k) { if (typeof it[k] === 'string') out[k] = str(it[k], k === 'raw' ? 4000 : 300); });
+  if (it.unchecked === true) out.unchecked = true; // read from a book, not checked by the coach yet
   if (typeof it.num === 'number') out.num = int(it.num, 0, 100000);
   if (typeof it.srcPage === 'number') out.srcPage = int(it.srcPage, 0, 100000);
   if (typeof it.fp === 'string') out.fp = str(it.fp, 300); // the book file the page pictures belong to

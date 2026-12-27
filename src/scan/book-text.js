@@ -115,6 +115,31 @@ export function splitBook(text) {
   return out;
 }
 
+// letters the OCR takes for one another in a name
+var LOOKS = ['бв', 'ийнп', 'шщ', 'ос', 'еэё', 'гтп', 'лдп', 'иы', 'ao', 'ec', 'rn', 'il'];
+/**
+ * A player of many games of the book, misread by one letter in a header («Соволев» among many
+ * «Соболев»), gets the usual spelling. Changes the tags. @param {any[]} tags
+ */
+export function sameNames(tags) {
+  /** @type {Object<string, number>} */ var n = {};
+  tags.forEach(function (t) { ['White', 'Black'].forEach(function (k) { if (t[k]) n[t[k]] = (n[t[k]] || 0) + 1; }); });
+  var all = Object.keys(n);
+  tags.forEach(function (t) {
+    ['White', 'Black'].forEach(function (k) {
+      var a = t[k];
+      if (!a || a.length < 5) return;
+      var to = all.filter(function (b) {
+        if (n[b] < 3 * n[a] || b.length !== a.length) return false;
+        for (var i = 0, d = -1; i < a.length; i++) if (a[i] !== b[i]) { if (d >= 0) return false; d = i; }
+        var x = a[d] && a[d].toLowerCase(), y = b[d] && b[d].toLowerCase();
+        return d >= 0 && LOOKS.some(function (s) { return s.indexOf(x) >= 0 && s.indexOf(y) >= 0; });
+      });
+      if (to.length === 1) t[k] = to[0];
+    });
+  });
+}
+
 /**
  * The token stream of the pages, with the diagrams their marks stand for.
  * @param {{ page: number, text: string, layer?: boolean }[]} pages in book order (layer: the text is the PDF
@@ -134,6 +159,7 @@ export function bookStream(pages, diagrams) {
       toks.push(t); where.push({ page: pg.page, layer: !!pg.layer, diag: m ? dmap[pg.page + ':' + m[1]] || null : null, tags: tags, exercise: !!(/** @type {any} */ (pg).exercise) && !!m });
     });
   });
+  sameNames(where.map(function (w) { return w.tags; }).filter(Boolean));
   var cls = /** @type {Tok[]} */ (/** @type {any} */ (classify(toks))), depth = 0, opened = -1;
   // a word of prose that the OCR's look-alike letters turn into a square («позиция» -> «h3»)
   cls.forEach(function (c) { if ((c.kind === 'move' || c.kind === 'junk') && /[а-яё]{3}/i.test(c.t.replace(/^(Кр|Kp)/, ''))) c.kind = 'prose'; });
@@ -477,7 +503,7 @@ function parseTags(s) {
   m[1].split('&').forEach(function (kv) {
     var i = kv.indexOf('='), k = kv.slice(0, i), v;
     try { v = decodeURIComponent(kv.slice(i + 1)); } catch (e) { v = ''; }
-    if (/^(White|Black|Site|Event|Date)$/.test(k) && v) out[k] = v.slice(0, 60);
+    if (/^(White|Black|Site|Event|Date|No)$/.test(k) && v) out[k] = v.slice(0, 60);
   });
   return Object.keys(out).length ? out : null;
 }
@@ -1433,7 +1459,7 @@ function nearDiagrams(cls, lo, hi, first, end) {
  *   keys: Object<string, { line: number, path: string[], off?: boolean }>, missing: string[], doubt: { line: number, path: string[] }[],
  *   main: number, vars: number, unsure: number, found: number, total: number, pages: number[], timedOut: boolean, ms: number,
  *   clean?: boolean, dbg?: any[], tags?: Object<string, string> }} BookGame
- *   tags: White, Black, Site, Event, Date (YYYY.??.??) from the game's header (scan/page-text.js headerTags)
+ *   tags: White, Black, Site, Event, Date (YYYY.??.??), No (its number in the book) from the game's header (scan/page-text.js headerTags)
  *   clean: read from the PDF text layer only (no OCR), from move 1 to a clear end (a result, a header,
  *   a new game), with no move made up by the rules (scan/best-of.js)
  *   lines: line 0 from the start, a new line where the reading restarted at a diagram (rid);
