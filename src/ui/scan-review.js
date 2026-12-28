@@ -6,7 +6,10 @@
 // Consecutive diagrams that can be one game (scan/games.js): a game whose every diagram met the
 // moves of the book is merged without asking (23.12); else the coach is asked and merges them
 // («Объединить») or refuses («Не объединять»). He can always split and join by hand, his answers
-// win; a merged game is one record in the book (once a position of it is confirmed). The moves between its diagrams are read from the page text with the
+// win; a merged game is one record in the book. The games go into the book by themselves when a
+// reading ends (28.12: createReading below, also without this screen, at the end of a scan); what the
+// app put together is marked until the coach confirms it.
+// The moves between its diagrams are read from the page text with the
 // next diagram as the checkpoint (scan/game-moves.js); a link that does not reach its diagram shows
 // the move where reading stopped, and the coach picks that move from the legal ones.
 // Text first (05.12): where the page text was read, the whole game comes from the text — main line
@@ -28,7 +31,7 @@ import { toMovetext } from '../scan/moves.js';
 import { movesFor } from '../scan/process.js';
 import {
   scanGroups, groupOf, previousOf, chainable, mergeGroup, splitGroup, splitAt, joinPrevious,
-  changedDiagrams, pagesLabel, unrefuse, autoMerge, settleMerged, carryMerged, keptGames, allMet, reachedByText
+  changedDiagrams, pagesLabel, unrefuse, autoMerge, settleMerged, carryMerged, keptGames, allMet, reachedByText, acceptGroup
 } from '../scan/games.js';
 import { linkSig, current, fixMove, clearFix } from '../scan/game-moves.js';
 import { movesToPick } from '../scan/segment.js';
@@ -39,9 +42,141 @@ import { movesHTML } from './moves-view.js';
 import { pathNode } from '../core/key-lines.js';
 import { readingUnits, linksMayWin, decide, applyPicks, unitOf, hasOther, pickOther, linksSnapshot, keepBetterLinks } from '../scan/best-of.js';
 import { readLinks } from '../scan/links-run.js';
-import { tagsOf, tagsLabel, gameName, looseTitle } from '../scan/to-items.js';
+import { tagsOf, tagsLabel, gameName, looseTitle, looseIdOf } from '../scan/to-items.js';
 
+var ACCEPT = '<button class="btn primary" data-g="accept">Партия верна</button>';
 var FILTERS = [['todo', 'Не проверенные'], ['bad', 'С ошибками'], ['done', 'Подтверждённые'], ['skipped', 'Пропущенные'], ['games', 'Партии'], ['all', 'Все']];
+
+/**
+ * The reading of the games of a scan and its book: the screen below uses it, and at the end of a scan
+ * it runs without the screen (ui/app.js), so the games are in the book with no click. One at a time.
+ * o: state, save, pageText, pageLayer, linksText, savedAlone, inBook, addToBook (see openScanReview).
+ * ui (may be null): what the screen does at each step.
+ * @param {any} o
+ */
+export function createReading(o) {
+  var R = o.state.results;
+  var V = /** @type {any} */ ({ synced: scanGroups(R), saved: {}, stopped: false });
+  // diagrams in the book as records of their own before this visit: they stay there next to the game
+  // (a student may have progress on them); one confirmed while the text is still being read does not
+  R.forEach(function (r) { if (o.savedAlone ? o.savedAlone(r) : r.status === 'confirmed') V.saved[r.id] = true; });
+  var me = /** @type {any} */ ({ V: V, ui: null, read: read, sync: syncBook, compareReadings: compareReadings, linksTodo: linksTodo,
+    asks: function () { return scanGroups(R).filter(function (g) { return !g.merged && !kept(g); }).length; }, stop: function () { V.stopped = true; } });
+  /** @param {string} step @param {any} [x] */
+  function show(step, x) { return me.ui && me.ui[step] ? me.ui[step](x) : undefined; }
+  // its game is in the book from an earlier reading
+  /** @param {any} g */
+  function kept(g) { return V.synced.some(function (/** @type {any} */ x) { return x.merged && g.members.every(function (/** @type {any} */ r) { return x.members.indexOf(r) >= 0; }); }); }
+  function check() { if (V.stopped) throw STOPPED; }
+
+  // the whole book's text, read again where something changed (the coach's edits, cuts, fixes)
+  async function read() {
+    if (!o.pageText || V.stopped) return;
+    if (V.textBusy) { V.textAgain = true; show('start'); return; }
+    V.textBusy = true;
+    show('start');
+    var end = /** @type {any} */ ({ games: 0, mended: 0, name: '', error: '' });
+    try {
+      do {
+        V.textAgain = false;
+        var res = await readOnce();
+        end.games += res.games; end.mended += res.mended; end.name = res.name || end.name;
+      } while (V.textAgain);
+    } catch (e) { if (e === STOPPED) end = null; else end.error = String(e && /** @type {any} */ (e).message || e); }
+    V.textBusy = false; V.textProgress = V.compare = null;
+    if (!end) return;
+    V.end = end;
+    await show('end', end);
+    return end;
+  }
+  async function readOnce() {
+    var hi = R.reduce(function (a, x) { return Math.max(a, x.page); }, -1) + 1, pages = [], have = [], mended = [], again = [];
+    // (the text goes on after the last diagram: games may be printed without one)
+    var last = (o.state.done || []).reduce(function (a, x) { return Math.max(a, x); }, hi);
+    for (var p = 0; p <= last; p++) { var t = await o.pageText(p); if (t) { pages.push({ page: p, text: t, layer: o.pageLayer ? await o.pageLayer(p) : false }); have.push(p); } }
+    check();
+    if (pages.length) {
+      var res = await readTextGames(pages, R, o.state, {
+        pause: function () { return new Promise(function (ok) { setTimeout(ok, 0); }).then(check); },
+        progress: function (i, n) { V.textProgress = [i, n]; show('progress'); }
+      });
+      check();
+      mended = applyTextGames(R, res.games, have);
+      V.games = res.games; V.hi = hi; V.loose = looseGames(res.games); show('loose');
+      await compareReadings(res.games, hi);
+      check();
+    }
+    autoMerge(R);
+    // into the book: every game of the reading (a record that is there gets the names and moves read now)
+    scanGroups(R).forEach(function (g) { if (g.merged) again.push.apply(again, g.members); });
+    // (mended: records of the book whose moves were another game's)
+    var put = syncBook(again.concat(mended), true);
+    o.save(o.state);
+    return { games: (put && put.games) || 0, name: put ? put.name : '', mended: mended.length };
+  }
+
+  // the page texts for the diagram links: read the older way when the scan has them
+  async function linksPages(lo, hi) {
+    var out = [];
+    for (var p = Math.max(0, lo); p <= hi; p++) {
+      var t = o.linksText ? await o.linksText(p) : null;
+      if (t == null && o.pageText) t = await o.pageText(p);
+      if (t != null) out.push({ page: p, text: t });
+    }
+    return out;
+  }
+  // the units whose diagram links are read: where they may win (or the coach took them)
+  function linksTodo(units, held) {
+    var picks = Object.assign({}, held, o.state.rpick);
+    return units.filter(function (u) { return u.groups.length && (linksMayWin(u.text, u.bound) || u.ids.some(function (id) { return picks[id] === 'links'; })); });
+  }
+  // the links are read in a worker, on the older reading of the pages where the coach asked for
+  // it («Сверить связи диаграмм»), else on the page text read for the text games
+  // a game the coach confirmed keeps the reading it was saved with (free: he asked to compare)
+  function heldReadings() {
+    var held = {};
+    scanGroups(R).forEach(function (g) { if (g.merged && !g.byApp) g.members.forEach(function (x) { held[x.id] = g.text ? 'text' : 'links'; }); });
+    return held;
+  }
+  async function compareReadings(games, hi, free) {
+    var held = free ? {} : heldReadings();
+    var units = readingUnits(R, games), picks = Object.assign({}, held, o.state.rpick), all = null, n = 0;
+    var todo = linksTodo(units, held);
+    for (var i = 0; i < todo.length; i++) {
+      V.textProgress = null; V.compare = [i, todo.length];
+      for (var j = 0; j < todo[i].groups.length; j++) {
+        var m = todo[i].groups[j];
+        if (!all) all = await linksPages(0, hi);
+        var pages = all.filter(function (p) { return p.page >= m[0].page - 2 && p.page <= m[m.length - 1].page; });
+        await readLinks(m, pages);
+        n++;
+      }
+    }
+    V.compare = null;
+    decide(units, picks);
+    applyPicks(R, units);
+    V.units = units;
+    return n;
+  }
+  // the book follows the grouping: the diagrams whose game changed since the last update are saved
+  // again (with `extra`). Returns what addToBook said, or null if nothing was saved.
+  // auto: after a reading, not an answer of the coach (the games without a diagram go in then too).
+  // A game of the book a reading took apart stays there until the coach answers.
+  // split: diagrams the coach just refused to merge
+  function syncBook(extra, auto, split) {
+    var after = scanGroups(R), gone = {};
+    after = after.concat(keptGames(V.synced, after));
+    changedDiagrams(V.synced, after).forEach(function (id) { gone[id] = true; });
+    V.synced = after;
+    var list = R.filter(function (x) { return extra.indexOf(x) >= 0 || gone[x.id]; });
+    (split || []).forEach(function (x) { gone[x.id] = true; });
+    var loose = V.loose || [], add = !!auto && loose.length > 0;
+    if (!list.length && !add) return null;
+    return o.addToBook(list, { auto: !!auto, loose: loose, addLoose: add, keep: V.saved, split: gone });
+  }
+  return me;
+}
+var STOPPED = {};
 
 /**
  * @param {{
@@ -53,8 +188,9 @@ var FILTERS = [['todo', 'Не проверенные'], ['bad', 'С ошибка
  *   linksText?: (page: number) => Promise<string|null>,
  *   linksScan?: (pages: number[], progress?: (done: number, all: number) => void) => Promise<void>,
  *   savedAlone?: (result: any) => boolean,
- *   addToBook: (results: any[]) => { added: number, updated: number, removed?: number, name: string },
- *   addGames?: (games: any[]) => { added: number, updated: number, name: string },
+ *   addToBook: (results: any[], opts?: any) => { added: number, updated: number, removed?: number, games?: number, name: string }|null,
+ *   inBook?: (id: string) => boolean,
+ *   reading?: any, a reading of this scan already going on (createReading, started at the end of the scan)
  *   learn: (boardUrl: string, cells: Object<string, string>) => Promise<number>,
  *   again: (result: any, boardUrl: string) => Promise<any>,
  *   reference?: (result: any) => Promise<any>,
@@ -63,14 +199,13 @@ var FILTERS = [['todo', 'Не проверенные'], ['bad', 'С ошибка
  */
 export function openScanReview(o) {
   var R = o.state.results;
-  var V = { filter: 'todo', list: [], pos: 0, tool: 'cycle', cells: {}, busy: false, synced: scanGroups(R), saved: {} };
-  // diagrams in the book as records of their own before this visit: never merged without asking (a
-  // student may have progress on them); one confirmed while the text is still being read is not
-  R.forEach(function (r) { var g = groupOf(V.synced, r.id); if (!(g && g.merged) && (r.status === 'confirmed' || (o.savedAlone && o.savedAlone(r)))) V.saved[r.id] = true; });
+  var reading = o.reading || createReading(o), syncBook = reading.sync, readBookSoon = reading.read;
+  // what the reading knows (V.textBusy, V.units, V.loose…) and the state of this screen
+  var V = Object.assign(reading.V, { filter: 'todo', list: [], pos: 0, tool: 'cycle', cells: {}, busy: false });
   var m = openModal('<h3>Проверка скана</h3><div id="sr-body" class="sr"></div>', 'wide sr-modal');
   var body = $('#sr-body', m.el), saveTimer = null;
   function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(function () { o.save(o.state); }, 300); }
-  m.onclose = function () { clearTimeout(saveTimer); o.save(o.state); document.removeEventListener('keydown', onKey); if (o.onClose) o.onClose(); };
+  m.onclose = function () { clearTimeout(saveTimer); reading.ui = null; o.save(o.state); document.removeEventListener('keydown', onKey); if (o.onClose) o.onClose(); };
 
   function refilter() {
     V.list = [];
@@ -165,9 +300,11 @@ export function openScanReview(o) {
   // ---------- games printed without a diagram: read from the text, saved together
   function renderLoose() {
     var box = $('#sr-loose', body), list = V.loose || []; if (!box) return;
-    box.hidden = !list.length || !o.addGames; if (box.hidden) return;
-    box.innerHTML = '<p class="sr-g-t"><b>Партии без диаграмм: ' + list.length + '.</b> Прочитаны из текста книги, сверять их с диаграммами было не с чем.</p>' +
-      '<div class="sr-loose-act"><button class="btn primary" data-loose="add">Добавить в книгу</button></div>' +
+    box.hidden = !list.length; if (box.hidden) return;
+    var left = o.inBook ? list.filter(function (x) { return !o.inBook(looseIdOf(x)); }).length : list.length;
+    box.innerHTML = '<p class="sr-g-t"><b>Партии без диаграмм: ' + list.length + '.</b> Прочитаны из текста книги, сверять их с диаграммами было не с чем. ' +
+      (left ? 'Ещё не в книге: ' + left + '.' : 'Все уже в книге.') + '</p>' +
+      '<div class="sr-loose-act"><button class="btn' + (left ? ' primary' : '') + '" data-loose="add">' + (left ? 'Добавить в книгу' : 'Обновить в книге') + '</button></div>' +
       '<details' + (V.looseOpen ? ' open' : '') + '><summary>Показать ходы</summary>' + list.map(function (x) {
         var ln = x.text.lines[0], root = Core.parseMovetext(ln.fen, ln.text).root, marks = {};
         x.text.doubt.forEach(function (d) { if (d.line !== 0) return; var node = pathNode(root, d.path); if (node) marks[node.id] = { doubt: true }; });
@@ -178,8 +315,9 @@ export function openScanReview(o) {
   function onLoose(e) {
     if (e.target.closest('a.mv')) { e.preventDefault(); return; }
     if (!e.target.closest('[data-loose]') || V.textBusy) return;
-    var res = o.addGames(V.loose);
-    toast('Партии без диаграмм в книге «' + res.name + '»: добавлено ' + res.added + (res.updated ? ', обновлено ' + res.updated : '') + '.');
+    var res = o.addToBook([], { loose: V.loose, addLoose: true });
+    if (res) toast('Партии без диаграмм в книге «' + res.name + '»: добавлено ' + res.added + (res.updated ? ', обновлено ' + res.updated : '') + '.');
+    renderLoose();
   }
 
   // ---------- diagrams of one game
@@ -194,13 +332,13 @@ export function openScanReview(o) {
       html += (g.merged
         ? '<p class="sr-g-t"><b>Одна партия:</b> ' + where + '. Эта диаграмма — позиция ' + (k + 1) + ' из ' + n + '.</p>' + byAppHTML(g)
         : '<p class="sr-g-t"><b>Похоже, это одна партия:</b> ' + where + '. Объединить?</p>' +
-          '<p class="hint-note">В книге будет одна запись «Партия» с этими позициями по порядку, вместо отдельных задач.</p>') +
+          '<p class="hint-note">В книге будет одна запись «Партия» с этими позициями по порядку. Отдельные записи этих диаграмм, которые там уже есть, останутся.</p>') +
         '<div class="sr-strip">' + g.members.map(function (x, i) {
           return '<button type="button" class="sr-key' + (x === r ? ' on' : '') + '" data-goto="' + esc(x.id) + '" title="Открыть эту диаграмму">' +
             '<span class="sr-mini">' + boardSVG(cellsOf(x), {}) + '</span><span class="hint-note">' + (i + 1) + ' · стр. ' + (x.page + 1) + '</span></button>';
         }).join('<span class="sr-arr" aria-hidden="true">→</span>') + '</div>' +
         '<div class="seg wrap">' + (g.merged ? '' : '<button class="btn primary" data-g="merge">Объединить</button>') +
-        '<button class="btn" data-g="split">' + (g.merged ? 'Разъединить' : 'Не объединять') + '</button>' +
+        (g.byApp ? ACCEPT : '') + '<button class="btn" data-g="split">' + (g.merged ? 'Разъединить' : 'Не объединять') + '</button>' +
         (k > 0 ? '<button class="btn" data-g="cut">Отделить отсюда</button>' : '') + '</div>' +
         '<div class="sr-links" id="sr-links">' + linksHTML(g) + '</div>';
     } else if (r && chainable(r)) {
@@ -218,7 +356,8 @@ export function openScanReview(o) {
   }
 
   function byAppHTML(g) {
-    return g.byApp ? '<p class="hint-note">Собрана сама: все диаграммы сошлись с ходами. В книге она появится, когда вы подтвердите хотя бы одну её позицию.</p>' : '';
+    if (g.byApp && !allMet(g)) return '<p class="hint-note">Собрана сама по заголовку партии в книге, но ходы сошлись не со всеми диаграммами. Она уже в книге с пометкой «собрана сама»: проверьте ходы с «?».</p>';
+    return g.byApp ? '<p class="hint-note">Собрана сама: все диаграммы сошлись с ходами. Она уже в книге с пометкой «собрана сама», пока вы её не подтвердите.</p>' : '';
   }
   // the players, place and year from the game's header in the book (they go into the saved game)
   function playersHTML(g) {
@@ -249,7 +388,7 @@ export function openScanReview(o) {
         '<span class="sr-mini">' + boardSVG(cellsOf(x), {}) + '</span><span class="hint-note">' + (i + 1) + ' · стр. ' + (x.page + 1) + (miss ? ' · ?' : '') + '</span></button>';
     }).join('<span class="sr-arr" aria-hidden="true">→</span>') + '</div>';
     var acts = '<div class="seg wrap">' + (g.merged ? '' : '<button class="btn primary" data-g="merge">Объединить</button>') +
-      '<button class="btn" data-g="split">' + (g.merged ? 'Разъединить' : 'Не объединять') + '</button>' +
+      (g.byApp ? ACCEPT : '') + '<button class="btn" data-g="split">' + (g.merged ? 'Разъединить' : 'Не объединять') + '</button>' +
       (k > 0 ? '<button class="btn" data-g="cut">Отделить отсюда</button>' : '') + '</div>';
     var miss = t.missing.map(function (id) {
       var x = m.find(function (y) { return y.id === id; }); if (!x) return '';
@@ -309,97 +448,13 @@ export function openScanReview(o) {
     else return;
     saveSoon(); readBookSoon();
   }
-  // the whole book's text, read again where something changed (the coach's edits, cuts, fixes)
-  function readBookSoon() {
-    if (!o.pageText) return;
-    if (V.textBusy) { V.textAgain = true; return; }
-    V.textBusy = true;
-    // the reading is going on (for tests and time measurements)
-    body.setAttribute('data-reading', '1');
-    (async function () {
-      var made;
-      try {
-        var hi = R.reduce(function (a, x) { return Math.max(a, x.page); }, -1) + 1, pages = [], have = [];
-        // (the text goes on after the last diagram: games may be printed without one)
-        var last = (o.state.done || []).reduce(function (a, x) { return Math.max(a, x); }, hi);
-        for (var p = 0; p <= last; p++) { var t = await o.pageText(p); if (t) { pages.push({ page: p, text: t, layer: o.pageLayer ? await o.pageLayer(p) : false }); have.push(p); } }
-        if (pages.length) {
-          var res = await readTextGames(pages, R, o.state, {
-            pause: function () { return new Promise(function (ok) { setTimeout(ok, 0); }); },
-            progress: function (i, n) { V.textProgress = [i, n]; var c = cur(); var box = $('#sr-game', body); if (box && c && typeof c.tg === 'string' && !groupOf(scanGroups(R), c.id)) renderGame(c); }
-          });
-          var mended = applyTextGames(R, res.games, have);
-          V.games = res.games; V.hi = hi; V.loose = looseGames(res.games); renderLoose();
-          await compareReadings(res.games, hi);
-          made = autoMerge(R, V.saved).length;
-          // the accepted games read again go to the book again
-          var again = [];
-          if (res.read) scanGroups(R).forEach(function (g) { if (g.text && g.merged && g.members.some(function (x) { return x.status === 'confirmed'; })) again.push.apply(again, g.members); });
-          // records of the book whose moves were another game's
-          syncBook(again.concat(mended), true);
-          if (mended.length) toast('Ходы исправлены по тексту книги: ' + countLabel(mended.length, 'диаграмма', 'диаграммы', 'диаграмм') + '. Проверьте ходы с «?».');
-          saveSoon();
-        } else { made = autoMerge(R, V.saved).length; syncBook([], true); }
-        if (made) toast('Партии собраны сами: ' + made + '. В книге партия появится, когда вы подтвердите хотя бы одну её позицию.');
-      } catch (e) { toast('Не получилось прочитать партии из текста: ' + (e && e.message || e), 'warn'); }
-      V.textBusy = false; V.textProgress = null;
-      if (V.textAgain) { V.textAgain = false; readBookSoon(); return; }
-      await showRelink();
-      body.removeAttribute('data-reading');
-      var r = cur(); if (r && $('#sr-main', body)) renderGame(r);
-    })();
-  }
-
   // ---------- the better of the two readings per game (scan/best-of.js)
-  // the page texts for the diagram links: read the older way when the scan has them
-  async function linksPages(lo, hi) {
-    var out = [];
-    for (var p = Math.max(0, lo); p <= hi; p++) {
-      var t = o.linksText ? await o.linksText(p) : null;
-      if (t == null && o.pageText) t = await o.pageText(p);
-      if (t != null) out.push({ page: p, text: t });
-    }
-    return out;
-  }
-  // the units whose diagram links are read: where they may win (or the coach took them)
-  function linksTodo(units, held) {
-    var picks = Object.assign({}, held, o.state.rpick);
-    return units.filter(function (u) { return u.groups.length && (linksMayWin(u.text, u.bound) || u.ids.some(function (id) { return picks[id] === 'links'; })); });
-  }
-  // the links are read in a worker, on the older reading of the pages where the coach asked for
-  // it («Сверить связи диаграмм»), else on the page text read for the text games
-  // a game already in the book keeps the reading it was saved with (free: the coach asked to compare)
-  function heldReadings() {
-    var held = {};
-    scanGroups(R).forEach(function (g) { if (g.merged && g.members.some(function (x) { return x.status === 'confirmed'; })) g.members.forEach(function (x) { held[x.id] = g.text ? 'text' : 'links'; }); });
-    return held;
-  }
-  async function compareReadings(games, hi, free) {
-    var held = free ? {} : heldReadings();
-    var units = readingUnits(R, games), picks = Object.assign({}, held, o.state.rpick), all = null, n = 0;
-    var todo = linksTodo(units, held);
-    for (var i = 0; i < todo.length; i++) {
-      V.textProgress = null; V.compare = [i, todo.length];
-      for (var j = 0; j < todo[i].groups.length; j++) {
-        var m = todo[i].groups[j];
-        if (!all) all = await linksPages(0, hi);
-        var pages = all.filter(function (p) { return p.page >= m[0].page - 2 && p.page <= m[m.length - 1].page; });
-        await readLinks(m, pages);
-        n++;
-      }
-    }
-    V.compare = null;
-    decide(units, picks);
-    applyPicks(R, units);
-    V.units = units;
-    return n;
-  }
   // «Сверить связи диаграмм»: the pages of those games not yet read the older way (OCR again;
   // a page from the PDF text layer needs no OCR)
   async function relinkPages() {
     if (!o.linksScan || !o.linksText || !V.units) return [];
     var want = {};
-    linksTodo(V.units).forEach(function (u) { u.groups.forEach(function (m) { for (var p = Math.max(0, m[0].page - 2); p <= m[m.length - 1].page; p++) want[p] = true; }); });
+    reading.linksTodo(V.units).forEach(function (u) { u.groups.forEach(function (m) { for (var p = Math.max(0, m[0].page - 2); p <= m[m.length - 1].page; p++) want[p] = true; }); });
     var out = [];
     for (var p in want) {
       var pg = +p;
@@ -427,18 +482,19 @@ export function openScanReview(o) {
         // the links of those games are read again on the new page texts; per game the better of
         // the two readings of the links stays
         var before = scanGroups(R);
-        var saved = linksSnapshot(linksTodo(V.units).reduce(function (a, u) { return a.concat(u.groups); }, []));
+        var saved = linksSnapshot(reading.linksTodo(V.units).reduce(function (a, u) { return a.concat(u.groups); }, []));
         saved.forEach(function (s) { s.m.forEach(function (r) { delete r.seg; delete r.lead; }); });
         b.textContent = 'Сравниваю разборки…';
-        await compareReadings(V.games, V.hi, true);
+        await reading.compareReadings(V.games, V.hi, true);
         if (keepBetterLinks(saved)) { decide(V.units, o.state.rpick || {}); applyPicks(R, V.units); }
-        carryMerged(before, R); autoMerge(R, V.saved);
+        carryMerged(before, R); autoMerge(R);
         // the moves of a game in the book may have changed
         var res = syncBook(savedGames(saved.reduce(function (a, s) { return a.concat(s.m); }, [])), true);
         saveSoon();
         toast('Связи диаграмм сверены.' + (res ? ' Книга «' + res.name + '» обновлена.' : ''));
       } catch (e) { toast('Не получилось сверить связи диаграмм: ' + (e && e.message || e), 'warn'); }
       V.textBusy = false;
+      if (V.textAgain) { readBookSoon(); return; } // the coach changed something meanwhile
       await showRelink();
       body.removeAttribute('data-reading');
       var r = cur(); if (r) renderItem();
@@ -463,10 +519,10 @@ export function openScanReview(o) {
     return '<p class="sr-rd"><b>Разборка ' + now + '.</b> ' + (u.coach ? 'Это ваш выбор.' : 'Выбрана сама: она лучше сверяется с диаграммами.') +
       ' Другая разборка — ' + other + '. <button class="btn" data-g="other">Другая разборка</button></p>';
   }
-  // the diagrams of the merged games with these diagrams that are in the book
+  // the diagrams of the merged games with these diagrams (their records in the book)
   function savedGames(list) {
     return scanGroups(R).reduce(function (a, g) {
-      return g.merged && g.members.some(function (x) { return x.status === 'confirmed'; }) && g.members.some(function (x) { return list.indexOf(x) >= 0; }) ? a.concat(g.members) : a;
+      return g.merged && g.members.some(function (x) { return list.indexOf(x) >= 0; }) ? a.concat(g.members) : a;
     }, []);
   }
   function switchReading(r) {
@@ -475,7 +531,7 @@ export function openScanReview(o) {
     o.state.rpick = o.state.rpick || {};
     var want = pickOther(u, o.state.rpick);
     decide(V.units, o.state.rpick); applyPicks(R, V.units);
-    carryMerged(before, R); autoMerge(R, V.saved);
+    carryMerged(before, R); autoMerge(R);
     var was = before.some(function (g) { return g.merged && g.members.indexOf(r) >= 0; }), now = groupOf(scanGroups(R), r.id);
     var res = syncBook(savedGames(mine), true);
     saveSoon(); renderGame(r); renderCounts();
@@ -570,7 +626,7 @@ export function openScanReview(o) {
         if (!V.noText[g.id]) {
           // in a worker (or one link at a time here): the screen stays responsive
           await readLinks(g.members, pages);
-          autoMerge(R, V.saved);
+          autoMerge(R);
           syncBook(savedGames(g.members), true);
           saveSoon();
         }
@@ -608,18 +664,18 @@ export function openScanReview(o) {
     }
     var r = cur(), act = b.getAttribute('data-g'); if (!r || !act) return;
     var g = groupOf(scanGroups(R), r.id), msg;
-    if (act === 'again') { unrefuse(R, r); autoMerge(R, V.saved); syncBook([]); saveSoon(); renderGame(r); return; }
+    if (act === 'again') { unrefuse(R, r); autoMerge(R); syncBook([]); saveSoon(); renderGame(r); return; }
     if (act === 'other') { switchReading(r); return; }
-    if (act === 'merge' && g) { mergeGroup(g); msg = 'Объединено в одну партию.'; }
+    var split = act === 'split' && g ? g.members : null, extra = split || [];
+    if (act === 'merge' && g) { mergeGroup(g); extra = g.members; msg = 'Объединено в одну партию.'; }
+    else if (act === 'accept' && g) { acceptGroup(g); g.members.forEach(keepReference); extra = g.members; msg = 'Партия подтверждена.'; }
     else if (act === 'split' && g) { splitGroup(g); msg = 'Диаграммы останутся отдельными записями.'; }
     else if (act === 'cut') { splitAt(r); msg = 'Отсюда начинается новая запись.'; }
     else if (act === 'join') { if (!joinPrevious(r, previousOf(R, r))) return; msg = 'Присоединено к предыдущей диаграмме.'; }
     else return;
     if (act === 'cut' || act === 'join') readBookSoon();
-    var res = syncBook([]);
-    var now = groupOf(scanGroups(R), r.id);
-    if (now && now.merged && !now.members.some(function (x) { return x.status === 'confirmed'; })) msg += ' Партия появится в книге, когда вы подтвердите хотя бы одну её позицию.';
-    else if (res) msg += ' Книга «' + res.name + '» обновлена.';
+    var res = syncBook(extra, false, split);
+    if (res) msg += ' Книга «' + res.name + '» обновлена.';
     toast(msg);
     saveSoon(); renderGame(r); renderCounts();
   }
@@ -629,21 +685,6 @@ export function openScanReview(o) {
     var k = V.list.indexOf(ri);
     if (k < 0) { V.filter = 'all'; $('#sr-filter', body).value = 'all'; refilter(); k = V.list.indexOf(ri); }
     V.pos = Math.max(0, k); renderItem();
-  }
-  // the book follows the grouping: the diagrams whose game changed since the last update are saved
-  // again (with the ones just confirmed). Returns what addToBook said, or null if nothing was saved.
-  // reading: after a reading, not an answer of the coach: a game of the book it took apart stays
-  // there until the coach answers.
-  function syncBook(extra, reading) {
-    settleMerged(R);
-    var after = scanGroups(R);
-    if (reading) after = after.concat(keptGames(V.synced, after));
-    var ids = changedDiagrams(V.synced, after);
-    V.synced = after;
-    var list = R.filter(function (x) { return extra.indexOf(x) >= 0 || ids.indexOf(x.id) >= 0; });
-    // nothing reached the book yet: there is nothing to update
-    if (!list.length || !list.some(function (x) { return x.status === 'confirmed'; }) && !extra.length) return null;
-    return o.addToBook(list);
   }
   // moves found in the page text; uncertain ones (read approximately) are highlighted
   function renderMoves(r) {
@@ -703,6 +744,7 @@ export function openScanReview(o) {
   async function confirmCur() {
     var r = cur(); if (!r || V.busy) return;
     if (!confirmResult(r, true)) { renderStatus(r); return; }
+    settleMerged(R, [r]); // the game was on the screen too
     var res = syncBook([r]);
     keepReference(r);
     saveSoon();
@@ -712,7 +754,7 @@ export function openScanReview(o) {
   }
   // a confirmed board is kept as a recognition reference on this device (recognition/refs.js)
   function keepReference(r) { if (o.reference) o.reference(r).catch(function () {}); }
-  function skipCur() { var r = cur(); if (!r || V.busy) return; skipResult(r); syncBook([]); saveSoon(); advance(r.id); readBookSoon(); }
+  function skipCur() { var r = cur(); if (!r || V.busy) return; skipResult(r); autoMerge(R); syncBook([]); saveSoon(); advance(r.id); readBookSoon(); }
 
   // ---------- learning the pieces of this book
   async function learnNow(force) {
@@ -789,6 +831,20 @@ export function openScanReview(o) {
 
   renderShell(); refilter();
   if (!V.list.length) { V.filter = 'all'; refilter(); $('#sr-filter', body).value = 'all'; }
+  reading.ui = {
+    progress: function () { var c = cur(), box = $('#sr-game', body); if (box && c && typeof c.tg === 'string' && !groupOf(scanGroups(R), c.id)) renderGame(c); },
+    loose: renderLoose,
+    start: function () { body.setAttribute('data-reading', '1'); }, // the reading is going on (for tests and time measurements)
+    end: async function (res) {
+      if (res.error) toast('Не получилось прочитать партии из текста: ' + res.error, 'warn');
+      else if (res.mended) toast('Ходы исправлены по тексту книги: ' + countLabel(res.mended, 'диаграмма', 'диаграммы', 'диаграмм') + '. Проверьте ходы с «?».');
+      else if (res.games) toast('Партии сами добавлены в книгу «' + res.name + '»: ' + res.games + '.');
+      renderLoose();
+      await showRelink();
+      body.removeAttribute('data-reading');
+      var r = cur(); if (r && $('#sr-main', body)) renderGame(r);
+    }
+  };
   renderItem();
   readBookSoon();
   var sug = scanGroups(R).filter(function (g) { return !g.merged; }).length;
