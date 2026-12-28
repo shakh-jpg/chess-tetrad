@@ -59,6 +59,35 @@ describe('a table in full notation', () => {
   }, 60000);
 });
 
+describe('rows lost before a diagram', () => {
+  /** @param {number} i the diagram after half-move i @param {number} id */
+  const diagram = (i, id) => ({ id: 'd' + id, page: 0, index: id, fen: G[i].fen, side: G[i].fen.split(' ')[1], sideKnown: true, valid: true });
+  // the table with a diagram after half-move `at`, the rows of `lost` left out
+  const withDiagram = (lost, at) => {
+    const parts = table(lost).split(' '), row = Math.floor(at / 2) + 2 + '.', k = parts.indexOf(row, parts.indexOf('лучше.'));
+    return parts.slice(0, k).concat(['ⓓ0'], parts.slice(k)).join(' ');
+  };
+  it.each([[[24, 25], 27], [[36, 37], 39]])('are put back so that the game comes to the diagram (half-moves %j, a diagram after %i), it stays whole', (lost, at) => {
+    const g = read(withDiagram(lost, at), [diagram(at, 0)]);
+    expect(g.length).toBe(1);
+    expect(g[0].lines.length).toBe(1);
+    expect(sans(g[0])).toEqual(LINE);
+    expect(g[0].found).toBe(1);
+    lost.forEach((i) => expect(g[0].doubt.some((d) => d.path.length === i + 1), 'half-move ' + i).toBe(true));
+  }, 60000);
+});
+
+describe('the first rows lost', () => {
+  it('the game after a header still starts from move 1, the lost moves are «?»', () => {
+    const lost = [0, 1], head = 'ⓗ{White=' + encodeURIComponent('Аистов') + '&Black=' + encodeURIComponent('Бобров') + '&No=7} ', g = read(head + table(lost));
+    expect(g.length).toBe(1);
+    expect(g[0].lines[0].fen).toBe(new Chess().fen());
+    const got = sans(g[0]);
+    expect(got.slice(2)).toEqual(LINE.slice(2));
+    [1, 2].forEach((n) => expect(g[0].doubt.some((d) => d.path.length === n)).toBe(true));
+  }, 60000);
+});
+
 describe('the parts of it', () => {
   const start = new Chess().fen();
   /** @param {string} from @param {string} to @param {number} ply */
@@ -69,6 +98,13 @@ describe('the parts of it', () => {
   });
   it('a square an earlier word changed says nothing any more', () => {
     expect(misfit(start, needsOf([word('N', 'g1', 'f3', 0), word('', 'e7', 'e5', 1), word('N', 'f3', 'd4', 2)], 0))).toBe(0);
+  });
+  it('a diagram on the way says what stands on the squares no word before it changed', () => {
+    const d = { diag: { fen: G[1].fen }, ply: -1 };
+    expect(misfit(G[1].fen, needsOf([d], 2))).toBe(0);
+    expect(misfit(start, needsOf([d], 0))).toBeGreaterThan(0);
+    // 1.e3 e5 are words before it: their squares are not asked about
+    expect(misfit(start, needsOf([word('', 'e2', 'e3', 0), word('', 'e7', 'e5', 1), d], 0))).toBe(0);
   });
   it('the shortest way to a diagram, or none', () => {
     const want = G[3].fen.split(' ')[0];

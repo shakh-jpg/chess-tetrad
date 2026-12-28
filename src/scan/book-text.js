@@ -59,6 +59,8 @@ export var P = {
   bareCut: false, signCost: 0.2,
   // a table of moves in full notation: the fewest numbered moves of one
   tableMin: 16,
+  // … and the highest number of its first row after a header for the game to start from move 1
+  lateStart: 3,
   // without bold type a bare «1.» starts a game when this many words read on from it (an example
   // of an opening in the text is shorter); a game no diagram is in needs as many main-line moves read
   exampleMax: 8, looseMin: 10,
@@ -1561,6 +1563,16 @@ export function gameStart(cls, lo, hi) {
       if (v.kind === 'diag' && usable(v)) break;
       if (v.kind !== 'num') continue;
       if (numOf(v) === 1 && !v.dots && v.depth === 0 && startsGame(cls, i)) return { kind: 'start', at: i, from: i, fens: [START_FEN], diag: null };
+      break;
+    }
+  }
+  // the first row or two of the table after a header are lost: the game still starts from move 1, and the
+  // rows are put back (scan/table-line.js)
+  if (!bare && type.contrast && !type.bold && cls[lo].kind === 'head') {
+    for (i = lo; i < hi && !(cls[i].kind === 'diag' && usable(cls[i])); i++) {
+      var w = cls[i];
+      if (w.kind !== 'move' || !w.num || w.depth || !isLong(w.t)) continue;
+      if (w.num <= P.lateStart) return { kind: 'start', at: i, from: i, fens: [START_FEN], diag: null };
       break;
     }
   }

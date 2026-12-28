@@ -114,8 +114,9 @@ export function legal(fen) {
       }
       san = (m.piece === 'p' ? (cap ? m.from[0] : '') : m.piece.toUpperCase() + dis) + (cap ? 'x' : '') + m.to + (m.promotion ? '=' + m.promotion.toUpperCase() : '');
     }
-    var mv = Object.assign({}, m, { san: san });
-    return { san: san, forms: moveForms(mv), from: m.from, to: m.to, promotion: m.promotion };
+    // (the ways a book writes the move are made when a word is compared with it: most moves never are)
+    var forms = /** @type {string[]|null} */ (null);
+    return { san: san, get forms() { return forms || (forms = moveForms(Object.assign({}, m, { san: san }))); }, from: m.from, to: m.to, promotion: m.promotion };
   });
   if (formCache.size > 3000) { formOld = formCache; formCache = new Map(); } // (the older half goes)
   formCache.set(fen, hit);

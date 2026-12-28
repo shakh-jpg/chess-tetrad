@@ -64,6 +64,7 @@ describe('the type of a book from its text', () => {
     const t = { bold: false, long: true, contrast: true, letters: true };
     expect(tidyText('ⓥ 5. Кg1— ⓥ f3 d7 ± d5 ♘ e2—e4', t).replace(/\s+/g, ' ')).toContain('Кg1-f3 d7:d5 e2-e4');
     expect(tidyText('6. 0 —0 Сf8—e7', t)).toContain('0-0 ');
+    expect(tidyText('Кd4 :.f5 g6:. f5', t).replace(/\s+/g, ' ')).toBe('Кd4:f5 g6:f5'); // a speck after the sign of a capture
     expect(tidyText('N 25. 1. e2—e4', t)).toMatch(/№\s+1\. e2/);
     // two moves, a check between them
     expect(tidyText('Лe1—e8+ g7—g6', t)).toMatch(/e8\+? +g7/);
