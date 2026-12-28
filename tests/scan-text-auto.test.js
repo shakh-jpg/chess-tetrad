@@ -115,6 +115,24 @@ describe('page text: the fallback and «Дочитать текст»', () => {
     expect(R.some((r) => 'text' in r)).toBe(false); // the text stays with the images only
   });
 
+  it('«Перечитать текст»: the moves read before give way to the new ones, the coach\'s work stays', async () => {
+    ocrMock.page = async () => ({ words: [], text: '', moves: '1. Kf1 Kf8 2. Ke2 Ke7', marked: 'ⓓ0 1. Kf1 Kf8 2. Ke2 Ke7', layer: false });
+    const old = () => ({ moves: '1. h3', movesList: [{ san: 'h3', sure: true }] });
+    const R = [res('3:0', old()), res('3:1', Object.assign({ status: 'confirmed' }, old())), res('3:2', { noMoves: true })], texts = [];
+    const opts = { ocr: true, onText: (p, t) => texts.push(t) };
+    // «Дочитать текст» keeps the moves a diagram has
+    expect(await readScanPageText(img, 3, R, opts)).toBe(true);
+    expect(R[0].movesList.map((m) => m.san)).toEqual(['h3']);
+    expect(await readScanPageText(img, 3, R, Object.assign({ reread: true }, opts))).toBe(true);
+    expect(R[0].movesList.map((m) => m.san)).toEqual(['Kf1', 'Kf8', 'Ke2', 'Ke7']);
+    expect(R[1]).toMatchObject(Object.assign({ status: 'confirmed', fen: FEN }, old()));
+    expect(R[2].movesList).toBeUndefined();
+    // nothing found this time: the moves read before stay
+    ocrMock.page = async () => ({ words: [], text: '', moves: '', marked: 'ⓓ0', layer: false });
+    expect(await readScanPageText(img, 3, R, Object.assign({ reread: true }, opts))).toBe(true);
+    expect(R[0].movesList.map((m) => m.san)).toEqual(['Kf1', 'Kf8', 'Ke2', 'Ke7']);
+  });
+
   it('«Дочитать текст» without OCR: nothing changes, the failure is reported', async () => {
     ocrMock.page = async () => { throw new Error('ocr files: too slow'); };
     const R = [res('3:0')], fails = [];

@@ -5,7 +5,8 @@
 
 /**
  * @typedef {{ width: number, height: number, gray: Uint8ClampedArray }} PageImage
- * @typedef {{ fingerprint: string, name: string, pages: number, done: number[], results: any[], updated: number }} ScanState
+ * @typedef {{ fingerprint: string, name: string, pages: number, done: number[], results: any[], updated: number, reread?: number[] }} ScanState
+ *   reread: done pages whose text is still to be read again («Перечитать текст»)
  * @typedef {{ page: number, index: number, total: number, found: number, skipped: boolean, text?: boolean }} Progress
  */
 

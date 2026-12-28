@@ -220,6 +220,35 @@ test('several pages: stopped, then closed in the middle, then continued — ever
   expect(errors).toEqual([]);
 });
 
+// an old scan of two pages: poor text, wrong moves «h4»; the first diagram is confirmed
+async function makeOldText(page) {
+  await page.evaluate(() => new Promise((ok) => {
+    const rq = indexedDB.open('shakhmatnaya-tetrad-scan');
+    rq.onsuccess = () => {
+      const s = rq.result.transaction('books', 'readwrite').objectStore('books'), g = s.getAll();
+      g.onsuccess = () => {
+        const job = g.result.find((r) => r.id.startsWith('job:'));
+        job.state.results.forEach((r, i) => { r.moves = '1. h4'; r.movesList = [{ san: 'h4', sure: true }]; r.status = i ? 'new' : 'confirmed'; });
+        g.result.filter((r) => r.id.startsWith('txt:')).forEach((r) => { r.text = 'ⓓ0 old'; s.put(r); });
+        s.put(job); s.transaction.oncomplete = () => { rq.result.close(); ok(); };
+      };
+    };
+  }));
+}
+async function oldText(page) {
+  return page.evaluate(() => new Promise((ok) => {
+    const rq = indexedDB.open('shakhmatnaya-tetrad-scan');
+    rq.onsuccess = () => {
+      const g = rq.result.transaction('books').objectStore('books').getAll();
+      g.onsuccess = () => {
+        const st = g.result.find((r) => r.id.startsWith('job:')).state;
+        rq.result.close();
+        ok({ left: st.reread || [], done: st.done.length, status: st.results.map((r) => r.status), h4: st.results.map((r) => (r.movesList || []).some((m) => m.san === 'h4')), old: g.result.filter((r) => r.id.startsWith('txt:')).map((r) => r.text === 'ⓓ0 old') });
+      };
+    };
+  }));
+}
+
 test.describe('without the service worker', () => {
   // requests go straight to the test (the service worker would answer them from its cache)
   test.use({ serviceWorkers: 'block' });
@@ -251,6 +280,38 @@ test.describe('without the service worker', () => {
     await expect(page.locator('#sc-body .status.good')).toContainText('Готово.');
     await expect(page.locator('#sc-notext')).toHaveCount(0);
     expect(readSome(await movesShown(page))).toBeGreaterThanOrEqual(4);
+    expect(errors.filter((e) => !/Failed to load resource|ERR_FAILED/i.test(e))).toEqual([]);
+  });
+
+  test('«Перечитать текст»: an old scan gets the new text, the confirmed diagram stays; a failure keeps the old text', async ({ page }) => {
+    test.setTimeout(300000);
+    const errors = await openApp(page);
+    const pdf = await syntheticPage(page, 2), name = 'Синтетический старый скан.pdf';
+    await openScan(page, name, pdf);
+    await expect(page.locator('#sc-reread')).toHaveCount(0); // nothing is read yet
+    await page.locator('#sc-go').click();
+    await expect(page.locator('#sc-body .status.good')).toContainText('Готово.', { timeout: 200000 });
+    await page.locator('#sc-body [data-close]').click();
+    await makeOldText(page);
+
+    // the OCR files do not come: the old text stays, the pages are kept for later
+    await page.reload();
+    await page.route('**/ocr/**', (r) => r.abort());
+    await openScan(page, name, pdf);
+    await page.locator('#sc-reread').click();
+    await expect(page.locator('#sc-reread-fail')).toContainText('Прежние фамилии и ходы остались', { timeout: 200000 });
+    await expect(page.locator('#sc-reread-left')).toContainText('осталось 2 страницы');
+    expect(await oldText(page)).toEqual({ left: [0, 1], done: 2, status: ['confirmed', 'new'], h4: [true, true], old: [true, true] });
+    await page.locator('#sc-body [data-close]').click();
+    await page.unroute('**/ocr/**');
+
+    // opened again later: it goes on from there
+    await openScan(page, name, pdf);
+    await page.locator('#sc-reread-go').click();
+    await expect(page.locator('#sc-body .status.good')).toContainText('Текст перечитан: 2 страницы', { timeout: 200000 });
+    await expect(page.locator('#sc-reread-left')).toHaveCount(0);
+    // (the same diagrams, the coach's answer and the moves of the confirmed board as they were)
+    expect(await oldText(page)).toEqual({ left: [], done: 2, status: ['confirmed', 'new'], h4: [true, false], old: [false, false] });
     expect(errors.filter((e) => !/Failed to load resource|ERR_FAILED/i.test(e))).toEqual([]);
   });
 

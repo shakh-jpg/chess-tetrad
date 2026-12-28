@@ -6,6 +6,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Scan: «Перечитать текст» in the scan window. A book scanned earlier gets the players' names and the moves by the newer
+  rules without a new scan: only the text of the pages is read again. Confirmed diagrams, titles and moves the coach
+  changed stay; it can be stopped and goes on later; a page that is not read keeps its old text.
+
 ### Fixed
 - Scan: games no longer fall apart in books that print the main line as a table in full notation. Castling printed with
   a long dash («0—0») is read, with White's move beside it; rows the OCR lost are put back from the rows after them and

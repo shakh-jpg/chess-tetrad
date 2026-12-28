@@ -147,6 +147,8 @@ function pageMoves(out, text, keep) {
  * again: the page's results get their diagram numbers, the text kept with their images and the
  * moves after them, as a scan with text gives them. The coach's work stays: a confirmed board is
  * not changed, moves the coach removed are not put back.
+ * «Перечитать текст» (opts.reread) reads a page again that has its text: the moves read before give
+ * way to the new ones too, except those of a confirmed board.
  * @param img the page at the scan dpi @param {number} page @param {any[]} results the results of
  *   this page (changed in place) @param opts as processScanPage, plus getImages/putImages (scan-store)
  * @returns {Promise<boolean>} the text was read
@@ -166,7 +168,7 @@ export async function readScanPageText(img, page, results, opts) {
       if (im) await opts.putImages(r.id, { view: im.view, board: im.board, text: text });
     }
   }
-  pageMoves(mine, text, function (r) { return r.status === 'confirmed' || r.noMoves || !!(r.moves && r.moves.length); });
+  pageMoves(mine, text, function (r) { return r.status === 'confirmed' || r.noMoves || (!opts.reread && !!(r.moves && r.moves.length)); });
   mine.forEach(function (r) { delete r.text; });
   return true;
 }

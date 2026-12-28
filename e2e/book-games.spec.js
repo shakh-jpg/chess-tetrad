@@ -331,6 +331,26 @@ test('game header: players, place and year reach the saved game, a reference in 
   await expect(page.locator('#items .item .it-title')).toHaveText(['Sokol-Gorn']);
   await expect(page.locator('#items .item .it-meta')).toContainText('стр. 1–2 · 10 ходов');
   await expect(page.locator('.chip[data-f="game"]')).toHaveClass(/on/);
+
+  // the pages read again («Перечитать текст») give another name: the game of the book gets it when
+  // the review is opened, with no answer asked again
+  await page.evaluate(([f, text]) => new Promise((ok) => {
+    const rq = indexedDB.open('shakhmatnaya-tetrad-scan', 1);
+    rq.onsuccess = () => {
+      const t = rq.result.transaction('books', 'readwrite');
+      t.objectStore('books').put({ id: 'txt:' + f + ':0', text });
+      t.oncomplete = () => { rq.result.close(); ok(); };
+    };
+  }), [fp, texts[0].replace('Sokol', 'Lunev')]);
+  await tap(page, '#btn-import');
+  await page.locator('#imp-file').setInputFiles({ name, mimeType: 'application/pdf', buffer: pdf });
+  await page.locator('#imp-scan').click();
+  await page.locator('#sc-review').click();
+  await expect(page.locator('#sr-count')).toContainText('подтверждено: 2');
+  await expect(page.locator('#sr-body[data-reading]')).toHaveCount(0, { timeout: 30000 });
+  await page.locator('.sr-act [data-close]').click();
+  await goSection(page, 'tetrad');
+  await expect(page.locator('#items .item .it-title')).toHaveText(['Lunev-Gorn']);
   expect(errors).toEqual([]);
 });
 
