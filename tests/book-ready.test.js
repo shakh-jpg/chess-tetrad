@@ -70,6 +70,26 @@ describe('after a scan', () => {
   });
 });
 
+describe('other kinds of books', () => {
+  const T1 = '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1', T2 = '7k/6pp/8/8/8/8/6PP/4R1K1 w - - 0 1', T3 = '5k2/8/5K2/8/8/8/8/3R4 w - - 0 1';
+  it('a collection of problems: numbered positions with their solutions do not become games', async () => {
+    const book = { items: [] }, s = scan(book, [diag(0, 0, T1), diag(0, 1, T2), diag(1, 0, T3)],
+      ['ⓜ № 1. ⓓ0 1. Rd8# ⓜ № 2. ⓓ1 1. Re8# ⓡ', 'ⓜ № 3. ⓓ0 1. Ra1 Kg8 2. Ra8+ Kh7 3. Kf7 Kh6 ⓡ']), rd = await s.read();
+    expect(games(book)).toEqual([]);
+    expect(rd.asks()).toBe(0);
+    s.R.forEach((r) => { r.status = 'confirmed'; }); rd.sync(s.R);
+    expect(alone(book)).toHaveLength(3);
+    expect(itemsHTML(book.items, null, '', { groups: false })).not.toContain('lib-part');
+  });
+  it('an endgame book: a study with two positions is a fragment, its own diagram is on the board', async () => {
+    const c = new Chess(T3); ['Rd2', 'Ke8', 'Rd1', 'Kf8'].forEach((m) => c.move(m));
+    const book = { items: [] }, s = scan(book, [diag(0, 0, T3), diag(0, 1, c.fen())], ['ⓓ0 ⓜ 1. Rd2 Ke8 2. Rd1 Kf8 ⓓ1 3. Ra1 Kg8 4. Ra8+ Kh7 ⓡ']); await s.read();
+    const g = games(book); expect(g).toHaveLength(1);
+    expect(g[0]).toMatchObject({ byApp: true, startFen: expect.stringContaining(T3.split(' ')[0]) });
+    expect(opensAtStart(g[0])).toBe(false);
+  });
+});
+
 describe('records of diagrams confirmed one by one before', () => {
   async function early() {
     const book = { items: [] }, s = scan(book, diagrams({ status: 'confirmed' }), []);
