@@ -3,9 +3,18 @@
 // item.keys = [{ fen, page, num, line?, ply?, text? }, ...] (lines: core/key-lines.js). Every reader
 // that knows only startFen/text sees the item's own line. Pure helpers + the bar markup.
 import { esc } from './util.js';
+import { Core } from '../core/index.js';
 import { keyCount, clampKey, lineOf, plyOf, lineSource, storeLineText, keyAt, lineKeys, keyNode, keyRows } from '../core/key-lines.js';
 
 export { keyCount, clampKey, lineOf, plyOf, lineSource, storeLineText, keyAt, lineKeys, keyNode, keyRows };
+
+/**
+ * Does a game of a book open at the start position? A game known from its first move does (its
+ * diagrams stand further on); a fragment opens at its first diagram. @param {any} item
+ */
+export function opensAtStart(item) {
+  return !!item && item.type !== 'puzzle' && !!item.text && String(item.startFen || Core.START).split(' ').slice(0, 2).join(' ') === Core.START.split(' ').slice(0, 2).join(' ');
+}
 
 /** Start position and moves of the line key k is on. @param {any} item @param {number} k @returns {{ fen: string, text: string }} */
 export function keySource(item, k) { return lineSource(item, lineOf(item, k)); }

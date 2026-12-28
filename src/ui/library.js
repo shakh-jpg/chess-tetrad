@@ -40,11 +40,19 @@ export function filterItems(items, filter, q) {
 // opts.noEdit: no "edit moves" button (a coach's set where the solution is hidden)
 // opts.noDelete: no "×" (a coach's set: the student cannot delete the coach's puzzles)
 // opts.now: time for «повторить сегодня»
+// opts.groups: a scanned book with games: «Партии», then «Позиции»
 export function itemsHTML(list, currentId, q, opts) {
   opts = opts || {};
   var noEdit = !!opts.noEdit, noDelete = !!opts.noDelete, now = opts.now || Date.now();
   if (!list.length) return '<p class="empty-note">Ничего не найдено.</p>';
   var searching = !!String(q || '').trim(), lastSec = null;
+  if (opts.groups && !searching) {
+    var one = Object.assign({}, opts, { groups: false });
+    return [['Партии', 'game'], ['Позиции', 'puzzle']].map(function (g) {
+      var part = list.filter(function (it) { return itemType(it) === g[1]; });
+      return part.length ? '<h3 class="lib-part">' + g[0] + ' <span>' + part.length + '</span></h3>' + itemsHTML(part, currentId, q, one) : '';
+    }).join('');
+  }
   return list.map(function (it) {
     var on = currentId === it.id, head = '', id = esc(it.id), type = itemType(it);
     // a game of a scanned book: its pages stand under its name, not as a heading over every game
@@ -54,7 +62,7 @@ export function itemsHTML(list, currentId, q, opts) {
     return head + '<div class="item' + (on ? ' on' : '') + '" data-item="' + id + '">' +
       '<span class="tag ' + type + '">' + (type === 'puzzle' ? 'З' : 'П') + '</span>' +
       '<button class="it-main" data-open="' + id + '"><span class="it-title">' + esc(it.title) + '</span>' +
-      '<span class="it-meta">' + (type === 'puzzle' ? 'Задача · ' + puzzleStatus(it, now) : (pages ? pages + ' · ' : '') + (Array.isArray(it.keys) && it.keys.length > 1 && !(scanned && it.plies) ? 'Позиций из книги: ' + num(it.keys.length) : movesLabel(it.plies)) + (scanned && it.unchecked && !/не проверено/.test(it.title) ? ' · не проверено' : '')) + (it.err ? ' · <b class="warn">ошибка разбора</b>' : '') +
+      '<span class="it-meta">' + (type === 'puzzle' ? 'Задача · ' + puzzleStatus(it, now) : (pages ? pages + ' · ' : '') + (Array.isArray(it.keys) && it.keys.length > 1 && !(scanned && it.plies) ? 'Позиций из книги: ' + num(it.keys.length) : movesLabel(it.plies)) + (scanned && it.unchecked && !/не проверено/.test(it.title) ? it.byApp ? ' · собрана сама, не проверена' : ' · не проверено' : '')) + (it.err ? ' · <b class="warn">ошибка разбора</b>' : '') +
       (it.shared ? ' · <span class="bk-tag">видит тренер</span>' : '') + '</span></button>' +
       (noEdit ? '' : '<button class="icon-btn" data-edit="' + id + '" title="Править текст ходов" aria-label="Править">✎</button>') +
       (noDelete ? '' : '<button class="icon-btn" data-delitem="' + id + '" title="Удалить" aria-label="Удалить «' + esc(it.title) + '»">×</button>') + '</div>';

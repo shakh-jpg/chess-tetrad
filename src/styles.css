@@ -88,6 +88,7 @@ h2, h3 { margin: 0; font-family: var(--f-text); font-weight: 600; text-wrap: bal
 .item.on { background: var(--accent-soft); }
 .it-main { flex: 1; min-width: 0; border: 0; background: transparent; text-align: left; padding: 3px 2px; display: flex; flex-direction: column; }
 .it-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.lib-part { margin: 12px 4px 2px; font: 600 14px var(--f-ui); color: var(--ink); } .lib-part:first-child { margin-top: 2px; } .lib-part span { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .it-meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .it-meta .warn { color: var(--warn); font-weight: 600; } .it-meta .ok { color: var(--good); font-weight: 600; }
 .tag { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 5px; font-size: 12px; font-weight: 600; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); }
