@@ -66,7 +66,17 @@ describe('signs of an 8x8 field', () => {
 
 describe('what happens to the frame', () => {
   it('a position reads well on a field without signs: kept, the coach decides', () => {
-    expect(frameKind({ tint: 0, lines: 0 }, position)).toBe('doubt');
+    expect(frameKind({ tint: 0, lines: 0, clean: 0 }, position)).toBe('doubt');
+  });
+  it('a faded board (no tint left, clean paper with pieces) stays even when it reads badly', () => {
+    const s = boardSigns(cut((x, y) => (x / S | 0) % 3 === 1 && y / S < 5 ? piece(x, y, 255) : 255));
+    expect(s.tint).toBeLessThan(0.3); expect(s.clean).toBeGreaterThan(40);
+    expect(frameKind(s, { valid: false, lowCount: 40, pieces: 9 })).toBe('doubt');
+    expect(frameKind(s, { valid: false, lowCount: 0, pieces: 0 })).toBe('picture'); // an empty frame
+  });
+  it('a weak field: a board when it reads, else the coach decides', () => {
+    expect(frameKind({ tint: 0.45, lines: 0, clean: 10 }, position)).toBe('board');
+    expect(frameKind({ tint: 0.45, lines: 0, clean: 10 }, nothing)).toBe('doubt');
   });
   it('a diagram without kings is a diagram', () => {
     expect(frameKind(boardSigns(cut(boards['grey dark squares'])), { valid: false, lowCount: 0, pieces: 3 })).toBe('board');

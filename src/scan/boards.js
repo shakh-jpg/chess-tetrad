@@ -235,11 +235,30 @@ function tintAt(sum, xs, ys) {
 function borders(a, b) { var out = []; for (var k = 0; k <= 8; k++) out.push(Math.round(a + (FIELD - a - b) * k / 8)); return out; }
 
 /**
+ * How many of the 64 squares are clean paper around the edge: even and nearly as bright as the
+ * brightest ones. A badly faded board has lost its tint but is mostly clean paper; a photograph is not.
+ * @param {ArrayLike<number>[]} at the squares
+ */
+function cleanSquares(at) {
+  var st = at.map(function (g) {
+    var n = 0, s = 0, q = 0;
+    for (var y = 3; y < SIDE - 3; y++) for (var x = 3; x < SIDE - 3; x++) {
+      if (y > 7 && y < SIDE - 8 && x > 7 && x < SIDE - 8) continue;
+      var v = g[y * SIDE + x]; n++; s += v; q += v * v;
+    }
+    return { mean: s / n, sd: Math.sqrt(Math.max(0, q / n - (s / n) * (s / n))) };
+  });
+  var top = st.map(function (x) { return x.mean; }).sort(function (a, b) { return b - a; })[3];
+  return st.filter(function (x) { return x.mean > 0.9 * top && x.sd < 0.12 * top; }).length;
+}
+
+/**
  * Signs of the 8x8 field on the 64 squares cut from a frame.
  * tint: a board 0.5 to 1, a picture about 0 (tintAt; the best place of the field inside the frame);
- * lines: how many of the 14 borders between rows and columns are drawn as a line.
+ * lines: how many of the 14 borders between rows and columns are drawn as a line;
+ * clean: how many squares are clean paper (cleanSquares).
  * @param {{ row: number, col: number, gray: ArrayLike<number> }[]} squares
- * @returns {{ tint: number, lines: number }}
+ * @returns {{ tint: number, lines: number, clean: number }}
  */
 export function boardSigns(squares) {
   var W = FIELD + 1, sum = new Float64Array(W * W), cols = new Float64Array(FIELD), rows = new Float64Array(FIELD), x, y;
@@ -273,5 +292,5 @@ export function boardSigns(squares) {
     }
     return n;
   }
-  return { tint: best.tint, lines: drawn(cols) + drawn(rows) };
+  return { tint: best.tint, lines: drawn(cols) + drawn(rows), clean: cleanSquares(at) };
 }

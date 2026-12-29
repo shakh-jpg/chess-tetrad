@@ -396,21 +396,23 @@ export async function recognizeBoardAuto(g, board, marker, samples) {
 }
 
 // Is the frame a diagram? By the field of 8x8 (boards.js boardSigns) and by how the squares read.
-// Measured on 30 books, 1880-2025: tint of real boards 0.5 to 1, of pictures up to 0.3.
-export var FRAME = { tint: 0.4, sureTint: 0.5, lines: 10, low: 16, pieces: 5 };
+// Measured on some 30 books of 1889-2025: the tint of real boards is 0.45 to 1, of pictures up to
+// 0.3 (0.45 for a photograph of a demonstration board); badly faded boards have 42 clean squares and more, pictures with something read on them 24 at most.
+export var FRAME = { tint: 0.5, weakTint: 0.3, readTint: 0.4, lines: 10, clean: 28, low: 16, pieces: 5 };
 /**
  * What a frame found on the page is: 'board'; 'picture' (a piece of a photograph or a drawing:
  * no field of 8x8 and nothing readable on it); 'doubt' (kept, the coach decides: a badly faded
- * board has no field either, but its pieces read). A missing king never makes a picture: study
- * diagrams have no kings.
- * @param {{ tint: number, lines: number }} signs
+ * board has no field either, but it is clean paper with pieces). A missing king never makes a
+ * picture: study diagrams have no kings.
+ * @param {{ tint: number, lines: number, clean: number }} signs
  * @param {{ lowCount: number, pieces: number, valid: boolean }} rec what was read on it
  * @returns {'board'|'doubt'|'picture'}
  */
 export function frameKind(signs, rec) {
-  if (signs.tint >= FRAME.sureTint || signs.lines >= FRAME.lines) return 'board';
-  if (signs.tint >= FRAME.tint || (rec.lowCount <= FRAME.low && (rec.valid || rec.pieces >= FRAME.pieces))) return 'doubt';
-  return 'picture';
+  var reads = rec.lowCount <= FRAME.low && (rec.valid || rec.pieces >= FRAME.pieces);
+  if (signs.tint >= FRAME.tint || signs.lines >= FRAME.lines) return 'board';
+  if (signs.tint >= FRAME.weakTint) return reads && signs.tint >= FRAME.readTint ? 'board' : 'doubt';
+  return reads || (signs.clean >= FRAME.clean && rec.pieces >= 2) ? 'doubt' : 'picture';
 }
 
 /**
