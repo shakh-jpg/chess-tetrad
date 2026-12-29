@@ -104,6 +104,9 @@ var NOT_NAMES_RE = /^(КОРОЛ|ФЕРЗ|ЛАД|СЛОН|КОН[ЬИЕЯ]|ПЕ�
 // capitals the OCR takes for Latin ones of the same shape («KOPHEB»)
 var ALIKE = { A: 'А', B: 'В', C: 'С', E: 'Е', H: 'Н', K: 'К', M: 'М', O: 'О', P: 'Р', T: 'Т', X: 'Х', Y: 'У' };
 
+// countries written by their first letters: they stay in capitals
+var COUNTRY_RE = /^(СССР|РСФСР|УССР|БССР|США|ФРГ|ГДР|ЧССР|USSR|RSFSR|USA|FRG|GDR|BRD|DDR|UK)$/;
+
 /**
  * A player's name as it is shown: capitals to «Соколов», Latin look-alikes to Cyrillic in a Russian header.
  * '' when a word in capitals of a Russian header is Latin and has no Cyrillic twin (it was misread).
@@ -111,7 +114,7 @@ var ALIKE = { A: 'А', B: 'В', C: 'С', E: 'Е', H: 'Н', K: 'К', M: 'М', O: 
  */
 function nameOf(name, russian) {
   var bad = false, out = name.split(' ').map(function (w) {
-    if (!/^[A-ZА-ЯЁ][A-ZА-ЯЁ'’-]{2,}$/.test(w)) return w;
+    if (!/^[A-ZА-ЯЁ][A-ZА-ЯЁ'’-]{2,}$/.test(w) || COUNTRY_RE.test(w)) return w;
     if (russian && /[A-Z]/.test(w)) { w = w.replace(/[A-Z]/g, function (c) { return /** @type {any} */ (ALIKE)[c] || c; }); if (/[A-Z]/.test(w)) bad = true; }
     return w.split('-').map(function (p) { return p.charAt(0) + p.slice(1).toLowerCase(); }).join('-');
   }).join(' ');

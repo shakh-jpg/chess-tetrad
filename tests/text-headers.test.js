@@ -33,6 +33,10 @@ describe('two names over the columns of moves, no dash', () => {
     none([263, ['Аистов', 60], ['играет', 640]]);
     none([263, ['БЕЛЫЕ', 60], ['ЧЕРНЫЕ', 640]]);
   });
+  it('a country written by its first letters stays in capitals', () => {
+    expect(headerTags(['Аистов — Бобров', 'Матч США — СССР, 1945'])).toMatchObject({ Site: 'Матч США — СССР' });
+    expect(headerTags(['АИСТОВ — БОБРОВ', 'НИЖНЕОЗЁРСК, 1945'])).toMatchObject({ White: 'Аистов', Site: 'Нижнеозёрск' });
+  });
   it('the tags of the lines as before', () => {
     expect(headerTags(['№ 5. Дебют', 'АИСТОВ — БОБРОВ'])).toMatchObject({ No: '5', White: 'Аистов', Black: 'Бобров' });
   });
