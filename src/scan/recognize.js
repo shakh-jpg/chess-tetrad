@@ -397,7 +397,8 @@ export async function recognizeBoardAuto(g, board, marker, samples) {
 
 // Is the frame a diagram? By the field of 8x8 (boards.js boardSigns) and by how the squares read.
 // Measured on some 30 books of 1889-2025: the tint of real boards is 0.45 to 1, of pictures up to
-// 0.3 (0.45 for a photograph of a demonstration board); badly faded boards have 42 clean squares and more, pictures with something read on them 24 at most.
+// 0.3 (0.45 for a photograph of a demonstration board); badly faded boards have 42 clean squares and
+// more, pictures with something read on them 24 at most.
 export var FRAME = { tint: 0.5, weakTint: 0.3, readTint: 0.4, lines: 10, clean: 28, low: 16, pieces: 5 };
 /**
  * What a frame found on the page is: 'board'; 'picture' (a piece of a photograph or a drawing:

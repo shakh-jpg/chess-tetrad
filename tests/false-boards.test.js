@@ -1,8 +1,14 @@
 // Frames that are no chessboards (28.12): the straight edges of a printed photograph or drawing made
 // "diagrams" out of it. Everything here is drawn in the test; no book pages are used.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { boardSigns, findBoards } from '../src/scan/boards.js';
 import { frameKind } from '../src/scan/recognize.js';
+import { isConfident } from '../src/scan/review.js';
+import { setCnnDisabled } from '../src/recognition/cnn.js';
+
+vi.mock('../src/scan/ocr.js', () => ({
+  ocrPage: async () => ({ words: [], text: '', moves: '', marked: '', layer: false }), ocrPageLinks: async () => ({ marked: '' })
+}));
 
 const S = 48, W = S * 8;
 /** the 64 squares of a field drawn by f(x, y) -> 0..255 */
@@ -85,5 +91,29 @@ describe('what happens to the frame', () => {
     const g = { width: 1000, height: 1000, gray: new Uint8ClampedArray(1e6).fill(255) };
     for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) g.gray[(300 + y) * 1000 + 300 + x] = x < 6 || y < 6 || x > W - 7 || y > W - 7 ? 0 : portrait(x, y);
     expect(findBoards(g).length).toBeGreaterThan(0);
+  });
+});
+
+describe('a page with a photograph above a diagram', () => {
+  // the smallest canvas the page needs: pixels copied and scaled without smoothing
+  const canvas = () => { const cv = { width: 1, height: 1, d: null, toDataURL: () => 'data:,' };
+    cv.getContext = () => ({
+      fillRect() {}, putImageData(id) { cv.d = id; }, createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+      drawImage(src, ...a) { const [sx, sy, sw, sh, , , dw, dh] = a.length > 4 ? a : [0, 0, src.width, src.height, ...a];
+        const o = { width: dw, height: dh, data: new Uint8ClampedArray(dw * dh * 4).fill(255) }; if (src.d) for (let y = 0; y < dh; y++) for (let x = 0; x < dw; x++) { const v = src.d.data[((sy + (y * sh / dh | 0)) * src.width + sx + (x * sw / dw | 0)) * 4], k = (y * dw + x) * 4; o.data[k] = o.data[k + 1] = o.data[k + 2] = v; } cv.d = o; },
+      getImageData: () => cv.d
+    }); return cv; };
+  beforeAll(() => { setCnnDisabled(true); vi.stubGlobal('document', { createElement: canvas }); });
+  afterAll(() => { setCnnDisabled(false); vi.unstubAllGlobals(); });
+
+  it('only the diagram becomes a result and keeps its place number on the page', async () => {
+    const { processScanPage } = await import('../src/scan/process.js');
+    const g = { width: 1000, height: 1400, gray: new Uint8ClampedArray(1.4e6).fill(255) };
+    const draw = (x0, y0, f) => { for (let y = 0; y < W + 8; y++) for (let x = 0; x < W + 8; x++) g.gray[(y0 + y) * 1000 + x0 + x] = x < 4 || y < 4 || x >= W + 4 || y >= W + 4 ? 0 : f(x - 4, y - 4); };
+    draw(300, 100, () => 0); draw(300, 800, boards['grey dark squares']);
+    expect(findBoards(g)).toHaveLength(2);
+    const out = await processScanPage(g, 4, { name: 'b.pdf' }, { ocr: true, onText: () => {} });
+    expect(out.map((r) => [r.id, r.index])).toEqual([['4:1', 1]]);
+    expect(isConfident(out[0])).toBe(false); // no kings on it: the coach looks at it
   });
 });
