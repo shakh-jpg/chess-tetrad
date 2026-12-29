@@ -356,7 +356,7 @@ export function mergeScanItems(book, items, remove, opts) {
     if (old.edited) return;
     if (it.type === 'game' && it.keys) {
       if (old.type !== 'game') return; // the coach turned it into something else
-      it = keepGameEdits(old, it);
+      it = keepGameEdits(old, it, !!opts);
       if (!it) return;
     } else if (it.type === 'puzzle' && old.type === 'puzzle') {
       var auto = typeof old.autoText === 'string' ? old.autoText : it.textWas;
@@ -530,15 +530,20 @@ function touched(it) {
 /** Is there progress on it? @param {any} it */
 function solvedOnce(it) { return !!it.solved || !!(it.stat && it.stat.n); }
 
+/** Where the keys stand (lines and half-moves). @param {any} it */
+function layout(it) { return it.startFen + '|' + (it.keys || []).map(function (/** @type {any} */ k) { return k.rid + ':' + placement(k.fen) + ':' + k.line + ':' + k.ply; }).join(','); }
+
 /**
  * The coach's own changes survive a new reading: the title, and moves/comments the coach changed
  * (text differs from what was read, autoText) while the game begins at the same position; the
  * diagrams find their places in his moves (core/key-lines.js keyNode).
- * @param {any} old @param {any} it @returns {any} null: his moves do not fit the new reading, the record stays as it is
+ * always: also when the diagrams stand elsewhere now (updateScanBook); else the moves read now win then.
+ * @param {any} old @param {any} it @param {boolean} [always] @returns {any} null: his moves do not fit the new reading, the record stays as it is
  */
-function keepGameEdits(old, it) {
+function keepGameEdits(old, it, always) {
   it = Object.assign({}, it, { keys: it.keys.map(function (/** @type {any} */ k) { return Object.assign({}, k); }) });
   if (renamed(old)) it.title = old.title;
+  if (!always && layout(old) !== layout(it)) return it;
   if (movesChanged(old)) {
     if (String(old.startFen).split(' ').slice(0, 2).join(' ') !== String(it.startFen).split(' ').slice(0, 2).join(' ')) return null;
     it.text = old.text; it.plies = old.plies;
