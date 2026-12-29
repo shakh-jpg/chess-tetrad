@@ -3,11 +3,16 @@
 // Made-up games and names only.
 import { describe, it, expect } from 'vitest';
 import { createReading } from '../src/ui/scan-review.js';
-import { updateScanBook, sameGame, forgetGame, recallGame, puzzleIdOf, isScanGame } from '../src/scan/to-items.js';
+import { updateScanBook, sameGame, forgetGame, recallGame, puzzleIdOf, isScanGame, spotOf } from '../src/scan/to-items.js';
 import { scanGroups, splitGroup, settleMerged, acceptGroup, mergeGroup } from '../src/scan/games.js';
 import { headerMark } from '../src/scan/page-text.js';
 import { opensAtStart } from '../src/ui/key-positions.js';
 import { itemsHTML } from '../src/ui/library.js';
+import { resolveLink, assignBook } from '../src/topics/model.js';
+import { setFromBook, mergeRemoteSet } from '../src/sync/model.js';
+import { findScanBook } from '../src/books/book-name.js';
+import { Core } from '../src/core/index.js';
+import { lineSource, lineOf, keyNode } from '../src/ui/key-positions.js';
 import { Chess } from '../src/core/chess.js';
 
 const SANS = ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O', 'Be7', 'Re1', 'b5', 'Bb3', 'd6', 'c3', 'O-O'];
@@ -21,7 +26,7 @@ const diagrams = (extra) => [diag(0, 0, fenAt(4), extra), diag(1, 0, fenAt(8), e
 // what ui/app.js gives the reading, over a book in memory
 function scan(book, results, texts) {
   const state = { fingerprint: 'fp', results, done: texts.map((_, i) => i) };
-  const inBook = (id) => book.items.some((x) => x.id === id);
+  const inBook = (id) => book.items.some((x) => spotOf(x) === id);
   const o = { state, texts, save() {}, inBook, savedAlone: (r) => inBook(puzzleIdOf(r)), pageText: async (p) => o.texts[p] ?? null, pageLayer: async () => false,
     addToBook: (list, opts) => Object.assign(updateScanBook(book, Object.assign({ touched: list, all: results, source: 'Книга', fp: 'fp' }, opts)), { name: 'Книга' }) };
   return { o, R: results, open: () => createReading(o), async read() { const rd = createReading(o); await rd.read(); expect(rd.V.end.error).toBe(''); return rd; } };
@@ -205,12 +210,12 @@ describe('no doubles', () => {
     expect(games(book).map((x) => x.id)).toEqual(['scan-game-1-0']);
     games(book)[0].title = 'Моя партия';
     await scan(book, diagrams(), TEXTS).read();
-    expect(games(book).map((x) => [x.id, x.title])).toEqual([['scan-game-0-0', 'Моя партия']]);
+    expect(games(book).map((x) => [x.id, spotOf(x), x.title])).toEqual([['scan-game-1-0', 'scan-game-0-0', 'Моя партия']]); // the id stays
     const other = { items: [] };
     await scan(other, [], [LOOSE]).read();
     const c = new Chess(); ['d4', 'd5', 'c4', 'e6'].forEach((m) => c.move(m));
     await scan(other, [diag(0, 0, c.fen())], [LOOSE.replace('3. Nc3', 'ⓓ0 3. Nc3')]).read();
-    expect(games(other).map((x) => x.id)).toEqual(['scan-game-0-0']);
+    expect(games(other).map((x) => [x.id, spotOf(x)])).toEqual([['scan-text-0-1', 'scan-game-0-0']]);
   });
   it('another game found above on the page does not take the name of the game below', async () => {
     const book = { items: [] }; await scan(book, [], [LOOSE]).read();
@@ -228,6 +233,79 @@ describe('no doubles', () => {
     expect(sameGame(it0, w({ autoText: 'd4 d5 c4 e6' }))).toBe(false);
     expect(sameGame(it0, w({ srcPage: 40 }))).toBe(false);
     expect(sameGame(w({ fp: 'a' }), w({ fp: 'b' }))).toBe(false);
+  });
+});
+
+describe('what refers to a record keeps it: the id of a record never changes', () => {
+  // the book as an old scan left it, then used by the coach; then a new scan where every place moved:
+  // one diagram more on each page, the game begins a diagram earlier, one more game above the other
+  const ABOVE = 'ⓜ № 1. 1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Be2 e5 7. Nb3 Be7 8. O-O O-O ⓡ ';
+  async function used() {
+    const book = { id: 'b1', name: 'Книга', scanFp: 'fp', items: [] };
+    const s = scan(book, [diag(1, 0, fenAt(8)), diag(1, 1, fenAt(14))], [HEAD + ' 1. e4 e5 2. Nf3 Nc6 3. Bb5 a6', TEXTS[1], LOOSE]);
+    s.R[1].status = 'confirmed'; s.open().sync([s.R[1]]); // a position of its own
+    await s.read();
+    book.items.forEach((x, i) => { x.stat = { n: i + 2, ok: i + 1 }; x.solved = true; });
+    return book;
+  }
+  const again = (book) => scan(book, [diag(0, 0, fenAt(4)), diag(1, 0, fenAt(6)), diag(1, 1, fenAt(8)), diag(1, 2, fenAt(14))],
+    [TEXTS[0], '3... a6 ⓓ0 4. Ba4 Nf6 ⓓ1 5. O-O Be7 6. Re1 b5 7. Bb3 d6 ⓓ2 8. c3 O-O 9. h3 Na5 1-0', ABOVE + LOOSE]).read();
+
+  it('progress, solved marks and the links of «Темы» stay after a new scan with other places', async () => {
+    const book = await used(), was = book.items.map((x) => [x.id, x.stat, x.solved, x.type]);
+    expect(was).toHaveLength(3);
+    const topic = { id: 't1', links: book.items.map((x) => ({ k: 'item', b: 'b1', i: x.id })) };
+    const moves = topic.links.map((l) => sansFrom(resolveLink(l, [book]).item));
+    await again(book); await again(book);
+    was.forEach(([id, stat, solved, type]) => expect(book.items.find((x) => x.id === id)).toMatchObject({ stat, solved, type }));
+    expect(new Set(book.items.map((x) => x.id)).size).toBe(book.items.length);
+    expect(book.items).toHaveLength(4); // only the new game above came
+    // every link leads to the same game or position as before
+    topic.links.forEach((l, i) => { const r = resolveLink(l, [book]); expect(r.missing).toBe(false); expect(sansFrom(r.item).slice(0, 8)).toEqual(moves[i].slice(0, 8)); });
+    expect(assignBook(topic, [book]).items).toHaveLength(3);
+  });
+  it('a set assigned before is a copy with ids of its own: the student keeps it and its progress', async () => {
+    const book = await used(), set = setFromBook(book, book.items, {});
+    const rows = set.rows.map((r, i) => Object.assign({ id: 'cloud-' + i }, r)), text = JSON.stringify(rows);
+    expect(text).not.toMatch(/scan-(game|text)-|scan-\d/); // nothing in the cloud refers to a record of the book
+    const got = { id: 's1', title: 'Книга', set_items: rows }, prog = [{ item_id: 'cloud-0', n: 3, ok: 2, box: 2, last_at: '2026-12-01T00:00:00Z' }];
+    const student = mergeRemoteSet(null, got, prog, 1).book, stat = student.items[0].stat;
+    await again(book);
+    expect(JSON.stringify(rows)).toBe(text);
+    const next = mergeRemoteSet(student, got, prog, 2).book;
+    expect(next.items.map((x) => x.id)).toEqual(student.items.map((x) => x.id));
+    expect(next.items[0].stat).toEqual(stat);
+    // a scan never writes into the copy of a set, also with the same name
+    expect(findScanBook([Object.assign({}, next, { name: 'Книга' })], 'fp', 'Книга', 'Книга')).toBeFalsy();
+  });
+  function sansFrom(x) { return Core.mainLine(Core.parseMovetext(x.startFen, x.text || '').root).map((n) => n.san); }
+});
+
+describe('a game whose moves broke off is seen as not whole', () => {
+  it('the label in the list, the diagram not reached on a line of its own, «?» on the moves nothing confirms', async () => {
+    const book = { items: [] };
+    await scan(book, diagrams(), [TEXTS[0], '4. Ba4 Nf6 ⓓ0 %%% %%% %%% %%% %%% %%% ⓓ1 8. c3 O-O 9. h3 Na5 1-0']).read();
+    const g = games(book)[0];
+    expect(g).toMatchObject({ byApp: true, unchecked: true, broken: 1 });
+    expect(itemsHTML([g], null, '', {})).toContain('не хватает ходов');
+    // the last diagram is on a line of its own, not joined to the moves before it
+    const k = g.keys.length - 1, src = lineSource(g, lineOf(g, k));
+    expect(src.fen.split(' ')[0]).toBe(fenAt(14).split(' ')[0]);
+    expect(keyNode(Core.parseMovetext(src.fen, src.text).root, g, k).fen.split(' ')[0]).toBe(fenAt(14).split(' ')[0]);
+    expect(g.note).toContain('Не хватает ходов: до диаграмм 3 они не прочитаны');
+    // moves read before the break, after the last diagram that confirms anything
+    const b2 = { items: [] };
+    await scan(b2, diagrams(), [TEXTS[0], '4. Ba4 Nf6 ⓓ0 5. O-O Be7 6. Re1 %%% %%% %%% %%% %%% ⓓ1 8. c3 O-O 9. h3 Na5 1-0']).read();
+    const own = games(b2)[0]; expect(own.broken).toBe(1);
+    const read = Core.mainLine(Core.parseMovetext(own.startFen, own.text).root).map((n) => n.san), sure = 8; // confirmed by the second diagram
+    expect(read.length).toBeGreaterThan(sure);
+    const marked = own.doubt.filter((d) => d.line === -1).map((d) => d.path.length);
+    for (let k = sure + 1; k <= read.length; k++) expect(marked).toContain(k);
+  });
+  it('a whole game has no such label', async () => {
+    const book = { items: [] }; await scan(book, diagrams(), TEXTS).read();
+    expect(games(book)[0].broken).toBeUndefined();
+    expect(itemsHTML(games(book), null, '', {})).not.toContain('не хватает ходов');
   });
 });
 

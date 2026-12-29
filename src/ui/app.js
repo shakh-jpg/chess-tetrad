@@ -27,7 +27,7 @@ import { processScanPage, readScanPageText, onScanResults, setScanResultsHandler
 import { openScanReview, createReading } from './scan-review.js';
 import { saveJob, getImages, getPageText, getPageLayer, getLinksText, putLinksText } from '../scan/scan-store.js';
 import { openScanSource, fileFingerprint } from '../scan/source.js';
-import { scanBookName, updateScanBook, puzzleIdOf, firstFilter, isScanGame, forgetGame, recallGame } from '../scan/to-items.js';
+import { scanBookName, updateScanBook, puzzleIdOf, firstFilter, isScanGame, forgetGame, recallGame, spotOf } from '../scan/to-items.js';
 import { keyCount, keyPage, keyLabel, keyBarHTML, clampKey, lineOf, lineSource, storeLineText, keyAt, lineKeys, keyNode, opensAtStart } from './key-positions.js';
 import { pathNode } from '../core/key-lines.js';
 import { BOOK_NAME_MAX, cleanTitle, isAppBookName, legacyScanBookName, findScanBook } from '../books/book-name.js';
@@ -662,7 +662,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
   }
   function bookReady(state, file, m) {
     var run = newScanRun(state, file), rd = run.reading, line = document.createElement('p');
-    line.className = 'status sc-book'; line.id = 'sc-book'; line.setAttribute('role', 'status');
+    line.className = 'sc-book'; line.id = 'sc-book'; line.setAttribute('role', 'status');
     line.textContent = 'Собираю партии книги…';
     var act = $('.modal-act', m.el); if (act) act.parentNode.insertBefore(line, act);
     rd.ui = {
@@ -674,7 +674,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
         var text = res.error ? 'Партии не собраны: ' + res.error + '. Нажмите «Проверить найденное».'
           : n ? 'В книге «' + b.name + '» ' + countLabel(n, 'партия', 'партии', 'партий') + '.' + more : asks ? 'Сами партии не собрались.' + more : '';
         if (!line.isConnected) { if (text && (res.games || res.error)) toast(text, res.error ? 'warn' : '', open); return; }
-        line.hidden = !text; line.className = 'status sc-book ' + (res.error ? 'warn' : 'good'); line.textContent = text;
+        line.hidden = !text; line.className = 'sc-book ' + (res.error ? 'is-bad' : 'is-ok'); line.textContent = text;
         if (open) { var bt = document.createElement('button'); bt.type = 'button'; bt.className = 'btn'; bt.id = 'sc-open'; bt.textContent = open.label; bt.addEventListener('click', open.run); line.append(' ', bt); }
       }
     };
@@ -712,7 +712,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
       return { id: uid('b'), name: free, scanFp: fp, created: Date.now(), items: [] };
     }
     /** @param {string} id */
-    function inBook(id) { var b = found(); return !!b && b.items.some(function (it) { return it.id === id; }); }
+    function inBook(id) { var b = found(); return !!b && b.items.some(function (it) { return spotOf(it) === id; }); }
     return {
       state: state, profile: prof, book: found, inBook: inBook,
       save: function (st) { return saveJob(st); },

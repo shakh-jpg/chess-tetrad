@@ -13,9 +13,10 @@
 // put together by the app has item.byApp until the coach confirms it. What the coach did wins:
 // a name or moves he changed stay, a record he deleted (book.gone) does not come back, and the
 // separate records of diagrams (a student may have progress on them) stay next to the game.
-import { scanGroups, groupOf, pagesLabel, reachedByText, MIN_PLIES } from './games.js';
+import { scanGroups, groupOf, pagesLabel, reachedByText, allMet, printedGame, MIN_PLIES } from './games.js';
 import { gameLines } from './game-moves.js';
 import { toMovetext } from './moves.js';
+import { Core } from '../core/index.js';
 import { niceBookName } from '../books/book-name.js';
 
 /**
@@ -244,12 +245,47 @@ export function gameItemFromText(g, source, fp) {
 }
 
 /**
+ * A game with diagrams its moves did not reach: it.broken says how many, and the moves that lead to
+ * such a break (after the last diagram they met) get «?»: no position of the book confirms them.
+ * @param {any} it
+ */
+function markBroken(it) {
+  /** @type {number[]} */ var own = [];
+  it.keys.forEach(function (/** @type {any} */ k, /** @type {number} */ i) { if (k.line === i && k.ply === 0) own.push(i); });
+  if (!own.length) return;
+  it.broken = own.length;
+  it.note = 'Не хватает ходов: до диаграмм ' + own.map(function (i) { return i + 1; }).join(', ') + ' они не прочитаны. ' + it.note;
+  /** @type {Object<string, boolean>} */ var have = {};
+  it.doubt.forEach(function (/** @type {any} */ d) { have[d.line + ' ' + d.path.join(' ')] = true; });
+  [-1].concat(own.slice(0, -1)).forEach(function (line) { // (the last line ends with the game, not with a break)
+    var root = Core.parseMovetext(line < 0 ? it.startFen : it.keys[line].fen, (line < 0 ? it.text : it.keys[line].text) || '').root, from = root, deep = -1;
+    it.keys.forEach(function (/** @type {any} */ k) {
+      if (k.line !== line || k.offMain || k.ply <= deep) return;
+      for (var n = root, i = 0; n && i < k.ply; i++) n = n.kids[0];
+      if (n) { from = n; deep = k.ply; }
+    });
+    /** @param {any} n @param {string[]} path */
+    function walk(n, path) {
+      n.kids.forEach(function (/** @type {any} */ x) {
+        var p = path.concat(x.san), id = line + ' ' + p.join(' ');
+        if (!have[id]) { have[id] = true; it.doubt.push({ line: line, path: p }); }
+        walk(x, p);
+      });
+    }
+    /** @type {string[]} */ var at = []; for (var n = from; n && n.parent; n = n.parent) at.unshift(n.san);
+    walk(from, at);
+  });
+}
+
+/**
  * The game item of a merged group; one the app merged by itself is marked until the coach confirms it.
  * @param {{ id: string, members: any[], text?: any, byApp?: boolean }} g @param {string} source @param {string} [fp]
  */
 export function gameItem(g, source, fp) {
   /** @type {any} */ var it = g.text ? gameItemFromText({ id: g.id, members: g.members, text: g.text }, source, fp) : gameItemFrom({ id: g.id, members: g.members }, source, fp);
-  if (g.byApp) { it.byApp = it.unchecked = true; it.note = 'Собрана сама, не проверена. ' + it.note.replace(/^Распознано автоматически, не всё проверено\. /, ''); }
+  if (g.byApp) { it.byApp = it.unchecked = true; it.note = 'Собрана сама, не проверена. ' + it.note.replace(/^Распознано автоматически, не всё проверено\. /, '');
+  }
+  if (it.unchecked && (g.byApp || printedGame(/** @type {any} */ (g))) && !allMet(/** @type {any} */ (g))) markBroken(it);
   return it;
 }
 
@@ -312,7 +348,9 @@ export function mergeScanItems(book, items, remove, opts) {
         if (o.auto && book.gone.some(function (x) { return sameGame(x, it); })) return;
         recallGame(book, it);
       }
-      it = Object.assign({}, it); delete it.textWas; book.items.push(it); added++; if (it.type === 'game') games++; return;
+      it = Object.assign({}, it); delete it.textWas;
+      if (opts) freeId(book, it);
+      book.items.push(it); added++; if (it.type === 'game') games++; return;
     }
     var old = book.items[i];
     if (old.edited) return;
@@ -330,12 +368,13 @@ export function mergeScanItems(book, items, remove, opts) {
       if (renamed(old)) it = Object.assign({}, it, { title: old.title });
     }
     it = Object.assign({}, it); delete it.textWas;
-    var next = book.items[i] = Object.assign({}, old, it, { stat: old.stat, solved: old.solved });
+    var next = book.items[i] = Object.assign({}, old, it, { id: old.id, stat: old.stat, solved: old.solved });
     if (!it.byApp) delete next.byApp;
+    if (!it.broken) delete next.broken;
     updated++;
   });
   (remove || []).forEach(function (id) {
-    var i = book.items.findIndex(function (x) { return x.id === id; }), x = book.items[i];
+    var i = book.items.findIndex(function (x) { return spotOf(x) === id; }), x = book.items[i];
     if (!x || x.edited || solvedOnce(x) || (touched(x) && (o.auto || x.type === 'puzzle'))) return;
     book.items.splice(i, 1); removed++;
   });
@@ -365,7 +404,7 @@ export function updateScanBook(book, o) {
   });
   var items = o.addLoose ? up.items.concat(loose) : up.items;
   var res = mergeScanItems(book, items, up.remove, { auto: o.auto, now: now, diagrams: o.all, hold: hold });
-  return Object.assign(res, { items: items.filter(function (it) { return book.items.some(function (x) { return x.id === it.id; }); }) });
+  return Object.assign(res, { items: items.filter(function (it) { return book.items.some(function (x) { return spotOf(x) === it.id; }); }) });
 }
 
 /** @param {{ page: number, text: any }} x @param {any[]} all */
@@ -376,7 +415,20 @@ function readyLoose(x, all) {
 
 // ---------- the same game or position in the book under another id
 // A new scan or a new reading may find one diagram more on the page or begin a game a diagram
-// earlier: the ids (page and number) move, the records must not double.
+// earlier: the place (page and number) moves, the records must not double. The id of a record never
+// changes once it is in the book: «Темы», the last opened record and the repetition queue refer to it.
+// A game found at another place keeps the place in it.spot.
+
+/** Where the present reading finds this record (the id a new record would get). @param {any} it @returns {string} */
+export function spotOf(it) { return it.spot || it.id; }
+/** A new record whose id another record has already gets a free one. @param {{ items: any[] }} book @param {any} it */
+function freeId(book, it) {
+  var spot = it.id;
+  for (var k = 2; book.items.some(function (x) { return x.id === it.id; }); k++) it.id = spot + '-' + k;
+  if (it.id !== spot) it.spot = spot;
+}
+/** @param {any} x @param {string} spot */
+function setSpot(x, spot) { if (x.id === spot) delete x.spot; else x.spot = spot; }
 
 /** @param {string} fen */
 function placement(fen) { return String(fen || '').split(' ')[0]; }
@@ -407,8 +459,8 @@ export function sameGame(a, b) {
 }
 
 /**
- * The record of the book every item stands for (undefined: none). A game record found under another
- * id gets the item's id. @param {{ items: any[] }} book @param {any[]} items
+ * The record of the book every item stands for (undefined: none). A game record found at another
+ * place gets the item's place, its id stays. @param {{ items: any[] }} book @param {any[]} items
  * @param {Object<string, boolean>} now @param {any[]} diagrams
  */
 function sameRecords(book, items, now, diagrams) {
@@ -417,10 +469,10 @@ function sameRecords(book, items, now, diagrams) {
   /** @param {number} n @param {any} x */
   function take(n, x) { out[n] = x; taken.push(x); }
   /** @param {string} id */
-  function byId(id) { return book.items.find(function (x) { return x.id === id; }); }
+  function at(id) { return book.items.find(function (x) { return spotOf(x) === id; }); }
   /** @type {Object<string, boolean>} */ var mine = {};
   items.forEach(function (it, n) {
-    var x = byId(it.id);
+    var x = at(it.id);
     if (it.type === 'game') { mine[it.id] = true; if (x && (!isScanGame(x) || sameGame(x, it))) take(n, x); return; }
     // a position: the number on the page may have moved
     if (!x || placement(x.startFen) !== placement(it.startFen)) {
@@ -435,16 +487,16 @@ function sameRecords(book, items, now, diagrams) {
   // a record of another game of this reading is not looked at, unless that game is in the items too
   items.forEach(function (it, n) {
     if (it.type !== 'game' || out[n]) return;
-    var x = book.items.find(function (y) { return isScanGame(y) && taken.indexOf(y) < 0 && (!now[y.id] || mine[y.id]) && sameGame(y, it); });
+    var x = book.items.find(function (y) { return isScanGame(y) && taken.indexOf(y) < 0 && (!now[spotOf(y)] || mine[spotOf(y)]) && sameGame(y, it); });
     if (x) take(n, x);
   });
   items.forEach(function (it, n) {
     if (it.type !== 'game') return;
-    var x = byId(it.id);
+    var x = at(it.id);
     if (!out[n] && x && taken.indexOf(x) < 0 && !touched(x)) { take(n, x); return; } // the same place read quite differently
-    // its id is on a record of another game (which gets a new id below, or was changed by the coach)
-    if (x && x !== out[n]) { var id = it.id + '-old'; while (byId(id)) id += '-old'; x.id = id; }
-    if (out[n]) out[n].id = it.id;
+    // a record of another game stands at this place (it gets its new place below, or was changed by the coach)
+    if (x && x !== out[n]) { var id = it.id + '-old'; while (at(id)) id += '-old'; setSpot(x, id); }
+    if (out[n]) setSpot(out[n], it.id);
   });
   return out;
 }

@@ -62,7 +62,7 @@ export function itemsHTML(list, currentId, q, opts) {
     return head + '<div class="item' + (on ? ' on' : '') + '" data-item="' + id + '">' +
       '<span class="tag ' + type + '">' + (type === 'puzzle' ? 'З' : 'П') + '</span>' +
       '<button class="it-main" data-open="' + id + '"><span class="it-title">' + esc(it.title) + '</span>' +
-      '<span class="it-meta">' + (type === 'puzzle' ? 'Задача · ' + puzzleStatus(it, now) : (pages ? pages + ' · ' : '') + (Array.isArray(it.keys) && it.keys.length > 1 && !(scanned && it.plies) ? 'Позиций из книги: ' + num(it.keys.length) : movesLabel(it.plies)) + (scanned && it.unchecked && !/не проверено/.test(it.title) ? it.byApp ? ' · собрана сама, не проверена' : ' · не проверено' : '')) + (it.err ? ' · <b class="warn">ошибка разбора</b>' : '') +
+      '<span class="it-meta">' + (type === 'puzzle' ? 'Задача · ' + puzzleStatus(it, now) : (pages ? pages + ' · ' : '') + (Array.isArray(it.keys) && it.keys.length > 1 && !(scanned && it.plies) ? 'Позиций из книги: ' + num(it.keys.length) : movesLabel(it.plies)) + (scanned && it.unchecked && !/не проверено/.test(it.title) ? it.byApp ? ' · собрана сама, не проверена' : ' · не проверено' : '') + (it.broken ? ' · <b class="warn">не хватает ходов</b>' : '')) + (it.err ? ' · <b class="warn">ошибка разбора</b>' : '') +
       (it.shared ? ' · <span class="bk-tag">видит тренер</span>' : '') + '</span></button>' +
       (noEdit ? '' : '<button class="icon-btn" data-edit="' + id + '" title="Править текст ходов" aria-label="Править">✎</button>') +
       (noDelete ? '' : '<button class="icon-btn" data-delitem="' + id + '" title="Удалить" aria-label="Удалить «' + esc(it.title) + '»">×</button>') + '</div>';

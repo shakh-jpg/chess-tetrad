@@ -246,7 +246,9 @@ input.mono { letter-spacing: .04em; }
 .row2 { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 10px; }
 .row2.sc-range { grid-template-columns: repeat(2, minmax(0, 160px)); }
 .status { padding: 8px 10px; border-radius: 6px; font-size: 13px; background: var(--panel2); margin: 0; }
-.status:empty { display: none; }
+.status:empty, .sc-book[hidden] { display: none; }
+.sc-book { padding: 8px 10px; border-radius: 6px; font-size: 13px; background: var(--panel2); margin: 0; }
+.sc-book.is-ok { background: var(--good-soft); color: var(--good); } .sc-book.is-bad { background: var(--warn-soft); color: var(--warn); }
 .status.good { background: var(--good-soft); color: var(--good); } .status.bad { background: var(--bad-soft); color: var(--bad); } .status.warn { background: var(--warn-soft); color: var(--warn); }
 .drop { display: flex; flex-direction: column; gap: 6px; align-items: center; text-align: center; padding: 28px 16px; border: 2px dashed var(--line); border-radius: 10px; cursor: pointer; }
 .drop span { color: var(--muted); font-size: 13px; max-width: 46ch; }
