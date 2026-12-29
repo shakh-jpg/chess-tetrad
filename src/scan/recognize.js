@@ -6,6 +6,7 @@ import { mapToFen } from '../board/position.js';
 import { Chess } from '../core/chess.js';
 import { cnnClassify } from '../recognition/cnn.js';
 import { grayOf, warpGray, squaresOfWarp } from './photo-board.js';
+import { boardSigns } from './boards.js';
 import { squareFromProbs, blendWithSamples, confFromMargin, unit, detectFlip, squareName, LOW_MARGIN } from './cnn-post.js';
 
 /** Copies a rectangle of grayscale pixels to a canvas (the recognizer works on canvases). */
@@ -386,11 +387,30 @@ function timing(t0, cnn) {
  * @param samples {old: learned samples or null, nn: corrected squares or null} of this book
  */
 export async function recognizeBoardAuto(g, board, marker, samples) {
-  var t0 = now(), s = samples || {}, out;
-  var rs = await recognizeSquaresCnn(boardSquares(g, board.inner), s.nn || null, false);
+  var t0 = now(), s = samples || {}, out, squares = boardSquares(g, board.inner);
+  var rs = await recognizeSquaresCnn(squares, s.nn || null, false);
   out = rs ? boardResult(rs.squares, marker, true) : recognizeBoard(g, board, marker, s.old && s.old.length ? s.old : null);
+  out.frame = frameKind(boardSigns(squares), out);
   timing(t0, !!rs);
   return out;
+}
+
+// Is the frame a diagram? By the field of 8x8 (boards.js boardSigns) and by how the squares read.
+// Measured on 30 books, 1880-2025: tint of real boards 0.5 to 1, of pictures up to 0.3.
+export var FRAME = { tint: 0.4, sureTint: 0.5, lines: 10, low: 16, pieces: 5 };
+/**
+ * What a frame found on the page is: 'board'; 'picture' (a piece of a photograph or a drawing:
+ * no field of 8x8 and nothing readable on it); 'doubt' (kept, the coach decides: a badly faded
+ * board has no field either, but its pieces read). A missing king never makes a picture: study
+ * diagrams have no kings.
+ * @param {{ tint: number, lines: number }} signs
+ * @param {{ lowCount: number, pieces: number, valid: boolean }} rec what was read on it
+ * @returns {'board'|'doubt'|'picture'}
+ */
+export function frameKind(signs, rec) {
+  if (signs.tint >= FRAME.sureTint || signs.lines >= FRAME.lines) return 'board';
+  if (signs.tint >= FRAME.tint || (rec.lowCount <= FRAME.low && (rec.valid || rec.pieces >= FRAME.pieces))) return 'doubt';
+  return 'picture';
 }
 
 /**

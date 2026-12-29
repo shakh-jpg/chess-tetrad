@@ -192,3 +192,86 @@ export function readMarker(g, b) {
   for (var y = best.y + m; y < best.y + best.h - m; y++) for (var x = best.x + m; x < best.x + best.w - m; x++) { tot++; if (dark(g, x, y)) ink++; }
   return { side: 'w', task: tot > 0 && ink / tot > 0.06, box: { x: best.x, y: best.y, w: best.w, h: best.h } };
 }
+
+// ---------- is the frame a chessboard at all? ----------
+// The straight edges of a printed photograph (dark clothes, a dark background) make a frame too.
+// A board shows its 8x8 field in one of two ways: the dark squares are darker than their
+// neighbours, or lines are drawn between the squares. A picture has neither.
+var SIDE = 48, FIELD = SIDE * 8; // side of a cut square (scan/recognize.js boardSquares), of the field
+// The frame can be larger than the field (the caption or the next board got in): the field is
+// looked for up to an eighth of the frame inside every side.
+var STEP = 8, INSET = 48;
+
+/**
+ * Tint of the field between the borders xs, ys (9 each): of the 112 pairs of neighbouring squares,
+ * the share where the dark square is darker less the share where it is lighter; and the same
+ * weighted by the difference, to compare places of the field. Without the sign: old books also
+ * print a board turned by a quarter, with a dark corner at a8.
+ * The brightness is taken from the outer ring of a square, where pieces rarely reach.
+ * @param {Float64Array} sum integral image of the field @param {number[]} xs @param {number[]} ys
+ */
+function tintAt(sum, xs, ys) {
+  var W = FIELD + 1, mean = new Float64Array(64), up = 0, down = 0, signed = 0, all = 0, r, c;
+  /** @param {number} x0 @param {number} y0 @param {number} x1 @param {number} y1 */
+  function box(x0, y0, x1, y1) { return sum[y1 * W + x1] - sum[y0 * W + x1] - sum[y1 * W + x0] + sum[y0 * W + x0]; }
+  for (r = 0; r < 8; r++) for (c = 0; c < 8; c++) {
+    var x0 = xs[c] + 3, x1 = xs[c + 1] - 3, y0 = ys[r] + 3, y1 = ys[r + 1] - 3;
+    mean[r * 8 + c] = (box(x0, y0, x1, y1) - box(x0 + 5, y0 + 5, x1 - 5, y1 - 5)) / ((x1 - x0) * (y1 - y0) - (x1 - x0 - 10) * (y1 - y0 - 10));
+  }
+  /** @param {number} i @param {number} j */
+  function pair(i, j) {
+    var d = mean[i] - mean[j]; if (((i >> 3) + i) % 2) d = -d;
+    if (d > 4) up++; else if (d < -4) down++;
+    signed += d; all += Math.abs(d);
+  }
+  for (r = 0; r < 8; r++) for (c = 0; c < 8; c++) {
+    if (c < 7) pair(r * 8 + c, r * 8 + c + 1);
+    if (r < 7) pair(r * 8 + c, r * 8 + c + 8);
+  }
+  return { tint: Math.abs(up - down) / 112, weight: Math.abs(signed) / (all + 2 * 112) };
+}
+
+/** Borders of the 8 squares between two insets. @param {number} a @param {number} b */
+function borders(a, b) { var out = []; for (var k = 0; k <= 8; k++) out.push(Math.round(a + (FIELD - a - b) * k / 8)); return out; }
+
+/**
+ * Signs of the 8x8 field on the 64 squares cut from a frame.
+ * tint: a board 0.5 to 1, a picture about 0 (tintAt; the best place of the field inside the frame);
+ * lines: how many of the 14 borders between rows and columns are drawn as a line.
+ * @param {{ row: number, col: number, gray: ArrayLike<number> }[]} squares
+ * @returns {{ tint: number, lines: number }}
+ */
+export function boardSigns(squares) {
+  var W = FIELD + 1, sum = new Float64Array(W * W), cols = new Float64Array(FIELD), rows = new Float64Array(FIELD), x, y;
+  /** @type {ArrayLike<number>[]} */ var at = [];
+  squares.forEach(function (s) { at[s.row * 8 + s.col] = s.gray; });
+  for (y = 0; y < FIELD; y++) {
+    var run = 0;
+    for (x = 0; x < FIELD; x++) {
+      var v = at[((y / SIDE) | 0) * 8 + ((x / SIDE) | 0)][(y % SIDE) * SIDE + x % SIDE];
+      run += v; cols[x] += v; rows[y] += v;
+      sum[(y + 1) * W + x + 1] = sum[y * W + x + 1] + run;
+    }
+  }
+  var best = tintAt(sum, borders(0, 0), borders(0, 0));
+  // most frames fit their field; the search is for the others
+  if (best.tint < 0.7) {
+    var bx = borders(0, 0), by = bx;
+    for (var turn = 0; turn < 4; turn++) for (var a = 0; a <= INSET; a += STEP) for (var b = 0; b <= INSET; b += STEP) {
+      var q = borders(a, b), t = turn % 2 ? tintAt(sum, q, by) : tintAt(sum, bx, q);
+      if (t.weight > best.weight) { best = t; if (turn % 2) bx = q; else by = q; }
+    }
+  }
+  /** @param {Float64Array} p mean brightness along one direction */
+  function drawn(p) {
+    var n = 0;
+    for (var k = 1; k < 8; k++) {
+      var m = k * SIDE, lo = Infinity, before = 0, after = 0, i;
+      for (i = -4; i <= 4; i++) lo = Math.min(lo, p[m + i]);
+      for (i = 7; i < 12; i++) { before += p[m - i]; after += p[m + i]; }
+      if ((Math.min(before, after) / 5 - lo) / FIELD > 25) n++;
+    }
+    return n;
+  }
+  return { tint: best.tint, lines: drawn(cols) + drawn(rows) };
+}
