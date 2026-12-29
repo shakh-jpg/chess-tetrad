@@ -47,6 +47,13 @@ import { tagsOf, tagsLabel, gameName, looseTitle, looseIdOf } from '../scan/to-i
 var ACCEPT = '<button class="btn primary" data-g="accept">Партия верна</button>';
 var FILTERS = [['todo', 'Не проверенные'], ['bad', 'С ошибками'], ['done', 'Подтверждённые'], ['skipped', 'Пропущенные'], ['games', 'Партии'], ['all', 'Все']];
 
+// what scan/text-games.js changes when it puts the printed moves on a confirmed diagram
+var MOVES_OF = ['fen', 'side', 'moves', 'movesList', 'movesDoubt', 'movesWas', 'movesSeen'];
+/** @param {any} r */
+function movesOf(r) { /** @type {any} */ var out = {}; MOVES_OF.forEach(function (k) { if (k in r) out[k] = r[k]; }); return out; }
+/** @param {any} r @param {any} m */
+function putMoves(r, m) { MOVES_OF.forEach(function (k) { if (k in m) r[k] = m[k]; else delete r[k]; }); }
+
 /**
  * The reading of the games of a scan and its book: the screen below uses it, and at the end of a scan
  * it runs without the screen (ui/app.js), so the games are in the book with no click. One at a time.
@@ -101,7 +108,18 @@ export function createReading(o) {
         progress: function (i, n) { V.textProgress = [i, n]; show('progress'); }
       });
       check();
+      // without the review screen nobody would see that the moves of a confirmed diagram changed: they
+      // wait on the diagram (r.mend) and go in when it opens
+      var was = R.filter(function (r) { return r.status === 'confirmed'; }).map(function (r) { return [r, movesOf(r)]; });
       mended = applyTextGames(R, res.games, have);
+      if (!V.screen) {
+        was.forEach(function (x) { if (mended.indexOf(x[0]) >= 0) { x[0].mend = movesOf(x[0]); putMoves(x[0], x[1]); } });
+        mended = [];
+      } else R.forEach(function (r) {
+        var m = r.mend; delete r.mend;
+        // (only while the text still says so)
+        if (m && r.status === 'confirmed' && !r.noMoves && mended.indexOf(r) < 0 && res.games.some(function (g) { return g.members.length === 1 && g.members[0] === r.id && g.lines[0].text === m.moves; })) { putMoves(r, m); mended.push(r); }
+      });
       V.games = res.games; V.hi = hi; V.loose = looseGames(res.games); show('loose');
       await compareReadings(res.games, hi);
       check();
@@ -831,6 +849,7 @@ export function openScanReview(o) {
 
   renderShell(); refilter();
   if (!V.list.length) { V.filter = 'all'; refilter(); $('#sr-filter', body).value = 'all'; }
+  V.screen = true;
   reading.ui = {
     progress: function () { var c = cur(), box = $('#sr-game', body); if (box && c && typeof c.tg === 'string' && !groupOf(scanGroups(R), c.id)) renderGame(c); },
     loose: renderLoose,

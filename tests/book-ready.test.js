@@ -190,6 +190,20 @@ describe('the coach is stronger', () => {
   });
 });
 
+describe('a confirmed diagram whose moves are not the printed ones', () => {
+  it('is not changed behind the coach\'s back at the end of a scan, only when the review is open', async () => {
+    const FEN = '8/5pk1/6p1/3r4/8/1P6/P4PK1/3R4 w - - 0 1', list = [{ san: 'Rxd5', sure: true }];
+    const book = { items: [] }, s = scan(book, [diag(0, 0, FEN, { status: 'confirmed', sideKnown: false, moves: '1. Rxd5', movesList: list })], ['ⓓ0 ⓜ 1...♖c5 2.♖d7 ♖c2 3.a4 ♖a2 4.♔g3']);
+    s.open().sync(s.R);
+    const was = JSON.stringify(book.items), rd = await s.read();
+    expect(s.R[0]).toMatchObject({ fen: FEN, moves: '1. Rxd5', movesList: list });
+    expect(JSON.stringify(book.items)).toBe(was);
+    rd.V.screen = true; await rd.read();
+    expect(rd.V.end.mended).toBe(1);
+    expect(s.R[0].moves).toContain('Rc5');
+  });
+});
+
 describe('no doubles', () => {
   it('a new scan with one diagram more on the page: the game and the positions keep one record each', async () => {
     const book = { items: [] }, first = scan(book, [diag(0, 0, fenAt(4)), diag(1, 0, fenAt(14))], [TEXTS[0], TEXTS[1].replace('ⓓ0 ', '').replace('ⓓ1', 'ⓓ0')]);
