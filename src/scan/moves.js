@@ -365,6 +365,15 @@ export function movey(t) {
   return /\d\.|[a-hа-яё!][1-8зб]|^[0OО][-–—−][0OО]|^[^\wА-Яа-яё]{1,2}$|^\d[1-8][!?+#]*[,;.]?$/.test(t);
 }
 
+// a square as the first pass misreads it: «f» read as «1», «i», «{» or «!», other files as digits, the
+// digit 1 as «l», 5 as «b» («12—14» and «i2—i4» for «f2—f4», «62—53» for «b2—b3», «gl» for «g1», «ab» for «a5»)
+var SQ1 = '(?:[a-hаесбв][1-8lI!|зЗбbd]|[0-9li!{][1-8l]|1[il{!]\\d?)';
+var MISREAD_LONG = new RegExp('^[^\\wА-Яа-яЁё]?(?:[A-Za-zА-Яа-я®&$][A-Za-zА-Яа-я1]{0,2})??' + SQ1 + '[—–−:-]+' + SQ1 + '[+#!?.,;:)—–-]*$');
+var MISREAD_SHORT = /^(?:Kp|Кр|[KКCСNBRQФЛ®]|J[lI1])[:x]?[a-h]?[a-h][lI|][+#!?.,;:)]*$/;
+var MISREAD_CASTLE = /^(?=.*[0OО])[08OО][—–−-]+[08OО](?:[—–−-]+[08OО])?[+#!?.,;:)]*$/;
+/** Is the word a move whose squares the first pass misread? @param {string} t */
+export function misreadMove(t) { return MISREAD_LONG.test(t) || MISREAD_SHORT.test(t) || MISREAD_CASTLE.test(t); }
+
 /**
  * Stretches of a page with moves, for a second OCR pass (English, moves alphabet only): words in
  * reading order are split into lines, and each line into runs of move-like words (a stray word
@@ -373,16 +382,17 @@ export function movey(t) {
  * after a number or a move is one too.
  * @param {{ text: string, x0: number, y0: number, x1: number, y1: number }[]} words
  * @param {boolean} [clean]
+ * @param {boolean} [misread] moves whose squares the first pass misread count too (misreadMove)
  * @returns {{ x0: number, y0: number, x1: number, y1: number, n: number, numbered?: boolean }[]}
  */
-export function moveSpans(words, clean) {
+export function moveSpans(words, clean, misread) {
   var spans = [], cur = null, gap = 0, prev = null;
   // one word is enough when it is a numbered move («16...♗f5?»)
   function close() { if (cur && (cur.n >= 2 || cur.numbered)) spans.push(cur); cur = null; gap = 0; }
   words.forEach(function (w, i) {
     if (!prev || newLine(prev, w)) close();
     prev = w;
-    if (movey(w.text) || (clean && cur && !gap && /^[a-h][a-h][+#!?]*[.,;:)\]]*$/.test(w.text))) {
+    if (movey(w.text) || (misread && misreadMove(w.text)) || (clean && cur && !gap && /^[a-h][a-h][+#!?]*[.,;:)\]]*$/.test(w.text))) {
       if (!cur) cur = { x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1, n: 0, a: i, b: i };
       cur.x0 = Math.min(cur.x0, w.x0); cur.y0 = Math.min(cur.y0, w.y0); cur.x1 = Math.max(cur.x1, w.x1); cur.y1 = Math.max(cur.y1, w.y1);
       cur.n++; cur.b = i; gap = 0;
@@ -421,7 +431,7 @@ function isResultLike(t) { return /^(1-0|0-1|1:0|0:1|½-½|1\/2-1\/2)[.,;]?$/.te
  * @returns {{ x0: number, y0: number, x1: number, y1: number, n: number, numbered?: boolean }[]}
  */
 export function wideSpans(words) {
-  var spans = /** @type {any[]} */ (moveSpans(words)), ru = 0, la = 0;
+  var spans = /** @type {any[]} */ (moveSpans(words, false, true)), ru = 0, la = 0;
   words.forEach(function (w) { if (/^[А-Яа-яЁё]{4,}/.test(w.text)) ru++; else if (/^[A-Za-z]{4,}/.test(w.text)) la++; });
   var cyr = ru > la * 2, owner = words.map(function () { return -1; });
   spans.forEach(function (s, k) { for (var i = s.a; i <= s.b; i++) owner[i] = k; });
