@@ -13,7 +13,7 @@ import { isLong, longForm } from './book-type.js';
 export var T = {
   beam: 24, inStep: 8, skipRow: 2, skipLoose: 0.3, skipHole: 2, readLoose: 0.3, numberOff: 1.5, ins: 1, miss: 3, restart: 4,
   // the longest run of lost plies put back; positions kept per ply of it, ways kept, words looked at after it
-  gap: 6, wide: 32, ways: 12, ahead: 60, tries: 5, fresh: 2, hopeless: 24, ambig: 0.75,
+  gap: 6, wide: 48, ways: 12, ahead: 60, tries: 5, fresh: 2, hopeless: 24, ambig: 0.75,
   // what a piece costs that does not stand as on the next diagram
   diag: 0.5, fit: 0.5,
   // rows are looked for only by readings that are at most this much dearer than one that needs none

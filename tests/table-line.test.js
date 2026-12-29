@@ -77,6 +77,36 @@ describe('rows lost before a diagram', () => {
   }, 60000);
 });
 
+describe('where the doubt after a lost move ends', () => {
+  /** The half-moves (from 0) with «?». @param {any} g */
+  const doubts = (g) => g.doubt.filter((d) => d.line === 0).map((d) => d.path.length - 1).sort((a, b) => a - b);
+  it('the words after it are legal after no other move there: only the move put back is «?»', () => {
+    const g = read(table([33]))[0]; // 17...Qd7: 18...Qh3 can be played after no other move
+    expect(sans(g)).toEqual(LINE);
+    expect(doubts(g)).toEqual([33]);
+  }, 60000);
+  it('another move would do as well: every move after it stays «?»', () => {
+    const g = read(table([28]))[0]; // 15.a3: White has other quiet moves
+    expect(doubts(g)).toEqual(LINE.map((_, i) => i).slice(28));
+  }, 60000);
+  it('the printed numbers run ahead of the moves read: a row is missing without a sign of it, the moves are «?»', () => {
+    const g = read(table([36, 37]))[0]; // row 19 lost: the rows after it can be played without it
+    expect(sans(g).length).toBeGreaterThan(38);
+    sans(g).forEach((_, i) => { if (i >= 36) expect(doubts(g), 'half-move ' + i).toContain(i); });
+  }, 60000);
+});
+
+describe('the first row lost, the second one legal as a first move', () => {
+  it('no move of the game is taken for a sure one before the numbers are in step', () => {
+    // 1.Nf3 Nf6 lost, «2. g3 d5» can be played from the start
+    const c = new Chess(), rows = [], line = 'Nf3 Nf6 g3 d5 Bg2 c6 d3 Bf5 O-O e6 Nbd2 Be7 b3 O-O Bb2 a5 a3 h6 e4 dxe4 dxe4 Bh7 Qe2 Na6 e5 Nd5 Ne4 Qc7 c4 Nb6 Rfd1 Rfd8 Nd6 Nc5 Nd4 Bxd6 exd6 Rxd6'.split(' ');
+    line.forEach((san, i) => { const m = c.move(san); if (!m) throw new Error('illegal ' + san); rows.push((i % 2 ? '' : i / 2 + 1 + '. ') + long(m) + (i === 11 ? ' Слабее 6... d4 7. ed ed 8. Кe4 Сc7 9. Сa3 Фd8 и у белых лучше.' : '')); });
+    const g = read('ⓗ{White=' + encodeURIComponent('Аистов') + '&Black=' + encodeURIComponent('Бобров') + '&No=8} ⓥ ' + rows.slice(2).join(' '))[0];
+    expect(g.lines[0].fen).toBe(new Chess().fen());
+    expect(g.doubt.some((d) => d.path.length === 1)).toBe(true);
+  }, 60000);
+});
+
 describe('the first rows lost', () => {
   it('the game after a header still starts from move 1, the lost moves are «?»', () => {
     const lost = [0, 1], head = 'ⓗ{White=' + encodeURIComponent('Аистов') + '&Black=' + encodeURIComponent('Бобров') + '&No=7} ', g = read(head + table(lost));
