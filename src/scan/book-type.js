@@ -101,6 +101,8 @@ export function tidyText(text, type) {
     .replace(/([a-h][1-8][+#!?]*)[×Х](?=[\s.,;)ⓜⓥ]|$)/g, '$1');
   if (type.letters) s = s.replace(/[♔♕♖♗♘]+\s*[—–−-]*\s*(?=(?:Кр|Kp|[КФЛСK])[a-h1-8:]|0-0)/g, '');
   if (!type.long) return s;
+  // a speck after the sign of a capture («Кd4 :.f5»)
+  s = s.replace(/([a-h][1-8]\s*[:×])\s*[.,']\s*(?=[a-h][1-8])/g, '$1');
   if (type.letters) s = s.replace(new RegExp('[♔♕♖♗♘]+\\s*[—–−-]*\\s*(?=' + SQ + '\\s*' + SEP + ')', 'g'), '')
     .replace(new RegExp('(' + SQ + '\\s*' + SEP + '{1,3}\\s*)([ⓜⓥ]\\s*)?[♔♕♖♗♘]+\\s*(?=' + SQ + ')', 'g'), '$1$2');
   // a dash printed between the two moves of a pair, or before a move («— Кg8—f6», «—e7—e5»)

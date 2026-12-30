@@ -1,7 +1,7 @@
 // The stretches for the second OCR pass (wideSpans) and their type (letterStroke, boldSpans).
 // Everything here is made up: no text or picture of a real book.
 import { describe, it, expect } from 'vitest';
-import { moveSpans, wideSpans, garbled, letterStroke, strokeWidth, boldSpans, tidyFigurines } from '../src/scan/moves.js';
+import { moveSpans, wideSpans, misreadMove, garbled, letterStroke, strokeWidth, boldSpans, tidyFigurines } from '../src/scan/moves.js';
 
 /** Words of lines: ['1.e4', ['Ehel', 44]] -> boxes, 100 px apart, a line every 50 px. */
 function page(lines) {
@@ -37,6 +37,11 @@ describe('wideSpans', () => {
   it('an English page: short words are prose there', () => {
     const ws = page([['White', 'stands', 'better', 'after'], ['because', 'bishop', 'covers', 'square'], ['8.e4', 'd5', 'was', 'good']]);
     expect(wideSpans(ws).map(box)).toEqual(moveSpans(ws).map(box));
+  });
+  it('makes a stretch of a full move both squares of which are misread («12—14» for f2—f4)', () => {
+    expect(wideSpans(page([...RU, ['5.', '12—14']])).map(box)).toEqual([[0, 180, 150, 180]]);
+    ['Jlel—gl', 'Kgl—i3', 'i2—i4', '62—53', '8—0'].forEach((t) => expect(misreadMove(t), t).toBe(true));
+    ['слон', 'из-за', '1953—1954', '3—4', '9:1', 'Ла—б', 'well-known'].forEach((t) => expect(misreadMove(t), t).toBe(false));
   });
   it('garbled: long words and dashes never', () => {
     expect(garbled({ text: 'борьбе', conf: 20 }, true)).toBe(false);

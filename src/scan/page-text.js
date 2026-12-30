@@ -104,6 +104,9 @@ var NOT_NAMES_RE = /^(КОРОЛ|ФЕРЗ|ЛАД|СЛОН|КОН[ЬИЕЯ]|ПЕ�
 // capitals the OCR takes for Latin ones of the same shape («KOPHEB»)
 var ALIKE = { A: 'А', B: 'В', C: 'С', E: 'Е', H: 'Н', K: 'К', M: 'М', O: 'О', P: 'Р', T: 'Т', X: 'Х', Y: 'У' };
 
+// countries written by their first letters: they stay in capitals
+var COUNTRY_RE = /^(СССР|РСФСР|УССР|БССР|США|ФРГ|ГДР|ЧССР|USSR|RSFSR|USA|FRG|GDR|BRD|DDR|UK)$/;
+
 /**
  * A player's name as it is shown: capitals to «Соколов», Latin look-alikes to Cyrillic in a Russian header.
  * '' when a word in capitals of a Russian header is Latin and has no Cyrillic twin (it was misread).
@@ -111,7 +114,7 @@ var ALIKE = { A: 'А', B: 'В', C: 'С', E: 'Е', H: 'Н', K: 'К', M: 'М', O: 
  */
 function nameOf(name, russian) {
   var bad = false, out = name.split(' ').map(function (w) {
-    if (!/^[A-ZА-ЯЁ][A-ZА-ЯЁ'’-]{2,}$/.test(w)) return w;
+    if (!/^[A-ZА-ЯЁ][A-ZА-ЯЁ'’-]{2,}$/.test(w) || COUNTRY_RE.test(w)) return w;
     if (russian && /[A-Z]/.test(w)) { w = w.replace(/[A-Z]/g, function (c) { return /** @type {any} */ (ALIKE)[c] || c; }); if (/[A-Z]/.test(w)) bad = true; }
     return w.split('-').map(function (p) { return p.charAt(0) + p.slice(1).toLowerCase(); }).join('-');
   }).join(' ');
@@ -165,6 +168,23 @@ export function headerTags(lines) {
 export function headerMark(tags) {
   var keys = Object.keys(tags || {}).filter(function (k) { return tags[k]; });
   return HEAD + (keys.length ? '{' + keys.map(function (k) { return k + '=' + encodeURIComponent(tags[k]); }).join('&') + '}' : '');
+}
+
+// a title with a game's number, the sign «№» misread or not («№ 70», «Partie 7. …», «Ne 70»)
+var TITLE_RE = /^(?:(?:Партия|Partie|Game|Spiel|Party)\s*(?:№\s*)?|№\s*|[NМM][eе°о]\s*)(\d{1,3})(?=[.,)\s]|$)[.,)]?\s*/;
+var ALONE_RE = new RegExp('^(?:[A-ZА-ЯЁ][.]\\s*){0,2}' + NAME + '(?:\\s+' + NAME + ')?$');
+/**
+ * The two names of a line that holds nothing else, far apart («Соколов.      Горный.»), or null.
+ * @param {Word[]} ws the words of the line
+ */
+function twoNames(ws) {
+  if (ws.length < 2 || ws.length > 6) return null;
+  var at = 0, wide = 0, next = 0;
+  for (var i = 1; i < ws.length; i++) { var gap = ws[i].x0 - ws[i - 1].x1; if (gap > wide) { next = wide; wide = gap; at = i; } else next = Math.max(next, gap); }
+  var h = quantile(ws.map(function (w) { return w.y1 - w.y0; }), 0.5);
+  if (wide < 2 * h || wide < 3 * next) return null;
+  var names = [ws.slice(0, at), ws.slice(at)].map(function (part) { return part.map(function (w) { return w.text; }).join(' ').replace(/[.,:;]+$/, ''); });
+  return names.every(function (n) { return ALONE_RE.test(n) && /[A-Za-zА-Яа-яЁё]{3}/.test(n) && !heading(n); }) ? names : null;
 }
 
 /** @param {number[]} xs @param {number} q */
@@ -234,16 +254,27 @@ export function structureMarks(words, opts) {
     var a = lines[i], b = lines[i + 1], pv = i > 0 && lines[i - 1].col === a.col ? lines[i - 1] : null, g = geo[a.col];
     return !!b && b.col === a.col && (numbered(a.text) || MISREAD_RE.test(a.text)) && NAMES_RE.test(b.text) && !heading(b.text) && headish(i + 1) && (!pv || (g.pitch > 0 && a.y0 - pv.y0 > 1.45 * g.pitch));
   }
+  // «Партия 5» over two names set apart, each over its column of moves («Соколов.      Горный.»): no dash between them
+  /** @type {Object<number, boolean>} */ var paired = {};
+  lines.forEach(function (ln, k) {
+    // (the title may stand over the whole page, the names at the top of its first column)
+    var b = lines[k + 1], n = TITLE_RE.exec(ln.text), near = !!b && b.y0 > ln.y0 && b.y0 - ln.y0 < 3 * (ln.y1 - ln.y0);
+    var names = n && b && (b.col === ln.col || near) && headish(k) && headish(k + 1) ? twoNames(b.ws) : null;
+    if (!n || !b || !names) return;
+    paired[k] = true;
+    b.text = names.join(' — ');
+    if (!numbered(ln.text)) ln.text = 'Партия ' + n[1] + '. ' + ln.text.slice(n[0].length);
+  });
   for (var i = 0; i < lines.length; i++) {
-    if (!headish(i) || !(setApart(i) || titled(i))) continue;
+    if (!headish(i) || !(setApart(i) || titled(i) || paired[i])) continue;
     // the block: the next short lines of the same column, close below, set apart too (centred or short)
     var block = [i];
     for (var j = i + 1; j < lines.length && block.length < 5; j++) {
       var a = lines[j - 1], c = lines[j], g = geo[c.col];
-      if (c.col !== a.col || !headish(j, true) || (g.pitch > 0 && c.y0 - a.y0 > 1.6 * g.pitch)) break;
+      if ((c.col !== a.col && !(j === i + 1 && paired[i])) || !headish(j, true) || (g.pitch > 0 && c.y0 - a.y0 > (j === i + 1 && paired[i] ? 2.4 : 1.6) * g.pitch)) break;
       // centred (a little space on both sides; a paragraph line touches the right margin)
       var w = Math.max(1, g.r - g.l);
-      if (!(c.x0 - g.l > 0.03 * w && g.r - c.x1 > 0.03 * w) && !(j === i + 1 && titled(i))) break;
+      if (!(c.x0 - g.l > 0.03 * w && g.r - c.x1 > 0.03 * w) && !(j === i + 1 && (titled(i) || paired[i]))) break;
       block.push(j);
     }
     var texts = block.map(function (k) { return lines[k].text; });
@@ -259,6 +290,8 @@ export function structureMarks(words, opts) {
     if (nm && !(/[A-Za-zА-Яа-яЁё]{3}/.test(tags.White || (lead ? 'xxx' : '')) && /[A-Za-zА-Яа-яЁё]{3}/.test(tags.Black || ''))) { if (!lead) continue; nm = 0; used = 1; tags = headerTags(texts.slice(0, 1)); }
     if (!lead && !nm) continue;
     block = block.slice(0, used);
+    // (a title over the whole page: the mark goes to the column of the names)
+    if (block.length > 1 && lines[block[0]].col !== lines[block[1]].col) block.shift();
     var bx = block.reduce(function (acc, k) { var l = lines[k]; return { x0: Math.min(acc.x0, l.x0), y0: Math.min(acc.y0, l.y0), x1: Math.max(acc.x1, l.x1), y1: Math.max(acc.y1, l.y1) }; }, { x0: 1e9, y0: 1e9, x1: 0, y1: 0 });
     out.push(Object.assign(bx, { text: headerMark(tags) }));
     i = block[block.length - 1];

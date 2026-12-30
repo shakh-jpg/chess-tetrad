@@ -57,8 +57,14 @@ export var P = {
   varBeam: 6, varFar: 1.4, varProbe: 2, varHit: 3, varPasses: 4, varFroms: 4, varPlace: 1.5, varGuess: 1, varFixes: 3, msPerGame: 8000, debug: false,
   // a bare «1.» (no header) cuts a game also in a book with game headers
   bareCut: false, signCost: 0.2,
+  // the words after a doubtful move that leave no other move there: the fewest of them, how many moves
+  // in a row may be any legal one, how many positions are followed,
+  // from how many moves before it
+  onlyReads: 4, onlyFree: 2, onlyMany: 150, onlyBack: 8,
   // a table of moves in full notation: the fewest numbered moves of one
   tableMin: 16,
+  // … and the highest number of its first row after a header for the game to start from move 1
+  lateStart: 3,
   // without bold type a bare «1.» starts a game when this many words read on from it (an example
   // of an opening in the text is shorter); a game no diagram is in needs as many main-line moves read
   exampleMax: 8, looseMin: 10,
@@ -1486,7 +1492,7 @@ export function readBookGames(pages, diagrams, opts) {
 
 // The version of the reading rules: raise it when a release changes them, or the review of a scan
 // saved earlier goes on showing the readings made by the old rules (no version: before 2026-12-24).
-export var READING = 4;
+export var READING = 5;
 
 /**
  * The stream and its game segments, each with a key of everything its reading depends on (the
@@ -1564,6 +1570,16 @@ export function gameStart(cls, lo, hi) {
       break;
     }
   }
+  // the first row or two of the table after a header are lost: the game still starts from move 1, and the
+  // rows are put back (scan/table-line.js)
+  if (!bare && type.contrast && !type.bold && cls[lo].kind === 'head') {
+    for (i = lo; i < hi && !(cls[i].kind === 'diag' && usable(cls[i])); i++) {
+      var w = cls[i];
+      if (w.kind !== 'move' || !w.num || w.depth || !isLong(w.t)) continue;
+      if (w.num <= P.lateStart) return { kind: 'start', at: i, from: i, fens: [START_FEN], diag: null };
+      break;
+    }
+  }
   if (!diags.length) return null;
   var at = diags[0], d = /** @type {Diagram} */ (cls[at].diag);
   return { kind: 'diagram', at: at, from: at + 1, fens: sidesAt(cls, at).map(function (s) { return withSide(d.fen, s); }), diag: d };
@@ -1615,6 +1631,97 @@ function readLine(cls, from, hi, fens, num, opts) {
   var worth = function (r) { var breaks = count(r, broken), got = count(r, read); return got - Math.max(0, rows - got) - count(r, made) - 8 * breaks + 5 * (r.hits.length - breaks); };
   // (a table reading that lost its way misses the diagrams after it and reads few words)
   return table.misses.length <= main.misses.length && count(table, read) >= count(main, read) - 2 && worth(table) > worth(main) + 1 ? table : main;
+}
+
+/** The main moves of a line, the start of the line first. @param {TNode} root @returns {any[]} */
+function mainLine(root) {
+  /** @type {any[]} */ var line = [];
+  for (var at = root; at; at = /** @type {any} */ (at.kids.find(function (k) { return k.main; }))) line.push(at);
+  return line;
+}
+
+/**
+ * The printed numbers of the main moves run ahead of the moves read, or fall behind them, and stay so: a
+ * row was lost (or a comment's moves taken in) without a sign of it, and the first move after the last one
+ * in step is doubtful. One number off alone is a misread number, unless moves put back made up for it. A
+ * move a diagram confirms stays.
+ * @param {TNode} root @param {Tok[]} cls
+ */
+function outOfStep(root, cls) {
+  var line = mainLine(root), /** @type {{ i: number, off: number }[]} */ seen = root.fen === START_FEN ? [{ i: 0, off: 0 }] : [];
+  line.forEach(function (n, i) {
+    var c = i && n.ti >= 0 ? cls[n.ti] : null;
+    if (!c || !c.num) return;
+    var f = line[i - 1].fen.split(' ');
+    if (!!c.dots === (f[1] === 'b')) seen.push({ i: i, off: c.num - +f[5] });
+  });
+  for (var k = 1; k + 1 < seen.length; k++) {
+    if (seen[k].off === seen[k - 1].off) continue;
+    if (seen[k + 1].off !== seen[k].off && !line.slice(seen[k].i + 1, seen[k + 1].i).some(function (n) { return n.ti < 0; })) { seen.splice(k--, 1); continue; }
+    var n = line[seen[k - 1].i + 1];
+    if (!n.ver) { n.sure = false; n.why = 'num'; }
+  }
+}
+
+/**
+ * The text itself as a checkpoint of the main line. From a doubtful move on, every position the text allows
+ * is followed: any legal move for one put back or taken from a word of the wrong type, every move a word may
+ * mean, look-alike letters and digits included, for one read. Where the words to the end leave one position
+ * only, it is known again and the doubt does not go on (`only` true); elsewhere the moves after the doubtful
+ * one stay «?» (`only` false) up to a diagram that confirms them. The doubtful move itself keeps its «?».
+ * @param {TNode} root @param {Tok[]} cls
+ */
+function onlyWay(root, cls) {
+  var line = mainLine(root);
+  /** @param {string} fen */
+  var pos = function (fen) { return fen.split(' ').slice(0, 2).join(' '); };
+  /** @param {any} n */
+  var spreads = function (n) { return !n.sure && ['ins', 'sub', 'amb', 'odd', 'num'].indexOf(n.why) >= 0; };
+  for (var i = 1; i < line.length; i++) {
+    if (!spreads(line[i]) || line[i].ver) continue;
+    // the positions after each move, each with the ones it comes from; from a few moves before the
+    // doubtful one (or a diagram there): a letter misread right before it counts too
+    var first = i;
+    while (first > 1 && first > i - P.onlyBack && !line[first - 1].ver) first--;
+    var may = new Map([[pos(line[first - 1].fen), line[first - 1].fen]]), /** @type {Map<string, Set<string>>[]} */ steps = [], free = 0, end = first;
+    for (; end < line.length; end++) {
+      var n = line[end];
+      if (n.why === 'num') break; // (rows are missing there, not one move)
+      var any = n.ti < 0 || (!n.sure && (n.how === 'ins' || n.how === 'sub' || n.why === 'odd'));
+      // (a look-alike must keep the sign of the word: a capture, or a dash between the squares)
+      var t = any ? '' : cls[n.ti].t, sign = /[:×x]/.test(t) ? ':' : /[a-h][1-8]\s*[—–−-]+\s*[a-h][1-8]/.test(t) ? '-' : '';
+      if (may.size === 1) free = 0;
+      if (any && ++free > P.onlyFree) break;
+      /** @type {Map<string, string>} */ var next = new Map();
+      /** @type {Map<string, Set<string>>} */ var from = new Map();
+      may.forEach(function (fen, was) {
+        (any ? legal(fen) : candidates(fen, cls[n.ti].vars, 1.5).filter(function (c) { return !c.d || (c.d <= (n.sure ? 0.5 : 1) && (!sign || (sign === ':') === (c.san.indexOf('x') >= 0))); })).forEach(function (m) {
+          var f = play(fen, m.san), key = f && pos(f), back = key && from.get(key);
+          if (!f || !key) return;
+          next.set(key, f);
+          if (back) back.add(was); else from.set(key, new Set([was]));
+        });
+      });
+      // (the word was read some other way, or too many moves go on with the text: nothing to say)
+      if (!next.has(pos(n.fen)) || (!any && next.size > P.onlyMany) || next.size > 10 * P.onlyMany) break;
+      may = next; steps.push(from);
+      if (n.ver && end >= i) { end++; break; }
+    }
+    // back from the last position: only the ones that lead there count
+    var live = new Set(may.keys()), reads = 0, enough = false;
+    for (var k = steps.length - 1; k >= 0; k--) {
+      var at = line[first + k], one = live.size === 1 && live.has(pos(at.fen));
+      if (!at.sure) reads = 0; else if (!reads) { for (var r = k; r >= 0 && line[first + r].sure; r--) reads++; }
+      if (at.sure) enough = reads >= P.onlyReads;
+      if (first + k >= i) at.only = one && enough;
+      if (!at.sure) enough = false;
+      /** @type {Set<string>} */ var before = new Set();
+      live.forEach(function (key) { /** @type {Set<string>} */ (steps[k].get(key)).forEach(function (w) { before.add(w); }); });
+      live = before;
+    }
+    for (end = Math.max(end, i); end < line.length && !line[end].ver; end++) line[end].only = false;
+    i = end;
+  }
 }
 
 /**
@@ -1744,15 +1851,18 @@ function buildGame(cls, lo, hi, lines, kind, main, verified, used, id) {
     roots.forEach(function (r) { walk(r, function (n) { if (n.ti >= 0 && n.ti < t && t - n.ti < 120 && !/** @type {any} */ (n).ver) before.push(n); }); });
     before.sort(function (a, b) { return b.ti - a.ti; }).slice(0, P.doubtWindow).forEach(function (n) { if (n.sure) { /** @type {any} */ (n).win = true; /** @type {any} */ (n).why = 'window'; } n.sure = false; });
   });
-  // a move read from a doubtful position is doubtful too, unless a diagram after it confirms it
+  // a move read from a doubtful position is doubtful too, unless a diagram after it confirms it or the
+  // words after the doubtful move leave no other move there
   roots.forEach(function (r) {
+    outOfStep(r, cls);
+    onlyWay(r, cls);
     /** @param {TNode} n @param {boolean} bad */
     (function down(n, bad) {
-      if (n !== r && bad && !/** @type {any} */ (n).ver && n.sure) { n.sure = false; /** @type {any} */ (n).why = 'prop'; }
+      if (n !== r && (bad || /** @type {any} */ (n).only === false) && !/** @type {any} */ (n).ver && n.sure) { n.sure = false; /** @type {any} */ (n).why = 'prop'; }
       var why = /** @type {any} */ (n).why;
-      var nb = n !== r && !/** @type {any} */ (n).ver && (bad || (!n.sure && (!n.main || why === 'ins' || why === 'sub' || why === 'amb' || why === 'odd')));
+      var nb = n !== r && !/** @type {any} */ (n).ver && !/** @type {any} */ (n).only && (bad || (!n.sure && (!n.main || why === 'ins' || why === 'sub' || why === 'amb' || why === 'odd' || why === 'num')));
       // (the main line itself goes on: its later moves were read against its diagrams)
-      n.kids.forEach(function (k) { down(k, nb || (n !== r && n.main && !k.main && !n.sure)); });
+      n.kids.forEach(function (k) { down(k, nb || (n !== r && n.main && !k.main && !n.sure && !/** @type {any} */ (n).only)); });
     })(r, false);
   });
   // a few bare moves named in the comments («with the threat 8...Be6») easily lands at the wrong

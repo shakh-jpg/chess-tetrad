@@ -11,9 +11,13 @@ import { isLong, longForm } from './book-type.js';
 
 /** What the reading costs (small whole numbers, not tuned per book). */
 export var T = {
-  beam: 24, inStep: 8, skipRow: 2, skipLoose: 0.3, readLoose: 0.3, numberOff: 1.5, ins: 1, miss: 3, restart: 4,
+  beam: 24, inStep: 8, skipRow: 2, skipLoose: 0.3, skipHole: 2, readLoose: 0.3, numberOff: 1.5, ins: 1, miss: 3, restart: 4,
   // the longest run of lost plies put back; positions kept per ply of it, ways kept, words looked at after it
-  gap: 6, wide: 48, ways: 12, ahead: 60, tries: 5, hopeless: 24, ambig: 0.75
+  gap: 6, wide: 48, ways: 12, ahead: 60, tries: 5, fresh: 2, hopeless: 24, ambig: 0.75,
+  // what a piece costs that does not stand as on the next diagram
+  diag: 0.5, fit: 0.5,
+  // rows are looked for only by readings that are at most this much dearer than one that needs none
+  spare: 1.5
 };
 
 /**
@@ -106,6 +110,9 @@ function squares(fen) {
   return map;
 }
 
+var SQUARES = /** @type {string[]} */ ([]);
+'abcdefgh'.split('').forEach(function (f) { for (var r = 1; r <= 8; r++) SQUARES.push(f + r); });
+
 /** What the words after a position ask of its squares: what a piece (or '' for none) on the square costs. @typedef {Object<string, (p: string) => number>} Needs */
 
 /**
@@ -125,6 +132,12 @@ export function needsOf(next, ply) {
     if (!loose) seen[sq] = true;
   };
   next.forEach(function (w) {
+    // a diagram on the way: what stands on the squares no word before it changed
+    if (w.diag) {
+      var on = squares(w.diag.fen), d = weight * T.diag;
+      SQUARES.forEach(function (sq) { ask(sq, function (p) { return p === (on[sq] || '') ? 0 : d; }); });
+      return;
+    }
     if (w.ply > ply) weight *= 0.5;
     var v = weight;
     // no number, or half a word: some piece leaves the square
@@ -149,6 +162,11 @@ export function needsOf(next, ply) {
       ask(w.to, function (p) { return (w.takes ? !p || own(p) : !!p) ? v / 4 : 0; });
     }
     weight *= 0.95;
+  });
+  // (asked again and again for the same few pieces)
+  Object.keys(needs).forEach(function (sq) {
+    var cost = needs[sq], /** @type {Object<string, number>} */ known = {};
+    needs[sq] = function (p) { var c = known[p]; return c === undefined ? (known[p] = cost(p)) : c; };
   });
   return needs;
 }
@@ -182,34 +200,54 @@ function readsOn(fen, next, ply) {
 
 /**
  * Lost plies: `count` legal moves after which word w reads, the ones that go best with the words after it.
- * @param {string} fen @param {number} ply @param {number} count @param {Item} w @param {Item[]} next @returns {string[][]}
+ * @param {string} fen @param {number} ply @param {number} count @param {Item} w @param {Item[]} next
+ * @param {Object<number, Needs>} asked what the words ask, by the half-move w stands on (the same for every reading)
+ * @returns {{ sans: string[], extra: number }[]} extra: the ones that go worse with those words cost a little more
  */
-function putBack(fen, ply, count, w, next) {
-  var words = w.hint ? next : [w].concat(next), needs = needsOf(words, w.ply);
-  /** @type {{ fen: string, sans: string[], bad: number }[]} */ var level = [{ fen: fen, sans: [], bad: misfit(fen, needs) }];
+function putBack(fen, ply, count, w, next, asked) {
+  var words = w.hint ? next : [w].concat(next), needs = asked[w.ply] = asked[w.ply] || needsOf(words, w.ply);
+  /** @type {{ fen: string, sans: string[], bad: number, at?: Object<string, string> }[]} */ var level = [{ fen: fen, sans: [], bad: misfit(fen, needs) }];
   for (var k = 1; k <= count; k++) {
-    /** @type {{ x: any, san: string, bad: number }[]} */ var tries = [];
+    /** @type {{ x: any, m: any, bad: number }[]} */ var tries = [];
     level.forEach(function (x) {
-      var at = squares(x.fen);
+      var at = x.at = squares(x.fen);
       legal(x.fen).forEach(function (m) {
         // (only the squares the move changes are looked at again)
         var bad = x.bad;
         changes(at, m).forEach(function (ch) { var need = needs[ch[0]]; if (need) bad += need(ch[1]) - need(at[ch[0]] || ''); });
-        tries.push({ x: x, san: m.san, bad: bad });
+        tries.push({ x: x, m: m, bad: bad });
       });
     });
     tries.sort(function (a, b) { return a.bad - b.bad; });
-    var most = k < count ? T.wide : 2 * T.wide, /** @type {Object<string, boolean>} */ seen = {};
+    var last = k === count, /** @type {Object<string, boolean>} */ seen = {};
     level = [];
-    for (var i = 0; i < tries.length && level.length < most; i++) {
-      var y = tries[i], f = play(y.x.fen, y.san), key = f ? f.split(' ').slice(0, 3).join(' ') : '';
+    // (at the end only the ways after which the word reads)
+    for (var i = 0; i < tries.length && i < 4 * T.wide && level.length < T.wide; i++) {
+      var y = tries[i];
+      if (last && !w.hint && !stands(y.x.at, y.m, w)) continue;
+      var f = play(y.x.fen, y.m.san), key = f ? f.split(' ').slice(0, 3).join(' ') : '';
       if (!f || seen[key]) continue;
-      seen[key] = true; level.push({ fen: f, sans: y.x.sans.concat([y.san]), bad: y.bad });
+      seen[key] = true;
+      if (last && !(w.hint ? fromHint(f, w.c) : candidates(f, w.c.vars, 0.5)).length) continue;
+      level.push({ fen: f, sans: y.x.sans.concat([y.m.san]), bad: y.bad });
     }
   }
-  return level.filter(function (x) { return (w.hint ? fromHint(x.fen, w.c) : candidates(x.fen, w.c.vars, 0.5)).length > 0; })
-    .map(function (x) { return { sans: x.sans, bad: x.bad, on: w.hint ? 0 : readsOn(x.fen, words, w.ply) }; })
-    .sort(function (a, b) { return b.on - a.on || a.bad - b.bad; }).slice(0, T.ways).map(function (x) { return x.sans; });
+  return level.map(function (x) { return { sans: x.sans, bad: x.bad, on: w.hint ? 0 : readsOn(x.fen, words, w.ply) }; })
+    .sort(function (a, b) { return b.on - a.on || a.bad - b.bad; }).slice(0, T.ways)
+    .map(function (x, _i, all) { return { sans: x.sans, extra: T.fit * Math.max(0, Math.min(1, x.bad - all[0].bad)) }; });
+}
+
+/**
+ * Can the word's move be there after move m: the piece it names stands on its square, none of its own where it goes?
+ * (Cheaper to see than the moves of the position.) @param {Object<string, string>} at before m @param {any} m @param {Item} w
+ */
+function stands(at, m, w) {
+  if (!w.from) return true;
+  var p = at[w.from] || '', to = at[w.to] || '', white = at[m.from] === at[m.from].toLowerCase(); // (the side m is not of)
+  changes(at, m).forEach(function (ch) { if (ch[0] === w.from) p = ch[1]; if (ch[0] === w.to) to = ch[1]; });
+  /** @param {string} x */
+  var own = function (x) { return !!x && (x === x.toUpperCase()) === white; };
+  return own(p) && !own(to);
 }
 
 /**
@@ -264,9 +302,10 @@ export function readTable(cls, from, hi, starts, num, opts) {
     var f = play(s.fen, m.san);
     return f ? { fen: f, ply: s.ply < 0 ? -1 : s.ply + 1, cost: s.cost + cost, tail: { m: m, prev: s.tail, n: s.n + 1 }, n: s.n + 1, last: s.last, used: s.used + (m.ti >= 0 ? 1 : 0), paid: s.paid, hits: s.hits, misses: s.misses, amb: s.amb } : null;
   }
-  /** @param {State|null} s @param {string[]} sans @returns {State|null} */
-  function made(s, sans) {
+  /** @param {State|null} s @param {string[]} sans @param {number} [extra] @returns {State|null} */
+  function made(s, sans, extra) {
     for (var i = 0; s && i < sans.length; i++) { s = step(s, { san: sans[i], ti: -1, how: 'ins' }, T.ins); if (s) s.paid += T.ins; }
+    if (s && extra) s.cost += extra;
     return s;
   }
   if (opts.prefix) states = /** @type {State[]} */ (states.map(function (s) {
@@ -274,7 +313,7 @@ export function readTable(cls, from, hi, starts, num, opts) {
   }).filter(Boolean));
   if (!states.length || !items.length) return null;
 
-  /** @type {Map<string, string[][]>} */ var lost = new Map();
+  /** @type {Map<string, { sans: string[], extra: number }[]>} */ var lost = new Map();
   var seenRows = 0;
   for (var t = 0; t < items.length; t++) {
     if (opts.deadline && Date.now() > opts.deadline) { timedOut = true; break; }
@@ -306,10 +345,19 @@ export function readTable(cls, from, hi, starts, num, opts) {
     } else {
       // (the words a lost row is looked for with: numbered ones in full, on from this one)
       var ahead = /** @type {Item[]} */ ([]);
-      for (var q = t + 1, last = w.ply; q < items.length && ahead.length < T.ahead; q++) { var x = items[q]; if (x.diag || (x.ply >= 0 && x.ply <= last)) continue; ahead.push(x); if (x.ply >= 0) last = x.ply; }
+      for (var q = t + 1, last = w.ply; q < items.length && ahead.length < T.ahead; q++) { var x = items[q]; if (x.ply >= 0 && x.ply <= last) continue; ahead.push(x); if (x.ply >= 0) last = x.ply; }
       var hole = ahead.find(function (x) { return x.ply >= 0; });
+      var fresh = 0, /** @type {Object<number, Needs>} */ asked = {};
+      // the cheapest reading that reads the word right here: rows are not looked for where that costs clearly more
+      var plain = Infinity;
+      if (w.ply >= 0 && !w.hint) states.forEach(function (s) { if (s.ply === w.ply && s.cost < plain && candidates(s.fen, w.c.vars, 0.5).length) plain = s.cost; });
       states.forEach(function (s, k) {
-        next.push(Object.assign({}, s, { cost: s.cost + (w.hint || w.ply < 0 ? T.skipLoose : T.skipRow) }));
+        // lost rows are looked for from the best readings and the best of those that read the last word
+        var tried = k < T.tries || (s.last === t - 1 && ++fresh <= T.fresh);
+        // (a full move without a number where rows are lost is most likely one of them, unless a comma of
+        // the author's sentence follows it)
+        var inHole = w.ply < 0 && !!w.from && !/[,;.]$/.test(w.c.t) && s.ply >= 0 && !!hole && hole.ply - s.ply >= 2;
+        next.push(Object.assign({}, s, { cost: s.cost + (inHole ? T.skipHole : w.hint || w.ply < 0 ? T.skipLoose : T.skipRow) }));
         /** Reads the word right here. @param {State|null} b @param {number} extra */
         var read = function (b, extra) {
           if (!b) return;
@@ -324,11 +372,16 @@ export function readTable(cls, from, hi, starts, num, opts) {
         };
         if (w.ply < 0) {
           read(s, T.readLoose);
-          // a word without a number where rows are lost: one of them, with the move before it lost
-          if (k < T.tries && s.ply >= 0 && hole && hole.ply - s.ply >= 2 && w.from) {
-            var one = s.fen + '|1|' + w.ti, before = lost.get(one);
-            if (!before) { before = putBack(s.fen, s.ply, 1, Object.assign({}, w, { ply: s.ply + 1 }), ahead); lost.set(one, before); }
-            before.forEach(function (sans) { read(made(s, sans), T.readLoose); });
+          // a word without a number where rows are lost: one of them, with the move before it lost; the last
+          // word before the next number is the move right before that number
+          if (tried && inHole && hole) {
+            var room = hole.ply - s.ply - 1, counts = [1];
+            if (items[t + 1] === hole && room > 1 && room <= T.gap) counts.push(room);
+            counts.forEach(function (n) {
+              var one = s.fen + '|' + n + '|' + w.ti, before = lost.get(one);
+              if (!before) { before = putBack(s.fen, s.ply, n, Object.assign({}, w, { ply: s.ply + n }), ahead, asked); lost.set(one, before); }
+              before.forEach(function (x) { read(made(s, x.sans, x.extra), T.readLoose); });
+            });
           }
           return;
         }
@@ -336,10 +389,10 @@ export function readTable(cls, from, hi, starts, num, opts) {
         if (!gap) { read(s, 0); return; }
         if (gap < 0 || gap > T.gap) { if (w.ply % 2 === turnOf(s.fen)) read(s, T.numberOff); return; }
         if (gap % 2 === 0) read(s, T.numberOff);
-        if (k >= T.tries) return;
+        if (!tried || s.cost + gap * T.ins > plain + T.spare) return;
         var key = s.fen + '|' + gap + '|' + w.ti, ways = lost.get(key);
-        if (!ways) { ways = putBack(s.fen, s.ply, gap, w, ahead); lost.set(key, ways); }
-        ways.forEach(function (sans) { read(made(s, sans), 0); });
+        if (!ways) { ways = putBack(s.fen, s.ply, gap, w, ahead, asked); lost.set(key, ways); }
+        ways.forEach(function (x) { read(made(s, x.sans, x.extra), 0); });
       });
     }
     /** @type {Map<string, State>} */ var by = new Map();
