@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import { Chess } from '../src/core/chess.js';
 import { Core } from '../src/core/index.js';
 import { pathNode, keyNode, offMain } from '../src/core/key-lines.js';
-import { gameItemFromText, mergeScanItems } from '../src/scan/to-items.js';
+import { gameItemFromText, mergeScanItems, forgetGame, sameGame } from '../src/scan/to-items.js';
 import { makeBackup, parseBackup } from '../src/ui/backup.js';
 
 function after(sans) { var c = new Chess(); sans.forEach(function (m) { c.move(m); }); return c.fen(); }
@@ -50,6 +50,25 @@ describe('a copy of the library and a game read from a book', function () {
     mergeScanItems(book, [game()]);
     expect(book.items[0].text).toContain('My note');
     expect(book.items[0].doubt).toEqual(game().doubt);
+  });
+  it('marks of a game the app put together, and the games the coach deleted, stay', function () {
+    var it0 = Object.assign(game(), { byApp: true, broken: 1, spot: 'scan-game-0-1' }), c = restored(it0);
+    expect([c.byApp, c.broken, c.spot]).toEqual([true, 1, 'scan-game-0-1']);
+    var book = /** @type {any} */ ({ id: 'b', name: 'Book', created: 1, scanFp: 'fp', items: [it0] });
+    forgetGame(book, game());
+    book.gone.push(null, { id: 'x', startFen: 'junk' });
+    var b = /** @type {any} */ (parseBackup(JSON.stringify(makeBackup([book], null, 1, null)))).books[0];
+    expect(b.scanFp).toBe('fp');
+    expect(b.gone).toHaveLength(1);
+    expect(sameGame(b.gone[0], game())).toBe(true);
+    var bad = restored(Object.assign(game(), { byApp: 'yes', broken: '<b>', spot: 5 }));
+    expect([bad.byApp, bad.broken, bad.spot]).toEqual([undefined, undefined, undefined]);
+  });
+  it('a game without diagrams and a single position keep their «?»', function () {
+    var doubt = [{ line: -1, path: ['e4', 'e5'] }];
+    ['game', 'puzzle'].forEach(function (type) {
+      expect(restored({ id: 'scan-text-1-1', type: type, title: 'Game', startFen: Core.START, text: '1. e4 e5', plies: 2, doubt: doubt }).doubt).toEqual(doubt);
+    });
   });
   it('a copied copy is the same', function () {
     var c = restored(game());

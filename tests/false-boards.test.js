@@ -114,6 +114,7 @@ describe('a page with a photograph above a diagram', () => {
     expect(findBoards(g)).toHaveLength(2);
     const out = await processScanPage(g, 4, { name: 'b.pdf' }, { ocr: true, onText: () => {} });
     expect(out.map((r) => [r.id, r.index])).toEqual([['4:1', 1]]);
+    expect(out[0].drawing).toBeUndefined(); // a real board has no note
     expect(isConfident(out[0])).toBe(false); // no kings on it: the coach looks at it
   });
 });

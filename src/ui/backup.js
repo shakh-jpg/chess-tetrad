@@ -38,14 +38,17 @@ export function sanitizeItem(it) {
   if (it.err && typeof it.err === 'object') out.err = { token: str(it.err.token, 100), ply: int(it.err.ply, 0, 10000), before: str(it.err.before, 100) };
   ['note', 'section', 'raw'].forEach(function (k) { if (typeof it[k] === 'string') out[k] = str(it[k], k === 'raw' ? 4000 : 300); });
   if (it.unchecked === true) out.unchecked = true; // read from a book, not checked by the coach yet
+  // a game the app put together from a scan (scan/to-items.js): the marks in the list, and its place there
+  if (it.byApp === true) out.byApp = true;
+  if (typeof it.broken === 'number' && it.broken > 0) out.broken = int(it.broken, 1, 1000);
+  if (typeof it.spot === 'string' && it.spot) out.spot = str(it.spot, 100);
   if (typeof it.num === 'number') out.num = int(it.num, 0, 100000);
   if (typeof it.srcPage === 'number') out.srcPage = int(it.srcPage, 0, 100000);
   if (typeof it.fp === 'string') out.fp = str(it.fp, 300); // the book file the page pictures belong to
   var keys = sanitizeKeys(it.keys, fen);
-  if (keys) {
-    out.keys = keys;
-    var doubt = sanitizeDoubt(it.doubt, keys.length); if (doubt.length) out.doubt = doubt;
-  }
+  if (keys) out.keys = keys;
+  // (also without key positions: a game printed without a diagram, the moves of one diagram)
+  var doubt = sanitizeDoubt(it.doubt, keys ? keys.length : 0); if (doubt.length) out.doubt = doubt;
   if (typeof it.autoTitle === 'string') out.autoTitle = str(it.autoTitle, 300);
   if (typeof it.autoText === 'string') out.autoText = str(it.autoText, 100000); // moves read from the book (scan/to-items.js)
   var st = sanitizeStat(it.stat); if (st) out.stat = st;
@@ -100,6 +103,17 @@ function sanitizeKeys(list, fen) {
   return out.length > 1 ? out : null;
 }
 
+// Games of a scan the coach deleted (scan/to-items.js forgetGame): a new reading does not bring them back.
+function sanitizeGone(list) {
+  return (Array.isArray(list) ? list.slice(0, 2000) : []).filter(function (x) { return x && typeof x.id === 'string' && x.id && validFen(x.startFen); }).map(function (x) {
+    /** @type {Record<string, any>} */
+    var c = { id: str(x.id, 100), srcPage: int(x.srcPage, 0, 100000), startFen: x.startFen, autoText: str(x.autoText, 100000),
+      keys: (Array.isArray(x.keys) ? x.keys.slice(0, 200) : []).filter(function (k) { return k && validFen(k.fen); }).map(function (k) { return { page: int(k.page, 0, 100000), fen: k.fen }; }) };
+    if (typeof x.fp === 'string') c.fp = str(x.fp, 300);
+    return c;
+  });
+}
+
 export function sanitizeBook(b) {
   if (!b || typeof b.id !== 'string' || !b.id || b.id.length > 100 || b.id.indexOf('__') === 0) return null;
   if (typeof b.name !== 'string' || !Array.isArray(b.items)) return null;
@@ -107,6 +121,8 @@ export function sanitizeBook(b) {
   b.items.forEach(function (it) { var c = sanitizeItem(it); if (c) items.push(c); else skipped++; });
   var out = { id: b.id, name: str(b.name, 200) || 'Книга', created: int(b.created, 0, 1e15), items: items };
   if (b.sample === true) out.sample = true;
+  if (typeof b.scanFp === 'string' && b.scanFp) out.scanFp = str(b.scanFp, 300); // the scanned file (books/book-name.js)
+  var gone = sanitizeGone(b.gone); if (gone.length) out.gone = gone;
   if (b.remote && typeof b.remote === 'object' && typeof b.remote.setId === 'string') {
     out.remote = { setId: str(b.remote.setId, 100), source: str(b.remote.source, 200) };
     if (b.remote.allowSolution === true) out.remote.allowSolution = true;

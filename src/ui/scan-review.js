@@ -725,6 +725,7 @@ export function openScanReview(o) {
     var lowN = (r.low || []).length;
     if (!r.valid) { st.className = 'status bad'; st.textContent = 'Так не бывает: ' + (r.problems || []).join(', ') + '. Поправьте фигуры.'; }
     else { st.className = 'status ' + (lowN ? 'warn' : 'good'); st.textContent = lowN ? 'Позиция возможна. Оранжевые клетки распознаны неуверенно, сверьте их с книгой.' : 'Позиция возможна. Сверьте с книгой.'; }
+    if (r.valid && r.drawing && r.status !== 'confirmed') { st.className = 'status warn'; st.textContent += ' Возможно, это рисунок, а не диаграмма: тогда нажмите «Пропустить».'; }
     $('#sr-ok', body).disabled = !r.valid;
   }
 

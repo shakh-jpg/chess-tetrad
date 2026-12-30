@@ -101,6 +101,7 @@ export async function processScanPage(img, page, file, opts) {
       board: dataUrl(img, b.inner, 384, 'image/png'),
       status: 'new'
     };
+    if (rec.frame === 'doubt') r.drawing = true; // the review screen says so also when the position is possible
     if (ocr) {
       if (nums[k]) r.number = nums[k];
       // the text of the moves is kept with the images (scan-store): moves are found again after the coach fixes the board
