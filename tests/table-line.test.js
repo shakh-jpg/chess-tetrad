@@ -81,9 +81,20 @@ describe('where the doubt after a lost move ends', () => {
   /** The half-moves (from 0) with «?». @param {any} g */
   const doubts = (g) => g.doubt.filter((d) => d.line === 0).map((d) => d.path.length - 1).sort((a, b) => a - b);
   it('the words after it are legal after no other move there: only the move put back is «?»', () => {
-    const g = read(table([33]))[0]; // 17...Qd7: 18...Qh3 can be played after no other move
+    const g = read(table([38]))[0]; // 20.Na4: the knight takes part in the moves after it
     expect(sans(g)).toEqual(LINE);
-    expect(doubts(g)).toEqual([33]);
+    expect(doubts(g)).toEqual([38]);
+  }, 60000);
+  it('a word that may be a look-alike one («c» read as «e») is not sure after a lost move', () => {
+    // an invented game: 9...Rc6 is printed, the word reads «a6—e6», which is legal too and goes on for a while
+    const c = new Chess(), rows = [];
+    'e4 a5 Qg4 h6 Bc4 h5 Be6 f6 Qxg7 c5 Qxf8 Kxf8 Bxd7 Ra6 Bxc8 Qd4 Na3 Rc6 Bxb7 Na6 Ke2 f5 Bxc6 Qxf2 Kd1 fxe4'.split(' ').forEach((san, i) => {
+      const m = c.move(san); if (!m) throw new Error('illegal ' + san);
+      rows.push((i % 2 ? '' : i / 2 + 1 + '. ') + (i === 10 ? '' : san === 'Rc6' ? 'Лa6—e6' : long(m)));
+    });
+    const g = read('ⓥ ' + rows.join(' '))[0], got = sans(g), at = got.indexOf('Re6');
+    expect(at).toBe(17);
+    expect(doubts(g)).toContain(at);
   }, 60000);
   it('another move would do as well: every move after it stays «?»', () => {
     const g = read(table([28]))[0]; // 15.a3: White has other quiet moves
