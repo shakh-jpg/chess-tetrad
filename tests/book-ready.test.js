@@ -18,6 +18,11 @@ import { Chess } from '../src/core/chess.js';
 const SANS = ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O', 'Be7', 'Re1', 'b5', 'Bb3', 'd6', 'c3', 'O-O'];
 const fenAt = (n) => { const c = new Chess(); SANS.slice(0, n).forEach((m) => c.move(m)); return c.fen(); };
 const diag = (page, index, fen, extra) => Object.assign({ id: page + ':' + index, page, index, fen, side: fen.split(' ')[1], sideKnown: true, valid: true, status: 'new' }, extra);
+// the same game longer: its moves break off after move 10, the last diagram stands at move 15
+const MORE = SANS.concat(['h3', 'Na5', 'Bc2', 'c5', 'd4', 'Qc7', 'Nbd2', 'cxd4', 'cxd4', 'Nc6', 'Nb3', 'a5', 'Be3', 'a4']);
+const LATE = (() => { const c = new Chess(); MORE.forEach((m) => { if (!c.move(m)) throw new Error(m); }); return c.fen(); })();
+const longBreak = (head) => [head + ' 1. e4 e5 2. Nf3 Nc6 ⓓ0 3. Bb5 a6', '4. Ba4 Nf6 ⓓ0 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3 Na5 10. Bc2 c5 %%% %%% %%% %%% %%% ⓓ1 16. Nbd2 Bd7 1-0'];
+const lateDiagrams = () => [diag(0, 0, fenAt(4)), diag(1, 0, fenAt(8)), diag(1, 1, LATE)];
 const HEAD = headerMark({ White: 'Ivan Sokol', Black: 'Pyotr Gorn' });
 const TEXTS = [HEAD + ' 1. e4 e5 2. Nf3 Nc6 ⓓ0 3. Bb5 a6', '4. Ba4 Nf6 ⓓ0 5. O-O Be7 6. Re1 b5 7. Bb3 d6 ⓓ1 8. c3 O-O 9. h3 Na5 10. Bc2 c5 1-0'];
 const LOOSE = 'ⓜ № 2. 1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Bg5 Be7 5. e3 O-O 6. Nf3 Nbd7 7. Rc1 c6 8. Bd3 h6 ⓡ';
@@ -138,13 +143,12 @@ describe('the coach is stronger', () => {
     expect(book.items).toEqual([]);
   });
   it('one game by its printed header is not asked about where the moves broke off: they carry «?»', async () => {
-    const broken = (head) => [head + TEXTS[0].slice(HEAD.length), '4. Ba4 Nf6 ⓓ0 %%% %%% %%% %%% %%% %%% ⓓ1 8. c3 O-O 9. h3 Na5 1-0'];
-    const book = { items: [] }, s = scan(book, diagrams(), broken(HEAD)), rd = await s.read();
+    const book = { items: [] }, s = scan(book, lateDiagrams(), longBreak(HEAD)), rd = await s.read();
     expect(rd.asks()).toBe(0);
     expect(games(book)[0]).toMatchObject({ title: 'Sokol-Gorn', byApp: true, unchecked: true });
     expect(games(book)[0].note).toMatch(/2 из 3|1 из 2/);
     // without the header the coach is asked, and what the book has stays there till he answers
-    const t = scan(book, diagrams(), broken('ⓗ')), again = await t.read();
+    const t = scan(book, lateDiagrams(), longBreak('ⓗ')), again = await t.read();
     expect(scanGroups(t.R).some((g) => !g.merged)).toBe(true);
     expect(again.asks()).toBeGreaterThan(0);
     expect(games(book)).toHaveLength(1);
@@ -298,23 +302,26 @@ describe('what refers to a record keeps it: the id of a record never changes', (
 describe('a game whose moves broke off is seen as not whole', () => {
   it('the label in the list, the diagram not reached on a line of its own, «?» on the moves nothing confirms', async () => {
     const book = { items: [] };
-    await scan(book, diagrams(), [TEXTS[0], '4. Ba4 Nf6 ⓓ0 %%% %%% %%% %%% %%% %%% ⓓ1 8. c3 O-O 9. h3 Na5 1-0']).read();
+    await scan(book, lateDiagrams(), longBreak(HEAD)).read();
     const g = games(book)[0];
     expect(g).toMatchObject({ byApp: true, unchecked: true, broken: 1 });
     expect(itemsHTML([g], null, '', {})).toContain('не хватает ходов');
     // the last diagram is on a line of its own, not joined to the moves before it
     const k = g.keys.length - 1, src = lineSource(g, lineOf(g, k));
-    expect(src.fen.split(' ')[0]).toBe(fenAt(14).split(' ')[0]);
-    expect(keyNode(Core.parseMovetext(src.fen, src.text).root, g, k).fen.split(' ')[0]).toBe(fenAt(14).split(' ')[0]);
+    expect(src.fen.split(' ')[0]).toBe(LATE.split(' ')[0]);
+    expect(keyNode(Core.parseMovetext(src.fen, src.text).root, g, k).fen.split(' ')[0]).toBe(LATE.split(' ')[0]);
     expect(g.note).toContain('Не хватает ходов: до диаграмм 3 они не прочитаны');
     // moves read before the break, after the last diagram that confirms anything
-    const b2 = { items: [] };
-    await scan(b2, diagrams(), [TEXTS[0], '4. Ba4 Nf6 ⓓ0 5. O-O Be7 6. Re1 %%% %%% %%% %%% %%% ⓓ1 8. c3 O-O 9. h3 Na5 1-0']).read();
-    const own = games(b2)[0]; expect(own.broken).toBe(1);
+    const own = g;
     const read = Core.mainLine(Core.parseMovetext(own.startFen, own.text).root).map((n) => n.san), sure = 8; // confirmed by the second diagram
     expect(read.length).toBeGreaterThan(sure);
     const marked = own.doubt.filter((d) => d.line === -1).map((d) => d.path.length);
     for (let k = sure + 1; k <= read.length; k++) expect(marked).toContain(k);
+  });
+  it('a stub (less than ten moves before the break) is asked about, not put into the book', async () => {
+    const book = { items: [] }, s = scan(book, diagrams(), [TEXTS[0], '4. Ba4 Nf6 ⓓ0 %%% %%% %%% %%% %%% %%% ⓓ1 8. c3 O-O 9. h3 Na5 1-0']), rd = await s.read();
+    expect(games(book)).toEqual([]);
+    expect(rd.asks()).toBeGreaterThan(0);
   });
   it('a whole game has no such label', async () => {
     const book = { items: [] }; await scan(book, diagrams(), TEXTS).read();

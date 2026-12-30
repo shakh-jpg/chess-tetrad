@@ -21,7 +21,7 @@
 // The better of the two readings per game (scan/best-of.js): r.rd === 'links' — this diagram's
 // game is read by the diagram links although its page text was read.
 import { reachable } from './same-game.js';
-import { linkOk } from './game-moves.js';
+import { linkOk, gameLines } from './game-moves.js';
 
 /**
  * @typedef {{ id: string, page: number, index: number, fen: string, task?: boolean, valid?: boolean,
@@ -153,14 +153,23 @@ function refused(g, results) {
  * Does the book itself say these diagrams are one game (28.12)? They stand between its printed header
  * (players or number) with move 1 after it and the next game, and each can follow the one before.
  * Then nothing is left to ask even where the moves broke off: what was not confirmed has its «?».
+ * Its beginning must be read, though (ten moves before the first break): a stub is asked about.
  * @param {Group} g
  */
 export function printedGame(g) {
   var m = /** @type {any[]} */ (g.members), holder = m.find(function (r) { return !!r.tgame; }), t = g.text || (holder && holder.tgame);
-  if (!t || !t.tags || !(t.tags.White || t.tags.Black || t.tags.No) || t.start !== 'start' || t.timedOut || t.main < MIN_PLIES) return false;
+  if (!t || !t.tags || !(t.tags.White || t.tags.Black || t.tags.No) || t.start !== 'start' || t.timedOut || firstLine(g) < BEGINNING) return false;
   // (read by the links: the same diagrams as in the text between the headers)
   if (!g.text && !(t.members && t.members.length === m.length && m.every(function (r) { return t.members.indexOf(r.id) >= 0; }))) return false;
   return m.every(function (r, i) { return i === 0 || reachable(m[i - 1].fen, r.fen).ok; });
+}
+
+var BEGINNING = 20; // half-moves
+/** Half-moves read before the first break. @param {Group} g */
+function firstLine(g) {
+  if (g.text) return g.text.lines[0].ti.length;
+  var gl = gameLines(/** @type {any[]} */ (g.members));
+  return gl.lines['-1'].sans.length;
 }
 
 /** Half-moves a game needs to go into the book by itself (two moves). */
