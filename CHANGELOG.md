@@ -7,11 +7,24 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- Scan: when a scan ends, the games it found go into the book by themselves («собрана сама, не проверена»; doubtful moves
+  are «?», a game whose moves break off says «не хватает ходов»). «Партия верна» on the review screen confirms one.
+  Diagrams confirmed earlier and the students' progress stay next to the game; a deleted game does not come back.
+- A scanned book with games has two parts: «Партии» and «Позиции». A game known from move 1 opens at the start position,
+  a fragment at its first diagram.
 - Scan: «Перечитать текст» in the scan window. A book scanned earlier gets the players' names and the moves by the newer
   rules without a new scan: only the text of the pages is read again. Confirmed diagrams, titles and moves the coach
   changed stay; it can be stopped and goes on later; a page that is not read keeps its old text.
 
 ### Fixed
+- Scan: pieces of photographs and drawings are no longer offered as positions. A frame that may be a drawing is kept with
+  a note and is never counted as confident. Scans made earlier need a new scan for this.
+- Scan: where a row of a table of moves was lost, the game is put back together by the next diagram, the moves put back are
+  «?»; the moves after one doubtful move are no longer «?» when the text leaves no other move there.
+- Scan: headers with two names over the columns of moves, without a dash, are read («Перечитать текст» or a new scan);
+  «СССР» and «США» in the place of a game stay in capitals.
+- «Данные»: a copy of the library keeps the marks of games put together by the app, the list of deleted games, and the «?»
+  of games without diagrams and of single positions.
 - Scan: games no longer fall apart in books that print the main line as a table in full notation. Castling printed with
   a long dash («0—0») is read, with White's move beside it; rows the OCR lost are put back from the rows after them and
   are «?». Scans saved earlier are read again by the new rules when their review is opened; the lost castling comes back

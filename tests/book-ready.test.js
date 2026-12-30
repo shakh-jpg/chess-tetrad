@@ -1,7 +1,7 @@
 // The book is ready by itself after a scan (28.12): the games go in with no click, what the coach did
 // and the progress on the separate records stay, a new scan or reading makes no doubles.
 // Made-up games and names only.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createReading } from '../src/ui/scan-review.js';
 import { updateScanBook, sameGame, forgetGame, recallGame, puzzleIdOf, isScanGame, spotOf } from '../src/scan/to-items.js';
 import { scanGroups, splitGroup, settleMerged, acceptGroup, mergeGroup } from '../src/scan/games.js';
@@ -14,6 +14,8 @@ import { findScanBook } from '../src/books/book-name.js';
 import { Core } from '../src/core/index.js';
 import { lineSource, lineOf, keyNode } from '../src/ui/key-positions.js';
 import { Chess } from '../src/core/chess.js';
+
+vi.setConfig({ testTimeout: 60000 }); // whole games are read; the full run is several times slower than this file alone
 
 const SANS = ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O', 'Be7', 'Re1', 'b5', 'Bb3', 'd6', 'c3', 'O-O'];
 const fenAt = (n) => { const c = new Chess(); SANS.slice(0, n).forEach((m) => c.move(m)); return c.fen(); };
