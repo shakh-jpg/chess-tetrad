@@ -88,6 +88,7 @@ h2, h3 { margin: 0; font-family: var(--f-text); font-weight: 600; text-wrap: bal
 .item.on { background: var(--accent-soft); }
 .it-main { flex: 1; min-width: 0; border: 0; background: transparent; text-align: left; padding: 3px 2px; display: flex; flex-direction: column; }
 .it-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.lib-part { margin: 12px 4px 2px; font: 600 14px var(--f-ui); color: var(--ink); } .lib-part:first-child { margin-top: 2px; } .lib-part span { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .it-meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .it-meta .warn { color: var(--warn); font-weight: 600; } .it-meta .ok { color: var(--good); font-weight: 600; }
 .tag { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 5px; font-size: 12px; font-weight: 600; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); }
@@ -245,7 +246,10 @@ input.mono { letter-spacing: .04em; }
 .row2 { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 10px; }
 .row2.sc-range { grid-template-columns: repeat(2, minmax(0, 160px)); }
 .status { padding: 8px 10px; border-radius: 6px; font-size: 13px; background: var(--panel2); margin: 0; }
-.status:empty { display: none; }
+.status:empty, .sc-book[hidden] { display: none; }
+.sc-book { padding: 8px 10px; border-radius: 6px; font-size: 13px; background: var(--panel2); margin: 10px 0; }
+.sc-book .btn { display: block; margin-top: 8px; color: var(--ink); }
+.sc-book.is-ok { background: var(--good-soft); color: var(--good); } .sc-book.is-bad { background: var(--warn-soft); color: var(--warn); }
 .status.good { background: var(--good-soft); color: var(--good); } .status.bad { background: var(--bad-soft); color: var(--bad); } .status.warn { background: var(--warn-soft); color: var(--warn); }
 .drop { display: flex; flex-direction: column; gap: 6px; align-items: center; text-align: center; padding: 28px 16px; border: 2px dashed var(--line); border-radius: 10px; cursor: pointer; }
 .drop span { color: var(--muted); font-size: 13px; max-width: 46ch; }

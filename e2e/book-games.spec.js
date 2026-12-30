@@ -223,10 +223,12 @@ test('game read from the text first: variations, a diagram inside a variation, t
   const game = page.locator('#items .item', { hasText: 'Партия, стр. 1–3' });
   await expect(game).toBeVisible();
   await game.locator('.it-main').click();
-  await expect(page.locator('#itemsub')).toContainText('Позиция 1 из 4 · стр. 1');
-  await expect(page.locator('#board svg use.pc')).toHaveCount(pieces(A2));
+  await expect(page.locator('#board svg use.pc')).toHaveCount(32); // known from move 1: opens at the start position (28.12)
   const kp = page.locator('#moves .kp');
   await expect(kp).toHaveCount(4);
+  await kp.first().click();
+  await expect(page.locator('#itemsub')).toContainText('Позиция 1 из 4 · стр. 1');
+  await expect(page.locator('#board svg use.pc')).toHaveCount(pieces(A2));
   await expect(page.locator('#moves .var')).toContainText('a4');
   // the diagram inside the variation
   await kp.nth(2).click();
@@ -465,8 +467,8 @@ test('«Сверить связи диаграмм» reads the pages again for t
 });
 
 // 23.12: a game whose every diagram met the moves is merged without the question. The coach's
-// answers win, also when the scan is opened again; diagrams saved earlier as separate records are
-// asked about, and those records stay until he answers.
+// answers win, also when the scan is opened again. 28.12: diagrams saved earlier as separate records
+// do not stop it: the game is added, those records stay with their progress.
 const AU = 'r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4';
 const BU = 'r1bq1rk1/2p1bppp/p1np1n2/1p2p3/4P3/1BP2N2/PP1P1PPP/RNBQR1K1 w - - 1 9';
 const TEXTS = ['1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ⓓ0 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6', '8. c3 O-O ⓓ0 9. h3 Na5 10. Bc2 c5 1-0'];
@@ -526,7 +528,7 @@ test('a game whose diagrams all met the moves is merged by itself; the coach\'s 
   expect(errors).toEqual([]);
 });
 
-test('diagrams saved earlier as separate records are not merged without the question', async ({ page }) => {
+test('diagrams saved earlier as separate records stay, the game is added next to them without a question', async ({ page }) => {
   const errors = await openApp(page);
   const name = 'Синтетическая книга, старая.pdf', items = page.locator('#items .item'), box = page.locator('#sr-game');
   // the scan as an earlier version left it: both diagrams confirmed as separate records (no text yet)
@@ -539,16 +541,22 @@ test('diagrams saved earlier as separate records are not merged without the ques
   // now the text of the pages is there and every diagram meets the moves
   file = await putScan(page, name, TEXTS, [res(0, 0, AU), res(1, 0, BU)].map((r) => ({ ...r, status: 'confirmed' })));
   await openReview(page, file);
-  await expect(box).toContainText('Партия из текста книги: 2 диаграммы, стр. 1–2. Объединить?');
+  await page.locator('#sr-filter').selectOption('all');
+  await expect(box).toContainText('Одна партия: 2 диаграммы, стр. 1–2.');
+  await expect(box).toContainText('Собрана сама');
+  await expect(box.locator('[data-g=merge]')).toHaveCount(0);
   await page.locator('.sr-act [data-close]').click();
-  await expect(items).toHaveCount(2);
-  // the coach agrees: one game instead of the two records
+  await expect(items).toHaveCount(3);
+  await expect(page.locator('#items .lib-part')).toHaveText(['Партии 1', 'Позиции 2']);
+  await expect(items.first()).toContainText('Партия, стр. 1–2');
+  await expect(items.first()).toContainText('собрана сама, не проверена');
+  // the coach looked at the game: the mark goes, the two records stay
   await openReview(page, file);
-  await box.locator('[data-g=merge]').click();
-  await expect(box).toContainText('Одна партия');
+  await page.locator('#sr-filter').selectOption('all');
+  await box.locator('[data-g=accept]').click();
   await page.locator('.sr-act [data-close]').click();
-  await expect(items).toHaveCount(1);
-  await expect(items).toContainText('Партия, стр. 1–2');
+  await expect(items).toHaveCount(3);
+  await expect(items.first()).not.toContainText('не проверен');
   expect(errors).toEqual([]);
 });
 

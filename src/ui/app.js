@@ -24,11 +24,11 @@ import { createRecordDialog } from './record-dialog.js';
 import { createScanDialog, SCAN_DPI } from './scan-dialog.js';
 import { ocrClose } from '../scan/ocr.js';
 import { processScanPage, readScanPageText, onScanResults, setScanResultsHandler, profileName, learnBoard, recognizeAgain, referenceFromScan, linksPageText } from '../scan/process.js';
-import { openScanReview } from './scan-review.js';
+import { openScanReview, createReading } from './scan-review.js';
 import { saveJob, getImages, getPageText, getPageLayer, getLinksText, putLinksText } from '../scan/scan-store.js';
-import { openScanSource } from '../scan/source.js';
-import { scanBookName, scanUpdate, looseItems, mergeScanItems, puzzleIdOf, firstFilter } from '../scan/to-items.js';
-import { keyCount, keyPage, keyLabel, keyBarHTML, clampKey, lineOf, lineSource, storeLineText, keyAt, lineKeys, keyNode } from './key-positions.js';
+import { openScanSource, fileFingerprint } from '../scan/source.js';
+import { scanBookName, updateScanBook, puzzleIdOf, firstFilter, isScanGame, forgetGame, recallGame, spotOf } from '../scan/to-items.js';
+import { keyCount, keyPage, keyLabel, keyBarHTML, clampKey, lineOf, lineSource, storeLineText, keyAt, lineKeys, keyNode, opensAtStart } from './key-positions.js';
 import { pathNode } from '../core/key-lines.js';
 import { BOOK_NAME_MAX, cleanTitle, isAppBookName, legacyScanBookName, findScanBook } from '../books/book-name.js';
 import { resultLabel } from './record.js';
@@ -57,13 +57,15 @@ import { savePageImages } from '../pdf-import/page-images.js';
     stopEngineRun();
     Live.itemLeaving();
     S.book = book; S.item = item; S.hint = null; S.sel = null; S.dots = []; S.msg = null;
-    // a game of several book diagrams opens at its first key position (or the one asked for):
-    // the line it is on (core/key-lines.js), at the half-move where the diagram stands
+    // a game of several book diagrams opens at the key position asked for: the line it is on
+    // (core/key-lines.js), at the half-move where the diagram stands. Without one: a game known from
+    // its first move at the start position, a fragment at its first diagram
+    var atStart = !(opts && opts.key != null) && opensAtStart(item);
     S.keyIdx = clampKey(item, (opts && opts.key) || 0);
-    S.keyLine = lineOf(item, S.keyIdx);
+    S.keyLine = atStart ? -1 : lineOf(item, S.keyIdx);
     var src = lineSource(item, S.keyLine);
     var r = Core.parseMovetext(src.fen, src.text);
-    S.root = r.root; S.cur = keyCount(item) ? keyNode(S.root, item, S.keyIdx) : S.root;
+    S.root = r.root; S.cur = keyCount(item) && !atStart ? keyNode(S.root, item, S.keyIdx) : S.root;
     S.flipped = item.startFen.split(' ')[1] === 'b' && item.type === 'puzzle';
     if (r.err && !silent) toast('Ход «' + r.err.token + '» нельзя сыграть после «' + r.err.before + '». Откройте «Править текст», чтобы исправить.', 'warn');
     lsSet('st.last', { b: book.id, i: item.id });
@@ -432,11 +434,13 @@ import { savePageImages } from '../pdf-import/page-images.js';
     var ll = $('#lib-lesson'); if (ll) ll.hidden = !inLesson;
     var ds = $('#due-strip'); if (ds) ds.innerHTML = inLesson ? '' : dueStripHTML(dueQueue(S.books, Date.now()).length);
     var ih = $('#items'), book = S.book;
-    $$('.chip').forEach(function (c) { c.classList.toggle('on', c.getAttribute('data-f') === S.filter); });
+    // a scanned book with games: the games, and «Позиции» — its diagrams that are no part of a game
+    var ofGames = !!book && book.items.some(isScanGame);
+    $$('.chip').forEach(function (c) { var f = c.getAttribute('data-f'); c.classList.toggle('on', f === S.filter); if (f === 'puzzle') c.textContent = ofGames ? 'Позиции' : 'Задачи'; });
     if (!book) { ih.innerHTML = ''; return; }
     // the coach's set without "allow the solution": no "edit moves" button (it would show the solution)
     // the coach's puzzles cannot be deleted from the student's set (design review, P1)
-    ih.innerHTML = itemsHTML(filterItems(book.items, S.filter, S.q), S.item && S.item.id, S.q, { noEdit: solutionLocked(book, { type: 'puzzle' }) || inLesson, noDelete: isRemoteBook(book) || inLesson, now: Date.now() });
+    ih.innerHTML = itemsHTML(filterItems(book.items, S.filter, S.q), S.item && S.item.id, S.q, { noEdit: solutionLocked(book, { type: 'puzzle' }) || inLesson, noDelete: isRemoteBook(book) || inLesson, now: Date.now(), groups: ofGames });
   }
 
   // ================= «Задания» (student) =================
@@ -617,26 +621,100 @@ import { savePageImages } from '../pdf-import/page-images.js';
     getDl: function () { return Dl; }, live: function () { return Live; },
     solutionHidden: function () { return solutionLocked(S.book, { type: 'puzzle' }); },
     setActiveEditor: function (v) { activeEditor = v; },
-    openScan: function (file) { return scanDialog.open(file); },
+    openScan: function (file) { return scanDialog.open(file).then(function (m) { watchScan(m, file); return m; }); },
     showBoard: function () { showBoard(); }
   };
   // scanned books (ui/scan-dialog.js); page processing is plugged in by scan/process.js
   var scanDialog = createScanDialog({ processPage: processScanPage, readText: readScanPageText, onResults: onScanResults });
-  // stage D: found diagrams go to the review screen; confirmed ones are added to «<file> (скан)»
+  // stage D: found diagrams go to the review screen; confirmed ones are added to «<file> (скан)».
+  // The games are put together and added by themselves at the end of a scan (28.12): the reading of
+  // the scan (ui/scan-review.js createReading) starts there and goes on in the review screen, if opened.
+  /** @type {Record<string, any>} */ var scanRuns = {}; // book file -> { state, o, reading }: its games are read now (or were last)
+  var takeState = null; // watchScan asks the dialog for the scan it holds
   setScanResultsHandler(function (state, file, modal) {
+    if (takeState) { takeState(state); return; }
     if (modal) modal.close();
+    var run = scanRuns[state.fingerprint];
+    if (!run || run.reading.V.stopped || (run.state !== state && !run.reading.V.textBusy)) run = newScanRun(state, file);
+    openScanReview(Object.assign(run.o, { reading: run.reading }));
+  });
+  function newScanRun(state, file) {
+    var fp = state.fingerprint, o = scanBookOf(state, file);
+    if (scanRuns[fp]) scanRuns[fp].reading.stop();
+    return (scanRuns[fp] = { state: state, o: o, reading: createReading(o) });
+  }
+  // The scan dialog: when it says «Готово», the games of the book are read and go into the book; while
+  // it reads pages again, the reading of the games stops (it starts anew after them).
+  function watchScan(m, file) {
+    if (!m || !m.el) return;
+    var seen = null, fp = fileFingerprint(file);
+    function look() {
+      if ($('#sc-stop', m.el)) { if (scanRuns[fp]) scanRuns[fp].reading.stop(); return; }
+      var end = $('#sc-more', m.el), btn = $('#sc-review', m.el); // (the last screen of a scan)
+      if (!end || !btn || end === seen) return;
+      seen = end;
+      var state = null; takeState = function (st) { state = st; };
+      try { btn.click(); } finally { takeState = null; }
+      if (state) bookReady(state, file, m);
+    }
+    new MutationObserver(look).observe(m.el, { childList: true, subtree: true });
+    look();
+  }
+  function bookReady(state, file, m) {
+    var run = newScanRun(state, file), rd = run.reading, line = document.createElement('p');
+    line.className = 'sc-book'; line.id = 'sc-book'; line.setAttribute('role', 'status');
+    line.textContent = 'Собираю партии книги…';
+    var act = $('.modal-act', m.el); if (act) act.parentNode.insertBefore(line, act);
+    rd.ui = {
+      progress: function () { var p = rd.V.textProgress; if (p) line.textContent = 'Собираю партии книги: часть ' + (p[0] + 1) + ' из ' + p[1] + '… Это окно можно закрыть, само приложение — нет.'; },
+      end: function (res) {
+        var b = run.o.book(), n = b ? b.items.filter(isScanGame).length : 0, asks = rd.asks();
+        var more = asks ? ' Ещё ' + countLabel(asks, 'партия', 'партии', 'партий') + ' под вопросом: нажмите «Проверить найденное».' : '';
+        var open = b && n ? { label: 'Открыть книгу', run: function () { m.close(); showBook(b); } } : undefined;
+        var text = res.error ? 'Партии не собраны: ' + res.error + '. Нажмите «Проверить найденное».'
+          : n ? 'В книге «' + b.name + '» ' + countLabel(n, 'партия', 'партии', 'партий') + '.' + more : asks ? 'Сами партии не собрались.' + more : '';
+        if (!line.isConnected) { if (text && (res.games || res.error)) toast(text, res.error ? 'warn' : '', open); return; }
+        line.hidden = !text; line.className = 'sc-book ' + (res.error ? 'is-bad' : 'is-ok'); line.textContent = text;
+        if (open) { var bt = document.createElement('button'); bt.type = 'button'; bt.className = 'btn'; bt.id = 'sc-open'; bt.textContent = open.label; bt.addEventListener('click', open.run); line.append(' ', bt); }
+      }
+    };
+    rd.read();
+  }
+  // the open record of the book was read again: the board takes the new one and stays at the same
+  // move (the reading may end while the coach looks at it); or it was replaced by another record
+  function openAgain(book) {
+    var was = S.item, now = book.items.filter(function (it) { return it.id === was.id; })[0];
+    if (!now) { S.item = null; S.root = Core.makeRoot(); S.cur = S.root; S.mode = 'analyse'; S.solve = null; S.keyIdx = 0; S.keyLine = -1; renderAll(); return; }
+    var a = lineSource(was, S.keyLine), b = lineSource(now, S.keyLine);
+    if (a.fen === b.fen && a.text === b.text) { S.item = now; return; }
+    var path = []; for (var n = S.cur; n && n.parent; n = n.parent) path.unshift(n.san);
+    var pane = S.pane;
+    loadItem(book, now, true);
+    S.pane = pane; renderPane();
+    var at = S.mode === 'solve' ? null : pathNode(S.root, path);
+    if (at) go(at);
+  }
+  function showBook(book) {
+    S.book = book; S.filter = firstFilter(book); S.q = ''; var q = $('#q'); if (q) q.value = '';
+    if (nav.section() !== 'tetrad') nav.go('tetrad');
+    if (window.innerWidth < 900) S.pane = 'lib';
+    renderAll();
+  }
+  // what the review screen and the reading need from the app for one scan
+  function scanBookOf(state, file) {
     var name = scanBookName(file.name), oldName = legacyScanBookName(file.name), prof = profileName(file), fp = state.fingerprint, touched = false;
+    function found() { return findScanBook(S.books, fp, name, oldName); }
     function scanBook() {
-      var b = findScanBook(S.books, fp, name, oldName);
+      var b = found();
       if (b) { if (fp && !b.scanFp) b.scanFp = fp; return b; }
       // another file with the same name: «… (скан) 2»
       for (var free = name, k = 2; S.books.some(function (x) { return !x.remote && x.name === free; }); k++) free = name + ' ' + k;
-      b = { id: uid('b'), name: free, scanFp: fp, created: Date.now(), items: [] };
-      S.books.push(b);
-      return b;
+      return { id: uid('b'), name: free, scanFp: fp, created: Date.now(), items: [] };
     }
-    openScanReview({
-      state: state, profile: prof,
+    /** @param {string} id */
+    function inBook(id) { var b = found(); return !!b && b.items.some(function (it) { return spotOf(it) === id; }); }
+    return {
+      state: state, profile: prof, book: found, inBook: inBook,
       save: function (st) { return saveJob(st); },
       getImages: function (id) { return getImages(fp, id); },
       pageText: function (page) { return getPageText(fp, page); },
@@ -653,32 +731,21 @@ import { savePageImages } from '../pdf-import/page-images.js';
         } finally { if (src.close) src.close(); ocrClose(); }
       },
       // is this diagram in the book as a record of its own?
-      savedAlone: function (r) {
-        var b = findScanBook(S.books, fp, name, oldName), id = puzzleIdOf(r);
-        return !!b && b.items.some(function (it) { return it.id === id; });
-      },
-      addToBook: function (results) {
-        var book = scanBook();
-        // diagrams merged into one game become one 'game' record (scan/games.js)
-        var up = scanUpdate(results, state.results, book.name, fp);
-        var res = mergeScanItems(book, up.items, up.remove);
+      savedAlone: function (r) { return inBook(puzzleIdOf(r)); },
+      // records of these diagrams and the games of the reading (scan/to-items.js updateScanBook);
+      // null: there was nothing to put into a new book
+      addToBook: function (results, opts) {
+        var book = scanBook(), res = updateScanBook(book, Object.assign({ touched: results, all: state.results, source: book.name, fp: fp }, opts));
+        if (S.books.indexOf(book) < 0) { if (!book.items.length) return null; S.books.push(book); }
         Store.put(JSON.parse(JSON.stringify(book)));
-        touched = book;
-        // a record replaced by the game (or the other way round) that is open on the board
-        if (S.item && S.book === book && book.items.indexOf(S.item) < 0) { S.item = null; S.root = Core.makeRoot(); S.cur = S.root; S.keyIdx = 0; S.keyLine = -1; }
+        if (res.added || res.updated || res.removed) touched = book;
+        if (S.item && S.book === book && book.items.indexOf(S.item) < 0) openAgain(book);
         // the pictures of the pages with diagrams stay on the device: the panel «Страница книги»
         var pg = [];
-        up.items.forEach(function (it) { (it.keys || [{ page: it.srcPage }]).forEach(function (k) { if (pg.indexOf(k.page) < 0) pg.push(k.page); }); });
+        res.items.forEach(function (it) { (it.keys && it.keys.length ? it.keys : [{ page: it.srcPage }]).forEach(function (k) { if (pg.indexOf(k.page) < 0) pg.push(k.page); }); });
         if (pg.length) savePageImages(file, pg, null, fp).catch(function () {});
-        return { added: res.added, updated: res.updated, removed: res.removed, name: book.name };
-      },
-      // games printed without a diagram: records with moves only
-      addGames: function (games) {
-        var book = scanBook(), items = looseItems(games, book.name, fp), res = mergeScanItems(book, items, []);
-        Store.put(JSON.parse(JSON.stringify(book)));
-        touched = book;
-        savePageImages(file, items.map(function (it) { return it.srcPage; }).filter(function (p, i, a) { return a.indexOf(p) === i; }), null, fp).catch(function () {});
-        return { added: res.added, updated: res.updated, name: book.name };
+        renderLibrary();
+        return { added: res.added, updated: res.updated, removed: res.removed, games: res.games, name: book.name };
       },
       learn: function (boardUrl, cells) { return learnBoard(prof, boardUrl, cells); },
       again: function (result, boardUrl) { return recognizeAgain(result, boardUrl, prof); },
@@ -687,8 +754,8 @@ import { savePageImages } from '../pdf-import/page-images.js';
           .then(function (ref) { return ref ? Refs.add(ref) : 0; });
       },
       onClose: function () { if (touched) { S.book = touched; S.filter = firstFilter(touched); if (nav.section() !== 'tetrad') nav.go('tetrad'); } renderAll(); }
-    });
-  });
+    };
+  }
   var openProgress = createProgressDialog(dialogCtx).openProgress;
   var dataDialog = createDataDialog(dialogCtx), openData = dataDialog.openData;
   var importDialog = createImportDialog(dialogCtx), openImport = importDialog.openImport, editItem = importDialog.editItem;
@@ -878,6 +945,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
     var it = book.items[idx], wasOpen = S.item && S.item.id === iid;
     book.items = book.items.filter(function (x) { return x !== it; });
     if (wasOpen) { S.item = null; S.root = Core.makeRoot(); S.cur = S.root; }
+    forgetGame(book, it); // a game of a scanned book does not come back by itself
     Store.save(book);
     if (it.shared && gamesHook) { try { gamesHook(it, true); } catch (e) { /* offline */ } }
     renderAll();
@@ -885,6 +953,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
       if (book.items.indexOf(it) >= 0) return;
       var pos = Math.min(idx, book.items.length);
       book.items = book.items.slice(0, pos).concat([it], book.items.slice(pos));
+      recallGame(book, it);
       Store.save(book);
       if (it.shared && gamesHook) { try { gamesHook(it); } catch (e) { /* offline */ } }
       if (wasOpen && S.book === book) loadItem(book, it, true); else renderAll();

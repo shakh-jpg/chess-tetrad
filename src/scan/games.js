@@ -10,8 +10,9 @@
 // Only a merged group becomes one 'game' item (scan/to-items.js): one the coach confirmed, or
 // one merged without asking (23.12, autoMerge below):
 //   r.auto   the key of the group (autoKey) on each of its diagrams, when every diagram of the group
-//            is reached by moves read from the book. The coach's answers always win over it, and a
-//            group with diagrams saved earlier as separate records is still asked about.
+//            is reached by moves read from the book, or the book prints it as one game. The coach's answers always win over it. Diagrams
+//            confirmed one by one before do not stop it (28.12): their records stay in the book next
+//            to the game (scan/to-items.js scanUpdate keep), a student may have progress on them.
 // Text first (scan/book-text.js, scan/text-games.js): where the page text was read, the games come
 // from the text — r.tg is the id of the game the diagram is in ('' none) and the game's first
 // diagram holds the reading (r.tgame). The coach accepts such a game («Объединить»: r.game = its
@@ -20,7 +21,7 @@
 // The better of the two readings per game (scan/best-of.js): r.rd === 'links' — this diagram's
 // game is read by the diagram links although its page text was read.
 import { reachable } from './same-game.js';
-import { linkOk } from './game-moves.js';
+import { linkOk, gameLines } from './game-moves.js';
 
 /**
  * @typedef {{ id: string, page: number, index: number, fen: string, task?: boolean, valid?: boolean,
@@ -110,7 +111,7 @@ export function previousOf(results, r) {
 /**
  * How many diagrams of a game read from the text its moves reach. A diagram where the reading had
  * to start again is not reached, though the reading counts it as found (BookGame.found).
- * @param {Group} g
+ * @param {{ members: Diagram[], text?: any }} g
  */
 export function reachedByText(g) {
   return g.members.filter(function (r, i) {
@@ -149,18 +150,48 @@ function refused(g, results) {
 }
 
 /**
- * Merges the games that need no question (23.12): every diagram met the moves (allMet), the coach
- * did not refuse, and no diagram is in the book already as a record of its own (`saved`: a student
- * may have progress on it). Computed again after every reading. Returns the groups merged now that
+ * Does the book itself say these diagrams are one game (28.12)? They stand between its printed header
+ * (players or number) with move 1 after it and the next game, and each can follow the one before.
+ * Then nothing is left to ask even where the moves broke off: what was not confirmed has its «?».
+ * Its beginning must be read, though (ten moves before the first break): a stub is asked about.
+ * @param {Group} g
+ */
+export function printedGame(g) {
+  var m = /** @type {any[]} */ (g.members), holder = m.find(function (r) { return !!r.tgame; }), t = g.text || (holder && holder.tgame);
+  if (!t || !t.tags || !(t.tags.White || t.tags.Black || t.tags.No) || t.start !== 'start' || t.timedOut || firstLine(g) < BEGINNING) return false;
+  // (read by the links: the same diagrams as in the text between the headers)
+  if (!g.text && !(t.members && t.members.length === m.length && m.every(function (r) { return t.members.indexOf(r.id) >= 0; }))) return false;
+  return m.every(function (r, i) { return i === 0 || reachable(m[i - 1].fen, r.fen).ok; });
+}
+
+var BEGINNING = 20; // half-moves
+/** Half-moves read before the first break. @param {Group} g */
+function firstLine(g) {
+  if (g.text) return g.text.lines[0].ti.length;
+  var gl = gameLines(/** @type {any[]} */ (g.members));
+  return gl.lines['-1'].sans.length;
+}
+
+/** Half-moves a game needs to go into the book by itself (two moves). */
+export var MIN_PLIES = 3;
+/** @param {Group} g */
+function scrap(g) {
+  if (g.text) return g.text.main < MIN_PLIES;
+  return g.members.reduce(function (n, /** @type {any} */ r, i) { return n + (i ? r.seg.moves.length : r.lead && r.lead.ok ? r.lead.moves.length : 0); }, 0) < MIN_PLIES;
+}
+
+/**
+ * Merges the games that need no question (23.12): every diagram met the moves (allMet) or the book
+ * prints them as one game (printedGame), it is not a scrap, and the coach did not refuse. Computed again after every reading. Returns the groups merged now that
  * were not before.
- * @param {Diagram[]} results @param {Object<string, boolean>} [saved] diagram ids
+ * @param {Diagram[]} results
  * @returns {Group[]}
  */
-export function autoMerge(results, saved) {
+export function autoMerge(results) {
   /** @type {Object<string, string|undefined>} */ var was = {};
   results.forEach(function (r) { was[r.id] = r.auto; delete r.auto; });
   return scanGroups(results).filter(function (g) {
-    if (g.merged || !allMet(g) || refused(g, results) || g.members.some(function (r) { return !!saved && saved[r.id]; })) return false;
+    if (g.merged || !(printedGame(g) || (allMet(g) && !scrap(g))) || refused(g, results)) return false;
     var key = autoKey(g.id, g.members);
     g.members.forEach(function (r) { r.auto = key; });
     return g.members.some(function (r) { return was[r.id] !== key; });
@@ -168,11 +199,13 @@ export function autoMerge(results, saved) {
 }
 
 /**
- * A game merged without asking is as good as confirmed once a position of it is confirmed: the
- * record is in the book then, a later reading must not take it apart. @param {Diagram[]} results
+ * A game merged without asking is as good as confirmed once the coach confirms a position of it with
+ * the game on the screen. seen: the diagrams confirmed just now; one confirmed before the game was
+ * put together says nothing about the game (without the list: any confirmed diagram).
+ * @param {Diagram[]} results @param {Diagram[]} [seen]
  */
-export function settleMerged(results) {
-  scanGroups(results).forEach(function (g) { if (g.byApp && g.members.some(function (r) { return r.status === 'confirmed'; })) mergeGroup(g); });
+export function settleMerged(results, seen) {
+  scanGroups(results).forEach(function (g) { if (g.byApp && g.members.some(function (r) { return r.status === 'confirmed' && (!seen || seen.indexOf(r) >= 0); })) mergeGroup(g); });
 }
 
 /**
@@ -187,16 +220,16 @@ export function carryMerged(before, results) {
 }
 
 /**
- * Merged games of the book that a new reading alone took apart (the coach did not cut, refuse, skip
- * or change them): the record stays in the book until the coach answers.
+ * Merged games of the book (put there by the app or by the coach) that a new reading alone took
+ * apart (the coach did not cut, refuse, skip or change them): the record stays in the book until
+ * the coach answers.
  * @param {Group[]} before @param {Group[]} after
  */
 export function keptGames(before, after) {
   /** @type {Object<string, boolean>} */ var now = {};
   after.forEach(function (g) { if (g.merged) g.members.forEach(function (r) { now[r.id] = true; }); });
   return before.filter(function (g) {
-    return g.merged && g.members.some(function (r) { return r.status === 'confirmed'; }) &&
-      g.members.every(function (r, i) { return !now[r.id] && chainable(r) && r.game !== 'no' && (i === 0 || r.join !== 'no'); });
+    return g.merged && g.members.every(function (r, i) { return !now[r.id] && chainable(r) && r.game !== 'no' && (i === 0 || r.join !== 'no'); });
   });
 }
 
@@ -205,6 +238,8 @@ export function mergeGroup(g) {
   if (g.text) { g.members.forEach(function (r) { r.game = g.id; }); return; }
   g.members.slice(1).forEach(function (r) { r.join = 'yes'; });
 }
+/** «Партия верна»: a game the app put together is right, its positions too. @param {Group} g */
+export function acceptGroup(g) { mergeGroup(g); g.members.forEach(function (r) { r.status = 'confirmed'; }); }
 /** «Не объединять»: every diagram of the group on its own. @param {Group} g */
 export function splitGroup(g) {
   if (g.text) { g.members.forEach(function (r) { r.game = 'no'; }); return; }
