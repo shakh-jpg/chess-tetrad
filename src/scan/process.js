@@ -5,7 +5,7 @@
 //    book's learned samples after the coach corrects a few boards (stage D).
 import { findBoards, readMarker } from './boards.js';
 import { recognizeBoardAuto, recognizeSquares, recognizeSquaresCnn, boardSquares, grayToCanvas } from './recognize.js';
-import { altsFrom } from './review.js';
+import { altsFrom, CONFIDENT } from './review.js';
 import { readMoves, readPageMoves, tokenize, toMovetext } from './moves.js';
 import { diagramNumbers } from './answers.js';
 import { ocrPage, ocrPageLinks } from './ocr.js';
@@ -86,6 +86,10 @@ export async function processScanPage(img, page, file, opts) {
   for (var k = 0; k < boards.length; k++) {
     var b = boards[k], mk = readMarker(img, b);
     var rec = await recognizeBoardAuto(img, b, mk, samples);
+    // a piece of a photograph or a drawing: no result. The other diagrams keep their index: ids, the
+    // marks in the page text and the book's items refer to it
+    if (rec.frame === 'picture') continue;
+    if (rec.frame === 'doubt') doubtFrame(rec);
     var r = {
       id: page + ':' + k, page: page, index: k,
       fen: rec.fen, side: rec.side, sideKnown: rec.sideKnown, task: rec.task,
@@ -106,6 +110,12 @@ export async function processScanPage(img, page, file, opts) {
   }
   if (ocr) pageMoves(out, out.length ? out[0].text : '');
   return out;
+}
+
+/** A frame that may be a picture stays for the coach: said on the review screen, never among the «confident» ones. */
+function doubtFrame(rec) {
+  if (!rec.valid) rec.problems = rec.problems.concat('возможно, это рисунок, а не диаграмма');
+  rec.conf = Math.min(rec.conf, CONFIDENT.conf / 2);
 }
 
 /**
