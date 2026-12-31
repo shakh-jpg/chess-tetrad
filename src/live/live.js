@@ -11,6 +11,7 @@ import { createLessonSession } from './session.js';
 import { cleanText } from './protocol.js';
 import { cloudBackend, testBackend, lessonsMissing } from './backend.js';
 import { countLabel } from '../ui/plural.js';
+import { itemBook } from '../ui/item-book.js';
 import { createTally, scoreLine, lessonSection } from './tally.js';
 
 var OWN_BOOKS = [LESSONS_BOOK, RECORD_BOOK, 'Мои позиции'];
@@ -129,7 +130,8 @@ export function createLive(ctx) {
   function isOwnItem() {
     var it = S.item;
     if (!it || it.recorded || it.source === 'live') return true;
-    return !!(S.book && !S.book.remote && OWN_BOOKS.indexOf(S.book.name) >= 0);
+    var book = itemBook(S);
+    return !!(book && !book.remote && OWN_BOOKS.indexOf(book.name) >= 0);
   }
   function hooks(asCoach) {
     return {

@@ -5,6 +5,7 @@
 //     student's card (statistics, the student's games, assign a set, parents' report, code, delete).
 //   * «Профиль → Данные» (dialog): the coach's cloud copy (download / open).
 // The role (coach / student / none) drives the sections (ui/shell.js).
+import { itemBook } from './item-book.js';
 import { CONFIG } from '../sync/config.js';
 import { CAPTCHA, getCaptchaToken, captchaErrorText } from '../sync/captcha.js';
 import { loadClient } from '../sync/client.js';
@@ -299,9 +300,7 @@ export function initAccount(ctx) {
   function errMsg(e) { var t = String((e && e.message) || e || ''); if (captchaErrorText(e)) return captchaErrorText(e); return /Failed to fetch|NetworkError|Load failed|network/i.test(t) ? 'Нет связи с облаком. Проверьте интернет.' : 'Ошибка: ' + t; }
 
   function renderSignedOut(m, body, note) {
-    body.innerHTML =
-      '<div class="acc-grid">' +
-      '<section class="acc-card"><h4>Я ученик</h4>' +
+    var forStudent = '<section class="acc-card"><h4>Я ученик</h4>' +
       '<div class="seg acc-tabs" role="tablist"><button class="btn on" id="acc-tab-code" role="tab" aria-selected="true">По коду</button><button class="btn" id="acc-tab-pass" role="tab" aria-selected="false">По логину и паролю</button></div>' +
       '<div id="acc-by-code"><p class="hint-note">Введите код, который дал тренер. Почта не нужна.</p>' +
       '<label class="fld">Код<input id="acc-code" type="text" class="mono" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH-JKMN" maxlength="20"></label>' +
@@ -310,7 +309,10 @@ export function initAccount(ctx) {
       '<label class="fld">Логин<input id="acc-login" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="30"></label>' +
       '<label class="fld">Пароль<input id="acc-lpass" type="password" autocomplete="current-password" maxlength="72"></label>' +
       '<button class="btn primary" id="acc-login-go">Войти</button><p id="acc-login-st" class="status"></p>' +
-      '<p class="hint-note">Забыли пароль? Попросите у тренера новый код, войдите по нему и придумайте новый пароль.</p></div></section>' +
+      '<p class="hint-note">Забыли пароль? Попросите у тренера новый код, войдите по нему и придумайте новый пароль.</p></div></section>';
+    // came by a coach's invitation: the coach's card is first (on a phone it was below the fold)
+    body.innerHTML =
+      '<div class="acc-grid">' + (pendingInvite() ? '' : forStudent) +
       '<section class="acc-card"><h4>Я тренер</h4>' +
       (pendingInvite() ? '<div class="status good" id="acc-invited"><b>Вас пригласили тренером.</b><ol class="acc-steps">' +
         '<li>Введите почту и придумайте пароль (' + COACH_PASSWORD_RULE + ') → «Зарегистрироваться».</li>' +
@@ -327,7 +329,7 @@ export function initAccount(ctx) {
         ? '<div class="seg wrap"><button class="btn primary" id="acc-up">Зарегистрироваться</button><button class="btn" id="acc-in">Войти</button><button class="btn" id="acc-link">Ссылка на почту</button></div>'
         : '<div class="seg wrap"><button class="btn primary" id="acc-in">Войти</button><button class="btn" id="acc-up">Зарегистрироваться</button><button class="btn" id="acc-link">Ссылка на почту</button></div>') +
       '<button class="btn link" id="acc-forgot" type="button">Забыли пароль?</button>' +
-      '<p id="acc-coach-st" class="status"></p></section></div>' +
+      '<p id="acc-coach-st" class="status"></p></section>' + (pendingInvite() ? forStudent : '') + '</div>' +
       '<p class="hint-note">В облаке хранятся только ник ученика, назначенные наборы (позиции и ходы), прогресс и партии, которые ученик записал сам. Книги и PDF остаются на устройстве тренера. Подробнее — <a href="' + RULES_URL + '" target="_blank" rel="noopener">«Правила и данные»</a>.</p>';
     var codeIn = body.querySelector('#acc-code'), jst = body.querySelector('#acc-join-st');
     function tab(pass) {
@@ -407,7 +409,7 @@ export function initAccount(ctx) {
     body.innerHTML = '<p class="status good">Вы ученик: <b>' + esc(p.nick || '') + '</b>' + (p.coach_name ? ' · тренер: ' + esc(p.coach_name) : '') + '.</p>' +
       '<p class="hint-note">Наборов от тренера: ' + remote.length + '. Последняя синхронизация: ' + (sync.state.lastSync ? new Date(sync.state.lastSync).toLocaleTimeString('ru-RU') : '—') + '.</p>' +
       (sync.state.gamesLimit ? '<p class="status warn">В облаке уже много ваших партий: новые тренеру не отправляются. Удалите старые партии из «Мои партии» или скажите тренеру.</p>' : '') +
-      '<button class="btn primary" id="acc-sync">Синхронизировать сейчас</button><p id="acc-sync-st" class="status"></p>' +
+      '<div class="seg wrap"><a class="btn primary" href="#/tasks" data-close>Открыть «Задания»</a><button class="btn" id="acc-sync">Синхронизировать сейчас</button></div><p id="acc-sync-st" class="status"></p>' +
       '<p class="hint-note" id="acc-my-login">Логин: …</p><button class="btn" id="acc-set-pass">Сменить пароль</button>' +
       '<p class="hint-note">Решайте задачи и без интернета — прогресс отправится тренеру, когда связь появится. Партии, которые вы записываете в «Тетрадь → + Новая партия», тоже видит тренер. Другой телефон или компьютер? Войдите там по логину и паролю: прогресс будет тот же.</p>' +
       '<div class="seg wrap st-more"><button class="btn danger" id="acc-st-out">Выйти из аккаунта</button></div>';
@@ -504,8 +506,10 @@ export function initAccount(ctx) {
     if (!list.length) return 0;
     var ids = list.map(function (b) { return b.id; });
     ids.forEach(function (id) { ctx.Store.del(id); });
+    var open = ctx.S.item && itemBook(ctx.S);
     ctx.S.books = ctx.S.books.filter(function (b) { return ids.indexOf(b.id) < 0; });
-    if (ctx.S.book && ids.indexOf(ctx.S.book.id) >= 0) { ctx.S.book = ctx.S.books[0] || null; ctx.S.item = null; }
+    if (open && ids.indexOf(open.id) >= 0) ctx.S.item = null;
+    if (ctx.S.book && ids.indexOf(ctx.S.book.id) >= 0) ctx.S.book = ctx.S.books[0] || null;
     ctx.renderAll();
     return ids.length;
   }

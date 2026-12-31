@@ -45,10 +45,11 @@ import { playLocked, onPlayLock } from '../play/lock.js';
 import { createPlay } from '../play/play.js';
 import { createBookPage } from './book-page.js';
 import { savePageImages } from '../pdf-import/page-images.js';
+import { itemBook } from './item-book.js';
 
   var activeEditor = null;
   // «Страница книги»: the saved picture of the page of the open diagram (ui/book-page.js)
-  var BookPage = createBookPage({ getBook: function () { return S.book; }, getItem: function () { return S.item; }, getSpot: function () { return keyPage(S.item, S.keyIdx || 0); }, save: function (b) { Store.put(JSON.parse(JSON.stringify(b))); } });
+  var BookPage = createBookPage({ getBook: function () { return itemBook(S); }, getItem: function () { return S.item; }, getSpot: function () { return keyPage(S.item, S.keyIdx || 0); }, save: function (b) { Store.put(JSON.parse(JSON.stringify(b))); } });
 
   // ================= загрузка партии =================
   function curItemRef() { return S.item; }
@@ -82,7 +83,8 @@ import { savePageImages } from '../pdf-import/page-images.js';
       // a game of book diagrams: the moves belong to the line on the board
       storeLineText(S.item, S.keyLine == null ? -1 : S.keyLine, Core.toMovetext(S.root), Core.mainLine(S.root).length);
       // recorded games are written at once (closing the tab right after a move must not lose it)
-      if (S.item.id !== 'live' && S.book) { if (S.item.recorded) Store.put(JSON.parse(JSON.stringify(S.book))); else Store.save(S.book); }
+      var book = itemBook(S);
+      if (S.item.id !== 'live' && book) { if (S.item.recorded) Store.put(JSON.parse(JSON.stringify(book))); else Store.save(book); }
       // a student's own recorded game goes to the coach (sync/sync.js, table student_games)
       if (S.item.shared && gamesHook) { try { gamesHook(S.item); } catch (e) { /* the cloud must not break saving */ } }
     }
@@ -95,7 +97,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
     if (!keyCount(S.item) || Live.editBlocked() || playLocked()) return;
     k = clampKey(S.item, k);
     if (lineOf(S.item, k) === S.keyLine) { var node = keyNode(S.root, S.item, k); S.keyIdx = k; if (node !== S.cur) go(node); else renderAll(); return; }
-    loadItem(S.book, S.item, true, { key: k });
+    loadItem(itemBook(S), S.item, true, { key: k });
   }
   // the key position shown follows the moves: the last diagram of the line reached by now
   function followKey() {
@@ -240,8 +242,8 @@ import { savePageImages } from '../pdf-import/page-images.js';
   }
   // ---- прогресс и повторение: логика в srs/srs.js ----
   function recordResult(kind) {
-    var it = S.item;
-    if (!it || it.id === 'live' || it.type !== 'puzzle' || !S.solve || S.solve.rec || !S.book) return;
+    var it = S.item, book = itemBook(S);
+    if (!it || it.id === 'live' || it.type !== 'puzzle' || !S.solve || S.solve.rec || !book) return;
     // the online lesson: solving together (the coach's board, students' moves, hints) is not anyone's
     // own attempt — the spaced repetition of the coach's books and of the students stays as it was
     if (Live.isOn()) return;
@@ -250,10 +252,10 @@ import { savePageImages } from '../pdf-import/page-images.js';
     applyResult(st, kind, now);
     if (kind !== 'fail') it.solved = true;
     lsSet('st.log', bumpLog(lsGet('st.log', {}), now));
-    Store.save(S.book);
+    Store.save(book);
     // the attempt itself goes to the coach's statistics (only for a coach's set; see sync/sync.js)
     var attempt = { kind: kind, wrong: S.solve.wrong, hints: S.solve.hints, seconds: S.solve.t0 ? Math.round((now - S.solve.t0) / 1000) : null, at: now };
-    if (progressHook) { try { progressHook(S.book, it, attempt); } catch (e) {} }
+    if (progressHook) { try { progressHook(book, it, attempt); } catch (e) {} }
   }
   function finishSolve() {
     S.solve.done = true; S.solve.busy = false;
@@ -270,7 +272,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
     renderAll(); Live.solveChanged();
   }
   // the solution of a puzzle from the coach's set stays hidden until it is solved
-  function lockedNow() { return solutionLocked(S.book, S.item) && S.mode === 'solve' && !!S.solve && !S.solve.done; }
+  function lockedNow() { return solutionLocked(itemBook(S), S.item) && S.mode === 'solve' && !!S.solve && !S.solve.done; }
   function showSolution() {
     if (!S.solve || lockedNow() || Live.controlsBlocked()) return;
     if (!S.solve.done) { recordResult('fail'); S.solve.shown = true; } // shown: not «решено» on the lesson's counter
@@ -374,7 +376,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
     $('#itemtitle').textContent = it ? it.title : 'Выберите партию или задачу';
     var sub = '';
     if (it) {
-      sub = (it.type === 'puzzle' ? 'Задача' : 'Партия') + (it.note ? ' · ' + it.note : '') + (it.plies && it.type !== 'puzzle' ? ' · ' + movesLabel(it.plies) : '') /* a puzzle: no half-moves (children do not read them; design review #21) */ + (it.result && it.result !== '*' ? ' · ' + resultLabel(it.result) : '') + (it.section && !keyCount(it) ? ' · ' + it.section : (S.book ? ' · ' + S.book.name : '')); // a game of book diagrams: the page goes with the position
+      sub = (it.type === 'puzzle' ? 'Задача' : 'Партия') + (it.note ? ' · ' + it.note : '') + (it.plies && it.type !== 'puzzle' ? ' · ' + movesLabel(it.plies) : '') /* a puzzle: no half-moves (children do not read them; design review #21) */ + (it.result && it.result !== '*' ? ' · ' + resultLabel(it.result) : '') + (it.section && !keyCount(it) ? ' · ' + it.section : (S.book ? ' · ' + itemBook(S).name : '')); // a game of book diagrams: the page goes with the position
     } else sub = 'Загрузите книгу или откройте пример слева';
     if (it && keyCount(it)) sub += ' · ' + keyLabel(it, S.keyIdx || 0);
     $('#itemsub').textContent = sub;
@@ -393,7 +395,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
       if (sv.done) {
         html = '<div class="ban good"><strong>' + esc(sv.msg || 'Готово') + '</strong><span>Можно разобрать позицию с движком или перейти дальше.</span><div class="ban-act"><button class="btn" data-act="resetsolve">Ещё раз</button><button class="btn" data-act="analyse">Анализ</button><button class="btn primary" data-act="nextpuzzle">Следующая задача</button></div></div>';
       } else {
-        var locked = solutionLocked(S.book, it), wrongNow = sv.msg === 'Не тот ход. Попробуйте ещё раз.';
+        var locked = solutionLocked(itemBook(S), it), wrongNow = sv.msg === 'Не тот ход. Попробуйте ещё раз.';
         html = '<div class="ban' + (wrongNow ? ' bad' : '') + '"><strong>' + side + ' начинают.</strong><span>' + esc(sv.msg || 'Найдите лучший ход.') + (sv.wrong ? ' Ошибок: ' + sv.wrong + '.' : '') + (locked ? ' Разбор и движок откроются, когда задача будет решена.' : '') + '</span><div class="ban-act"><button class="btn" data-act="hint">Подсказка</button>' +
           (locked ? '<button class="btn" data-act="skip">Пропустить</button>' : '<button class="btn" data-act="solution">Показать решение</button><button class="btn" data-act="analyse">Свободный анализ</button>') + '</div></div>';
       }
@@ -619,7 +621,8 @@ import { savePageImages } from '../pdf-import/page-images.js';
   var dialogCtx = {
     loadItem: loadItem, renderAll: renderAll, renderPane: renderPane, renderLibrary: renderLibrary, nextPuzzle: nextPuzzle,
     getDl: function () { return Dl; }, live: function () { return Live; },
-    solutionHidden: function () { return solutionLocked(S.book, { type: 'puzzle' }); },
+    solutionHidden: function () { return [S.book, itemBook(S)].some(function (b) { return solutionLocked(b, { type: 'puzzle' }); }); },
+    openFirst: openFirst,
     setActiveEditor: function (v) { activeEditor = v; },
     openScan: function (file) { return scanDialog.open(file); },
     showBoard: function () { showBoard(); }
@@ -681,6 +684,15 @@ import { savePageImages } from '../pdf-import/page-images.js';
     var at = S.mode === 'solve' ? null : pathNode(S.root, path);
     if (at) go(at);
   }
+  // a book that has just come: its first record goes on the board, so that a lesson does not start with
+  // the old one. Not in a lesson or a game, where the board is in use. The pane of a phone stays.
+  function openFirst(book) {
+    if (Live.isOn() || playLocked() || (S.item && book.items.indexOf(S.item) >= 0)) return;
+    var first = filterItems(book.items, firstFilter(book), '')[0], pane = S.pane;
+    if (!first) return;
+    loadItem(book, first, true);
+    S.pane = pane; renderPane();
+  }
   function showBook(book) {
     S.book = book; S.filter = firstFilter(book); S.q = ''; var q = $('#q'); if (q) q.value = '';
     if (nav.section() !== 'tetrad') nav.go('tetrad');
@@ -740,7 +752,7 @@ import { savePageImages } from '../pdf-import/page-images.js';
         return getImages(fp, result.id).then(function (im) { return im ? referenceFromScan(result, im.board, prof, fp + ':' + result.id) : null; })
           .then(function (ref) { return ref ? Refs.add(ref) : 0; });
       },
-      onClose: function () { if (touched) { S.book = touched; S.filter = firstFilter(touched); if (nav.section() !== 'tetrad') nav.go('tetrad'); } renderAll(); }
+      onClose: function () { if (touched) { S.book = touched; S.filter = firstFilter(touched); openFirst(touched); if (nav.section() !== 'tetrad') nav.go('tetrad'); } renderAll(); }
     };
   }
   var openProgress = createProgressDialog(dialogCtx).openProgress;
@@ -840,8 +852,10 @@ import { savePageImages } from '../pdf-import/page-images.js';
         if (Live.editBlocked()) return;
         var id = a.getAttribute('data-delbook');
         if (S.delArm === id) {
+          var openBook = S.item && itemBook(S);
           Store.del(id); S.books = S.books.filter(function (b) { return b.id !== id; });
-          if (S.book && S.book.id === id) { S.book = S.books[0] || null; S.item = null; }
+          if (openBook && openBook.id === id) S.item = null;
+          if (S.book && S.book.id === id) S.book = S.books[0] || null;
           S.delArm = null; toast('Книга удалена'); renderAll();
         } else { S.delArm = id; renderLibrary(); setTimeout(function () { if (S.delArm === id) { S.delArm = null; renderLibrary(); } }, 3000); }
         return;
@@ -953,10 +967,11 @@ import { savePageImages } from '../pdf-import/page-images.js';
       var q = S.repQ.shift(), bk = S.books.filter(function (b) { return b.id === q.b; })[0], im = bk && bk.items.filter(function (x) { return x.id === q.i; })[0];
       if (bk && im && im !== S.item) return loadItem(bk, im, false, o);
     }
-    if (!S.book) return;
-    var list = S.book.items, i = list.indexOf(S.item), j;
-    for (j = 1; j <= list.length; j++) { var it = list[(i + j) % list.length]; if (it.type === 'puzzle' && it !== S.item && !it.solved) return loadItem(S.book, it, false, o); }
-    for (j = 1; j <= list.length; j++) { var it2 = list[(i + j) % list.length]; if (it2.type === 'puzzle' && it2 !== S.item) return loadItem(S.book, it2, false, o); }
+    var book = itemBook(S);
+    if (!book) return;
+    var list = book.items, i = list.indexOf(S.item), j;
+    for (j = 1; j <= list.length; j++) { var it = list[(i + j) % list.length]; if (it.type === 'puzzle' && it !== S.item && !it.solved) return loadItem(book, it, false, o); }
+    for (j = 1; j <= list.length; j++) { var it2 = list[(i + j) % list.length]; if (it2.type === 'puzzle' && it2 !== S.item) return loadItem(book, it2, false, o); }
     toast('Других задач в этой книге нет');
   }
 

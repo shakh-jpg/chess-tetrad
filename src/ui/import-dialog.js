@@ -176,7 +176,7 @@ export function createImportDialog(ctx) {
       // pictures of the pages that hold the chosen items (panel «Страница книги»), made in the background
       var byFp = pagesByFile(chosen);
       Object.keys(byFp).forEach(function (k) { if (info.files[k]) savePageImages(info.files[k], byFp[k], null, k).catch(function () {}); });
-      S.book = book; m.close(); toast('Добавлено: ' + countLabel(chosen.length, 'запись', 'записи', 'записей')); renderAll();
+      S.book = book; m.close(); ctx.openFirst(book); toast('Добавлено: ' + countLabel(chosen.length, 'запись', 'записи', 'записей')); renderAll();
       // the new book is in «Тетрадь» (on a phone: its «Библиотека» pane)
       if (nav.section() !== 'tetrad') nav.go('tetrad');
       if (window.innerWidth < 900) { S.pane = 'lib'; renderPane(); }

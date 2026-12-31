@@ -22,6 +22,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   way goes on from what was read. The moves next to the diagrams of a page are read in the background too.
 
 ### Fixed
+- «Тетрадь»: with another book chosen in the list, the open record keeps the name of its own book, its moves and results
+  are saved there (they could be lost), and a coach's set stays locked. After a book is loaded its first record is on the
+  board, so a lesson does not start with the old game.
+- «Аккаунт»: a coach who came by an invitation sees «Я тренер» first; a student has «Открыть «Задания»». On a phone a
+  message no longer covers the buttons at the end of a dialog.
 - Phones and tablets: a message no longer covers the pieces in the scan review; the student's menu is one row on a tablet;
   the board is in the middle of its card when the engine is off; the page fields of the scan window are 44 px high.
 - Scan: a page with a diagram whose king could be taken (its side to move was guessed wrong) was not read at all.

@@ -223,7 +223,6 @@ svg.bd.shake { animation: shake .35s; }
 .toast.warn { background: var(--warn); color: var(--warn-ink); }
 .toast.bad { background: var(--bad); color: var(--bad-ink); }
 .toast.has-act { display: flex; align-items: center; gap: 12px; pointer-events: auto; }
-body:has(.modal-back) .toast { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); top: auto; }
 @media (min-width: 768px) {
   /* tablet and desktop: keep a toast clear of modal buttons (bottom actions and corner «×») */
   body:has(.modal-back) .toast { top: calc(10px + env(safe-area-inset-top, 0px)); bottom: auto; transform: translate(-50%, -20px); max-width: min(calc(100vw - 152px), 432px); }
@@ -734,7 +733,6 @@ a.btn { text-decoration: none; color: inherit; }
   .secnav-i[hidden] { display: none !important; }
   .secnav-i svg { display: block; }
   .secnav-i[aria-current="page"] { background: transparent; color: var(--accent); }
-  .toast { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
   .pwa-bar { bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
   .rec-bar { bottom: 6px; }
   #sec-new .page { padding: 16px; }
@@ -743,14 +741,11 @@ a.btn { text-decoration: none; color: inherit; }
 @media (max-width: 767px) { .page-h { display: none; } .page-lead { margin: 0; } }
 @media (min-width: 768px) { .lib-head .btn[data-act="newgame"] { display: none; } }
 @media (max-width: 767px) {
-  /* on a phone the toast is on top: it must not cover the board, the recording buttons or the bottom
-     bar; over a dialog it sits above the dialog's buttons (body:has(.modal-back) above), except in
-     «Проверка скана» where the piece palette and controls fill the lower half */
-  body:not(:has(.modal-back)) .toast,
-  body:has(.sr-modal) .toast { top: calc(10px + env(safe-area-inset-top, 0px)); bottom: auto; transform: translate(-50%, -20px); }
-  body:has(.sr-modal) .toast { max-width: min(calc(100vw - 152px), 432px); }
-  body:not(:has(.modal-back)) .toast.show,
-  body:has(.sr-modal) .toast.show { transform: translate(-50%, 0); }
+  /* on a phone the toast is on top: it must not cover the board, the recording buttons, the bottom bar
+     or the buttons at the end of a dialog; over a dialog it leaves the corner «×» free */
+  .toast { top: calc(10px + env(safe-area-inset-top, 0px)); bottom: auto; transform: translate(-50%, -20px); }
+  .toast.show { transform: translate(-50%, 0); }
+  body:has(.modal-back) .toast { max-width: min(calc(100vw - 152px), 432px); }
   .toast { width: max-content; }
 }
 .stage-head p, .hint-note, .page-lead { text-wrap: pretty; }
