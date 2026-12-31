@@ -291,6 +291,8 @@ test.describe('without the service worker', () => {
     await expect(page.locator('#sc-reread')).toHaveCount(0); // nothing is read yet
     await page.locator('#sc-go').click();
     await expect(page.locator('#sc-body .status.good')).toContainText('Готово.', { timeout: 200000 });
+    // the games are put together after the scan and saved: the test writes into the same record after that
+    await expect(page.locator('#sc-book.is-ok')).toHaveCount(1, { timeout: 60000 });
     await page.locator('#sc-body [data-close]').click();
     await makeOldText(page);
 
