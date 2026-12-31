@@ -121,6 +121,20 @@ test('a scan ends: the game is in the book with no click, opens at the start pos
   expect(errors).toEqual([]);
 });
 
+test('the worker that reads the games does not start: they are read without it', async ({ page }) => {
+  test.setTimeout(180000);
+  await page.addInitScript(() => {
+    const W = window.Worker; window.refused = 0;
+    window.Worker = function (url, o) { if (/games-worker/.test(String(url))) { window.refused++; throw new Error('refused'); } return new W(url, o); };
+  });
+  const errors = await openApp(page), file = await put(page, 'Синтетическая книга, без воркера.pdf');
+  await scanDialog(page, file);
+  await page.locator('#sc-go').click();
+  await expect(page.locator('#sc-book')).toContainText('1 партия', { timeout: 150000 });
+  expect(await page.evaluate(() => window.refused)).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});
+
 test('phone, 375 px: the line at the end of a scan and the list of the book fit', async ({ page }) => {
   test.setTimeout(180000);
   await page.setViewportSize({ width: 375, height: 812 });

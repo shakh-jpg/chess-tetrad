@@ -16,7 +16,13 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rules without a new scan: only the text of the pages is read again. Confirmed diagrams, titles and moves the coach
   changed stay; it can be stopped and goes on later; a page that is not read keeps its old text.
 
+### Changed
+- Scan: the games of a book are put together in the background, several at once on a computer. The screen no longer stands
+  still, the line under a finished scan says the step, how many are ready and how long is left, and an app closed on the
+  way goes on from what was read. The moves next to the diagrams of a page are read in the background too.
+
 ### Fixed
+- Scan: a page with a diagram whose king could be taken (its side to move was guessed wrong) was not read at all.
 - Scan: pieces of photographs and drawings are no longer offered as positions. A frame that may be a drawing is kept with
   a note and is never counted as confident. Scans made earlier need a new scan for this.
 - Scan: where a row of a table of moves was lost, the game is put back together by the next diagram, the moves put back are
