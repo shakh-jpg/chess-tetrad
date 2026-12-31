@@ -606,7 +606,16 @@ var Chess = function(fen) {
     /* check for castling if: a) we're generating all moves, or b) we're doing
      * single square move generation on the king's square
      */
-    if (!single_square || last_sq === kings[us]) {
+    /* (Changed for this app: the king must stand there. In a diagram read with the wrong side to
+     * move the king can be taken, and castling without it broke the board.)
+     */
+    var home = board[kings[us]]
+    if (
+      (!single_square || last_sq === kings[us]) &&
+      home != null &&
+      home.type === KING &&
+      home.color === us
+    ) {
       /* king-side castling */
       if (castling[us] & BITS.KSIDE_CASTLE) {
         var castling_from = kings[us]
