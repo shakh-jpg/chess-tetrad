@@ -22,6 +22,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   way goes on from what was read. The moves next to the diagrams of a page are read in the background too.
 
 ### Fixed
+- Phones and tablets: a message no longer covers the pieces in the scan review; the student's menu is one row on a tablet;
+  the board is in the middle of its card when the engine is off; the page fields of the scan window are 44 px high.
 - Scan: a page with a diagram whose king could be taken (its side to move was guessed wrong) was not read at all.
 - Scan: pieces of photographs and drawings are no longer offered as positions. A frame that may be a drawing is kept with
   a note and is never counted as confident. Scans made earlier need a new scan for this.
