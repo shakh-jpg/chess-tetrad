@@ -28,7 +28,7 @@ import {
   confirmResult, skipResult, toLearn, LEARN_EVERY
 } from '../scan/review.js';
 import { toMovetext } from '../scan/moves.js';
-import { movesFor } from '../scan/process.js';
+import { movesFor } from '../scan/page-moves.js';
 import {
   scanGroups, groupOf, previousOf, chainable, mergeGroup, splitGroup, splitAt, joinPrevious,
   changedDiagrams, pagesLabel, unrefuse, autoMerge, settleMerged, carryMerged, keptGames, allMet, reachedByText, acceptGroup
@@ -42,6 +42,8 @@ import { movesHTML } from './moves-view.js';
 import { pathNode } from '../core/key-lines.js';
 import { readingUnits, linksMayWin, decide, applyPicks, unitOf, hasOther, pickOther, linksSnapshot, keepBetterLinks } from '../scan/best-of.js';
 import { readLinks } from '../scan/links-run.js';
+import { createEta, etaLabel } from '../scan/scan-job.js';
+import { workerReader, lanesAtOnce } from '../scan/games-run.js';
 import { tagsOf, tagsLabel, gameName, looseTitle, looseIdOf } from '../scan/to-items.js';
 
 var ACCEPT = '<button class="btn primary" data-g="accept">Партия верна</button>';
@@ -68,13 +70,15 @@ export function createReading(o) {
   // (a student may have progress on them); one confirmed while the text is still being read does not
   R.forEach(function (r) { if (o.savedAlone ? o.savedAlone(r) : r.status === 'confirmed') V.saved[r.id] = true; });
   var me = /** @type {any} */ ({ V: V, ui: null, read: read, sync: syncBook, compareReadings: compareReadings, linksTodo: linksTodo,
-    asks: function () { return scanGroups(R).filter(function (g) { return !g.merged && !kept(g); }).length; }, stop: function () { V.stopped = true; } });
+    asks: function () { return scanGroups(R).filter(function (g) { return !g.merged && !kept(g); }).length; }, stop: function () { V.stopped = true; if (V.reader) V.reader.close(); } });
   /** @param {string} step @param {any} [x] */
   function show(step, x) { return me.ui && me.ui[step] ? me.ui[step](x) : undefined; }
   // its game is in the book from an earlier reading
   /** @param {any} g */
   function kept(g) { return V.synced.some(function (/** @type {any} */ x) { return x.merged && g.members.every(function (/** @type {any} */ r) { return x.members.indexOf(r) >= 0; }); }); }
   function check() { if (V.stopped) throw STOPPED; }
+  // what was read is saved on the way too: the app may be closed before the whole book is read
+  function saveOnTheWay() { if (Date.now() - V.savedAt > SAVE_EVERY) { V.savedAt = Date.now(); o.save(o.state); } }
 
   // the whole book's text, read again where something changed (the coach's edits, cuts, fixes)
   async function read() {
@@ -89,7 +93,7 @@ export function createReading(o) {
         var res = await readOnce();
         end.games += res.games; end.mended += res.mended; end.name = res.name || end.name;
       } while (V.textAgain);
-    } catch (e) { if (e === STOPPED) end = null; else end.error = String(e && /** @type {any} */ (e).message || e); }
+    } catch (e) { if (e === STOPPED || V.stopped) end = null; else end.error = String(e && /** @type {any} */ (e).message || e); }
     V.textBusy = false; V.textProgress = V.compare = null;
     if (!end) return;
     V.end = end;
@@ -103,7 +107,10 @@ export function createReading(o) {
     for (var p = 0; p <= last; p++) { var t = await o.pageText(p); if (t) { pages.push({ page: p, text: t, layer: o.pageLayer ? await o.pageLayer(p) : false }); have.push(p); } }
     check();
     if (pages.length) {
+      V.savedAt = Date.now();
+      V.reader = workerReader();
       var res = await readTextGames(pages, R, o.state, {
+        reader: V.reader, kept: saveOnTheWay,
         pause: function () { return new Promise(function (ok) { setTimeout(ok, 0); }).then(check); },
         progress: function (i, n) { V.textProgress = [i, n]; show('progress'); }
       });
@@ -158,18 +165,23 @@ export function createReading(o) {
   }
   async function compareReadings(games, hi, free) {
     var held = free ? {} : heldReadings();
-    var units = readingUnits(R, games), picks = Object.assign({}, held, o.state.rpick), all = null, n = 0;
+    var units = readingUnits(R, games), picks = Object.assign({}, held, o.state.rpick), all = /** @type {any[]} */ ([]), n = 0, ready = 0;
     var todo = linksTodo(units, held);
-    for (var i = 0; i < todo.length; i++) {
-      V.textProgress = null; V.compare = [i, todo.length];
-      for (var j = 0; j < todo[i].groups.length; j++) {
-        var m = todo[i].groups[j];
-        if (!all) all = await linksPages(0, hi);
-        var pages = all.filter(function (p) { return p.page >= m[0].page - 2 && p.page <= m[m.length - 1].page; });
-        await readLinks(m, pages);
-        n++;
+    // (the groups have no diagram in common: they are read side by side)
+    var jobs = /** @type {any[][]} */ ([]).concat.apply([], todo.map(function (u) { return u.groups; }));
+    V.textProgress = null;
+    if (jobs.length) all = await linksPages(0, hi);
+    var lane = async function () {
+      while (n < jobs.length) {
+        var m = jobs[n++];
+        await readLinks(m, all.filter(function (p) { return p.page >= m[0].page - 2 && p.page <= m[m.length - 1].page; }));
+        check();
+        V.compare = [++ready, jobs.length]; show('progress'); saveOnTheWay();
       }
-    }
+    }, lanes = [];
+    if (jobs.length) { V.compare = [0, jobs.length]; show('progress'); }
+    for (var k = 0; k < Math.min(lanesAtOnce(), jobs.length); k++) lanes.push(lane());
+    await Promise.all(lanes);
     V.compare = null;
     decide(units, picks);
     applyPicks(R, units);
@@ -194,7 +206,23 @@ export function createReading(o) {
   }
   return me;
 }
-var STOPPED = {};
+var STOPPED = {}, SAVE_EVERY = 15000;
+
+/**
+ * How far the reading of the games is and how long its step takes, for the line under a finished scan.
+ * @param {() => number} [now] @returns {(V: { textProgress?: number[]|null, compare?: number[]|null }) => string}
+ */
+export function readingProgress(now) {
+  var step = 0, ready = 0, eta = /** @type {any} */ (null);
+  return function (V) {
+    var p = V.textProgress || V.compare, at = V.textProgress ? 1 : 2;
+    if (!p) return 'Собираю партии книги…';
+    if (at !== step || p[0] < ready) { step = at; ready = 0; eta = createEta(lanesAtOnce(), now); }
+    for (; ready < p[0]; ready++) eta.page();
+    var left = etaLabel(p[0] < p[1] ? eta.left(p[1] - p[0]) : null);
+    return 'Собираю партии книги. Шаг ' + at + ' из 2: ' + (at === 1 ? 'читаю партии' : 'сверяю партии с диаграммами') + ', готово ' + p[0] + ' из ' + p[1] + (left ? ', ' + left : '') + '.';
+  };
+}
 
 /**
  * @param {{
@@ -386,7 +414,7 @@ export function openScanReview(o) {
   // ---------- a game read from the text (main line, variations, diagrams as checkpoints)
   function textProgress() {
     var p = V.textProgress, c = V.compare;
-    if (c) return 'Сравниваю с разборкой по связям диаграмм' + (c[1] > 1 ? ' (партия ' + (c[0] + 1) + ' из ' + c[1] + ')' : '') + '…';
+    if (c) return 'Сравниваю с разборкой по связям диаграмм' + (c[1] > 1 ? ' (партия ' + Math.min(c[0] + 1, c[1]) + ' из ' + c[1] + ')' : '') + '…';
     return 'Читаю партии из текста книги' + (p && p[1] > 1 ? ' (часть ' + (p[0] + 1) + ' из ' + p[1] + ')' : '') + '…';
   }
   function textGameHTML(g, r) {

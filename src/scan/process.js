@@ -6,7 +6,8 @@
 import { findBoards, readMarker } from './boards.js';
 import { recognizeBoardAuto, recognizeSquares, recognizeSquaresCnn, boardSquares, grayToCanvas } from './recognize.js';
 import { altsFrom, CONFIDENT } from './review.js';
-import { readMoves, readPageMoves, tokenize, toMovetext } from './moves.js';
+import { movesOfPage } from './page-moves.js';
+import { askWorker } from './games-run.js';
 import { diagramNumbers } from './answers.js';
 import { ocrPage, ocrPageLinks } from './ocr.js';
 import { readingOrder } from './segment.js';
@@ -45,21 +46,6 @@ export function recogFontReady() {
       : Promise.resolve();
   }
   return fontReady;
-}
-
-/**
- * Moves for a position from the page text (see scan/moves.js readMoves). Without a □/■ marker
- * the side to move is unknown: both are tried, and the side whose moves read better is returned.
- * toks: tokenize(text) when the caller has it (the runs read on it are kept, scan/moves.js).
- */
-export function movesFor(fen, text, sideKnown, toks) {
-  var sides = sideKnown === false ? ['w', 'b'] : [fen.split(' ')[1]], best = null, list = toks || tokenize(text || '');
-  sides.forEach(function (s) {
-    var f = fen.replace(/ [wb] /, ' ' + s + ' '), run = readMoves(f, list);
-    if (!best || run.sure > best.run.sure) best = { run: run, fen: f };
-  });
-  var r = best.run;
-  return { fen: best.fen, side: best.fen.split(' ')[1], moves: r.moves.length ? toMovetext(best.fen, r.moves) : '', movesList: r.moves.map(function (m) { return { san: m.san, sure: m.sure }; }) };
 }
 
 /**
@@ -109,7 +95,7 @@ export async function processScanPage(img, page, file, opts) {
     }
     out.push(r);
   }
-  if (ocr) pageMoves(out, out.length ? out[0].text : '');
+  if (ocr) await pageMoves(out, out.length ? out[0].text : '');
   return out;
 }
 
@@ -138,18 +124,13 @@ async function pageText(img, boards, page, opts) {
   return ocr;
 }
 
-// all diagrams of the page at once: a stretch of moves belongs to one diagram only.
-// Without a □/■ marker the side to move comes from the moves (movesFor tries both).
+// The moves of the page's diagrams (scan/page-moves.js), in a worker: a page with much text and
+// several diagrams takes seconds, and the screen stood still for them.
 // keep: results that stay as they are (a board the coach confirmed, moves already there or removed)
-function pageMoves(out, text, keep) {
-  var toks = tokenize(text);
-  var fens = out.map(function (r) { return !r.valid ? null : keep && keep(r) ? r.fen : r.sideKnown ? r.fen : movesFor(r.fen, r.text, false, r.text === text ? toks : undefined).fen; });
-  readPageMoves(fens, toks).forEach(function (run, k) {
-    if (!fens[k] || !run.moves.length || (keep && keep(out[k]))) return;
-    out[k].fen = fens[k]; out[k].side = fens[k].split(' ')[1];
-    out[k].moves = toMovetext(fens[k], run.moves);
-    out[k].movesList = run.moves.map(function (m) { return { san: m.san, sure: m.sure }; });
-  });
+async function pageMoves(out, text, keep) {
+  if (!out.length) return;
+  var list = out.map(function (r) { return { fen: r.fen, valid: !!r.valid, sideKnown: !!r.sideKnown, keep: !!keep && !!keep(r) }; });
+  ((await askWorker({ job: 'page', list: list, text: text })) || movesOfPage(list, text)).forEach(function (m, k) { if (m) Object.assign(out[k], m); });
 }
 
 /**
@@ -179,7 +160,7 @@ export async function readScanPageText(img, page, results, opts) {
       if (im) await opts.putImages(r.id, { view: im.view, board: im.board, text: text });
     }
   }
-  pageMoves(mine, text, function (r) { return r.status === 'confirmed' || r.noMoves || (!opts.reread && !!(r.moves && r.moves.length)); });
+  await pageMoves(mine, text, function (r) { return r.status === 'confirmed' || r.noMoves || (!opts.reread && !!(r.moves && r.moves.length)); });
   mine.forEach(function (r) { delete r.text; });
   return true;
 }

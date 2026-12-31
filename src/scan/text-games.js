@@ -27,29 +27,68 @@ function fixSig(state, ids) {
 function lean(g) { var o = Object.assign({}, g); delete o.dbg; return o; }
 
 /**
+ * Who reads the segments of the book: here one at a time (localReader), or workers (scan/games-run.js).
+ * @typedef {{
+ *   lanes: number,
+ *   plan: (pages: any[], results: any[], fixes: Object<string, any>) => Promise<string[]>,
+ *   read: (i: number) => Promise<any[]>,
+ *   close: () => void
+ * }} Reader plan: the keys of the segments; read: the games of segment i
+ */
+
+/** The reading on this thread. @returns {Reader} */
+export function localReader() {
+  /** @type {any} */ var plan = null, /** @type {any} */ given = {};
+  return {
+    lanes: 1,
+    plan: async function (pages, results, fixes) { plan = bookPlan(pages, results); given = fixes; return plan.keys; },
+    read: async function (i) { return readTextSegment(plan, i, { fixes: given }).map(lean); },
+    close: function () { plan = null; }
+  };
+}
+
+/**
  * Reads the games of the book from its page texts, reusing what did not change.
  * @param {{ page: number, text: string }[]} pages in book order (pages with text)
  * @param {any[]} results all diagrams of the scan
  * @param {TextState} state where the readings and the coach's fixes are kept (saved with the scan)
- * @param {{ pause?: () => Promise<any>, progress?: (done: number, all: number) => void }} [opts]
+ * @param {{ pause?: () => Promise<any>, progress?: (done: number, all: number) => void, reader?: Reader, kept?: () => void }} [opts]
+ *   progress: of the segments that are to be read; pause: may stop the reading (throws);
+ *   kept: one more segment is in state.tcache (the caller may save the state: a reading broken off goes on from there)
  * @returns {Promise<{ games: any[], read: number, segments: number }>}
  */
 export async function readTextGames(pages, results, state, opts) {
-  opts = opts || {};
-  var plan = bookPlan(pages, results), old = state.tcache || {}, cache = /** @type {Object<string, CacheEntry>} */ ({});
-  var games = [], read = 0;
-  for (var i = 0; i < plan.segs.length; i++) {
-    var key = plan.keys[i], was = old[key];
-    if (was && was.fix === fixSig(state, was.games.map(function (g) { return g.id; }))) { cache[key] = was; games.push.apply(games, was.games); continue; }
-    if (opts.progress) opts.progress(i, plan.segs.length);
-    if (opts.pause) await opts.pause();
-    var got = readTextSegment(plan, i, { fixes: state.tfix || {} }).map(lean);
-    read++;
-    cache[key] = { games: got, fix: fixSig(state, got.map(function (g) { return g.id; })) };
-    games.push.apply(games, got);
-  }
+  var o = opts || {}, reader = o.reader || localReader(), old = state.tcache || {}, fixes = state.tfix || {};
+  // (found: by segment; two short parts with the same words have the same key, each keeps its own games)
+  var cache = /** @type {Object<string, CacheEntry>} */ ({}), found = /** @type {any[][]} */ ([]), todo = /** @type {number[]} */ ([]), done = 0, next = 0;
+  try {
+    var keys = await reader.plan(pages, results, fixes);
+    keys.forEach(function (key, i) {
+      var was = old[key];
+      if (was && was.fix === fixSig(state, was.games.map(function (g) { return g.id; }))) { cache[key] = was; found[i] = was.games; } else todo.push(i);
+    });
+    // what was read before stays until the whole book is read: the reading may be stopped
+    state.tcache = Object.assign({}, old, cache);
+    var lane = async function () {
+      while (next < todo.length) {
+        var i = todo[next++];
+        if (o.progress) o.progress(done, todo.length);
+        if (o.pause) await o.pause();
+        var got = found[i] = await reader.read(i);
+        cache[keys[i]] = { games: got, fix: fixSig(state, got.map(function (g) { return g.id; })) };
+        /** @type {any} */ (state.tcache)[keys[i]] = cache[keys[i]];
+        done++;
+        if (o.kept) o.kept();
+      }
+    };
+    var lanes = [];
+    for (var k = 0; k < Math.max(1, Math.min(reader.lanes, todo.length)); k++) lanes.push(lane());
+    await Promise.all(lanes);
+  } finally { reader.close(); }
   state.tcache = cache;
-  return { games: games, read: read, segments: plan.segs.length };
+  var games = /** @type {any[]} */ ([]);
+  found.forEach(function (g) { games.push.apply(games, g); });
+  return { games: games, read: todo.length, segments: keys.length };
 }
 
 /**
