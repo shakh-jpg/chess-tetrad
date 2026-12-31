@@ -244,7 +244,10 @@ body:has(.modal-back) .toast { bottom: calc(84px + env(safe-area-inset-bottom, 0
 .mono { font-family: var(--f-mono); }
 input.mono { letter-spacing: .04em; }
 .row2 { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 10px; }
-.row2.sc-range { grid-template-columns: repeat(2, minmax(0, 160px)); }
+.row2.sc-range { grid-template-columns: repeat(2, minmax(0, 160px)); margin: 10px 0 12px; }
+.row2.sc-range input[type=number] { min-height: 44px; }
+#sc-reread-box { margin: 12px 0; }
+#sc-reread { display: block; margin-bottom: 6px; }
 .status { padding: 8px 10px; border-radius: 6px; font-size: 13px; background: var(--panel2); margin: 0; }
 .status:empty, .sc-book[hidden] { display: none; }
 .sc-book { padding: 8px 10px; border-radius: 6px; font-size: 13px; background: var(--panel2); margin: 10px 0; }
@@ -299,6 +302,8 @@ input.mono { letter-spacing: .04em; }
   .layout[data-pane="board"] #pane-lib, .layout[data-pane="board"] #pane-notes,
   .layout[data-pane="notes"] #pane-lib, .layout[data-pane="notes"] #pane-board { display: none; }
   .board-row { width: 100%; }
+  /* the engine is off: its strip is shared by both sides, so the board is in the middle and keeps its size */
+  .board-row:has(.evalbar.off) { grid-template-columns: 12px minmax(0, 1fr) 12px; gap: 0; }
   .ed-grid { grid-template-columns: minmax(0, 1fr); }
   .row2 { grid-template-columns: minmax(0, 1fr); }
   .row2.sc-range { grid-template-columns: repeat(2, minmax(0, 160px)); }
@@ -530,6 +535,13 @@ a.btn { text-decoration: none; color: inherit; }
   #app[data-role="coach"] .secnav { order: 10; flex: 1 0 100%; flex-wrap: nowrap; }
   #app[data-role="coach"] .secnav-i { padding: 0 14px; }
 }
+@media (min-width: 768px) and (max-width: 899px) {
+  /* an upright tablet: student sections stay on one row below brand and actions */
+  #app[data-role="student"] .top { row-gap: 6px; }
+  #app[data-role="student"] .brand { margin-right: auto; }
+  #app[data-role="student"] .secnav { order: 10; flex: 1 0 100%; flex-wrap: nowrap; }
+  #app[data-role="student"] .secnav-i { padding: 0 14px; white-space: nowrap; }
+}
 @media (min-width: 1000px) and (max-width: 1219px) {
   /* a tablet on its side, a small laptop window: tighter sections fit beside the brand, even with «←» */
   #app[data-role="coach"] .top { gap: 8px; }
@@ -732,9 +744,13 @@ a.btn { text-decoration: none; color: inherit; }
 @media (min-width: 768px) { .lib-head .btn[data-act="newgame"] { display: none; } }
 @media (max-width: 767px) {
   /* on a phone the toast is on top: it must not cover the board, the recording buttons or the bottom
-     bar; over a dialog it sits above the dialog's buttons (body:has(.modal-back) above) */
-  body:not(:has(.modal-back)) .toast { top: calc(10px + env(safe-area-inset-top, 0px)); bottom: auto; transform: translate(-50%, -20px); }
-  body:not(:has(.modal-back)) .toast.show { transform: translate(-50%, 0); }
+     bar; over a dialog it sits above the dialog's buttons (body:has(.modal-back) above), except in
+     «Проверка скана» where the piece palette and controls fill the lower half */
+  body:not(:has(.modal-back)) .toast,
+  body:has(.sr-modal) .toast { top: calc(10px + env(safe-area-inset-top, 0px)); bottom: auto; transform: translate(-50%, -20px); }
+  body:has(.sr-modal) .toast { max-width: min(calc(100vw - 152px), 432px); }
+  body:not(:has(.modal-back)) .toast.show,
+  body:has(.sr-modal) .toast.show { transform: translate(-50%, 0); }
   .toast { width: max-content; }
 }
 .stage-head p, .hint-note, .page-lead { text-wrap: pretty; }
