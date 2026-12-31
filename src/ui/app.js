@@ -24,9 +24,9 @@ import { createRecordDialog } from './record-dialog.js';
 import { createScanDialog, SCAN_DPI } from './scan-dialog.js';
 import { ocrClose } from '../scan/ocr.js';
 import { processScanPage, readScanPageText, onScanResults, setScanResultsHandler, profileName, learnBoard, recognizeAgain, referenceFromScan, linksPageText } from '../scan/process.js';
-import { openScanReview, createReading } from './scan-review.js';
+import { openScanReview, createReading, readingProgress } from './scan-review.js';
 import { saveJob, getImages, getPageText, getPageLayer, getLinksText, putLinksText } from '../scan/scan-store.js';
-import { openScanSource, fileFingerprint } from '../scan/source.js';
+import { openScanSource } from '../scan/source.js';
 import { scanBookName, updateScanBook, puzzleIdOf, firstFilter, isScanGame, forgetGame, recallGame, spotOf } from '../scan/to-items.js';
 import { keyCount, keyPage, keyLabel, keyBarHTML, clampKey, lineOf, lineSource, storeLineText, keyAt, lineKeys, keyNode, opensAtStart } from './key-positions.js';
 import { pathNode } from '../core/key-lines.js';
@@ -621,18 +621,22 @@ import { savePageImages } from '../pdf-import/page-images.js';
     getDl: function () { return Dl; }, live: function () { return Live; },
     solutionHidden: function () { return solutionLocked(S.book, { type: 'puzzle' }); },
     setActiveEditor: function (v) { activeEditor = v; },
-    openScan: function (file) { return scanDialog.open(file).then(function (m) { watchScan(m, file); return m; }); },
+    openScan: function (file) { return scanDialog.open(file); },
     showBoard: function () { showBoard(); }
   };
   // scanned books (ui/scan-dialog.js); page processing is plugged in by scan/process.js
-  var scanDialog = createScanDialog({ processPage: processScanPage, readText: readScanPageText, onResults: onScanResults });
+  // When a run is over, the games of the book are read and go into the book (bookReady); while it reads
+  // pages again, the reading of the games stops (it starts anew after them).
+  var scanDialog = createScanDialog({
+    processPage: processScanPage, readText: readScanPageText, onResults: onScanResults,
+    onStart: function (state) { var run = scanRuns[state.fingerprint]; if (run) run.reading.stop(); },
+    onDone: bookReady
+  });
   // stage D: found diagrams go to the review screen; confirmed ones are added to «<file> (скан)».
   // The games are put together and added by themselves at the end of a scan (28.12): the reading of
   // the scan (ui/scan-review.js createReading) starts there and goes on in the review screen, if opened.
   /** @type {Record<string, any>} */ var scanRuns = {}; // book file -> { state, o, reading }: its games are read now (or were last)
-  var takeState = null; // watchScan asks the dialog for the scan it holds
   setScanResultsHandler(function (state, file, modal) {
-    if (takeState) { takeState(state); return; }
     if (modal) modal.close();
     var run = scanRuns[state.fingerprint];
     if (!run || run.reading.V.stopped || (run.state !== state && !run.reading.V.textBusy)) run = newScanRun(state, file);
@@ -643,30 +647,13 @@ import { savePageImages } from '../pdf-import/page-images.js';
     if (scanRuns[fp]) scanRuns[fp].reading.stop();
     return (scanRuns[fp] = { state: state, o: o, reading: createReading(o) });
   }
-  // The scan dialog: when it says «Готово», the games of the book are read and go into the book; while
-  // it reads pages again, the reading of the games stops (it starts anew after them).
-  function watchScan(m, file) {
-    if (!m || !m.el) return;
-    var seen = null, fp = fileFingerprint(file);
-    function look() {
-      if ($('#sc-stop', m.el)) { if (scanRuns[fp]) scanRuns[fp].reading.stop(); return; }
-      var end = $('#sc-more', m.el), btn = $('#sc-review', m.el); // (the last screen of a scan)
-      if (!end || !btn || end === seen) return;
-      seen = end;
-      var state = null; takeState = function (st) { state = st; };
-      try { btn.click(); } finally { takeState = null; }
-      if (state) bookReady(state, file, m);
-    }
-    new MutationObserver(look).observe(m.el, { childList: true, subtree: true });
-    look();
-  }
   function bookReady(state, file, m) {
-    var run = newScanRun(state, file), rd = run.reading, line = document.createElement('p');
+    var run = newScanRun(state, file), rd = run.reading, line = document.createElement('p'), progressLabel = readingProgress();
     line.className = 'sc-book'; line.id = 'sc-book'; line.setAttribute('role', 'status');
     line.textContent = 'Собираю партии книги…';
     var act = $('.modal-act', m.el); if (act) act.parentNode.insertBefore(line, act);
     rd.ui = {
-      progress: function () { var p = rd.V.textProgress; if (p) line.textContent = 'Собираю партии книги: часть ' + (p[0] + 1) + ' из ' + p[1] + '… Это окно можно закрыть, само приложение — нет.'; },
+      progress: function () { line.textContent = progressLabel(rd.V) + ' Это окно можно закрыть, само приложение — нет.'; },
       end: function (res) {
         var b = run.o.book(), n = b ? b.items.filter(isScanGame).length : 0, asks = rd.asks();
         var more = asks ? ' Ещё ' + countLabel(asks, 'партия', 'партии', 'партий') + ' под вопросом: нажмите «Проверить найденное».' : '';

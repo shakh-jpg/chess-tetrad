@@ -20,7 +20,10 @@ var TEXT_FAILS = 5;
 // The run started last owns the OCR workers: a closed run may end after the next one has started.
 var lastRun = 0;
 
-// ctx: { processPage(img, page, file, opts) -> Promise<results[]>, readText?(img, page, results, opts) -> Promise<boolean>, onResults(state, file) }
+// ctx: { processPage(img, page, file, opts) -> Promise<results[]>, readText?(img, page, results, opts) -> Promise<boolean>,
+//   onResults(state, file, modal): «Проверить найденное»,
+//   onStart?(state): pages begin to be read (again), onDone?(state, file, modal): the last screen of the run is
+//   shown and something was found }
 export function createScanDialog(ctx) {
   async function open(file) {
     var m = openModal('<h3>Распознать скан</h3><div id="sc-body"><p class="hint-note">Открываю «' + esc(file.name) + '»…</p></div>', 'wide');
@@ -100,6 +103,7 @@ export function createScanDialog(ctx) {
     async function runRange(from, to, onlyText, reread) {
       var later = reread ? rereadLeft().slice() : noText, doing = reread ? 'Перечитываю' : 'Дочитываю';
       var total = runPages(state, from, to, later, onlyText).length, fail = null, textRead = 0, textFails = 0;
+      if (ctx.onStart) ctx.onStart(state);
       var atOnce = pagesAtOnce(), eta = createEta(atOnce), me = ++lastRun;
       body.innerHTML = '<div class="progress"><div class="pbar"><i id="sc-fill"></i></div><p id="sc-txt">' +
         (total ? (onlyText ? doing + ' текст: страница 1 из ' + total : 'Читаю страницу 1 из ' + total) + '…' : 'Готовлю страницы…') + '</p><p class="hint-note" id="sc-eta"></p></div>' +
@@ -179,6 +183,7 @@ export function createScanDialog(ctx) {
       // only the pages not done yet inside the range of the failed ones
       var again = body.querySelector('#sc-retry');
       if (again) again.addEventListener('click', function () { runRange(failed[0].page, failed[failed.length - 1].page, failed.every(function (x) { return state.done.indexOf(x.page) >= 0; }), reread); });
+      if (ctx.onDone && somethingFound()) ctx.onDone(state, file, m);
     }
     // diagrams, or pages with their text read: there may be games printed without a diagram
     function somethingFound() { return state.results.length > 0 || state.done.length > noText.length; }
