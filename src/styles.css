@@ -785,6 +785,27 @@ a.btn { text-decoration: none; color: inherit; }
 .gm-last { margin: 0; text-align: center; font: 600 24px/1.25 var(--f-mono); }
 .gm-last:not([hidden]) + .gm-wrap { max-width: min(100%, calc(100dvh - 245px)); } /* the line takes its height from the board */
 .gm-mode { margin: 0; }
+/* «Консультационная игра» */
+.ct-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.ct-tabs .btn { min-height: 44px; }
+.ct-try-on { outline: 2px dashed var(--accent); outline-offset: -2px; border-radius: 4px; }
+.ct-tabs ~ .gm-wrap { max-width: min(100%, calc(100dvh - 300px)); } /* the title and the two buttons take their height from the board */
+#ct-try:empty { display: none; }
+#ct-try .gm-act + .hint-note { margin-bottom: 0; }
+#ct-end { max-width: 720px; }
+.ct-line { margin: 0 0 8px; font-family: var(--f-mono); overflow-wrap: anywhere; }
+.ct-play { width: 100%; margin-bottom: 8px; min-height: 44px; }
+.ct-teams, .ct-trials, .ct-caps { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+.ct-team b { display: flex; align-items: center; gap: 6px; }
+.ct-team ul, .ct-boards { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.ct-team li { overflow-wrap: anywhere; }
+.ct-cap { color: var(--accent); font-weight: 600; font-size: 13px; }
+.ct-capbtn { font-size: 13px; }
+.ct-trials > div { max-width: 260px; }
+.ct-trials p { margin: 0 0 4px; }
+.ct-boards li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 32px; }
+.ct-boards li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ct-score { margin: 0; font: 600 24px/1.25 var(--f-text); }
 /* blind: the names of the squares are what the player looks at */
 .pb-board[data-mode="blind"] .co { font-size: 32px; }
 .pb-board[data-mode="blind"] .co:not([text-anchor]) { transform: translateY(14px); }

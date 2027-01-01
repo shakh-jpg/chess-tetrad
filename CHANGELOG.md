@@ -7,6 +7,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- «Играть»: «Консультационная игра», two teams on one common board. The coach sets the teams and the captains; a captain
+  makes the move, the team talks over its own trial board, which the other team cannot read. When one team has 5 minutes
+  left, every pair goes on alone from the same position with the same clocks; a student without a pair plays the engine
+  (the coach chooses the level) or the coach. The score is the sum of all boards. A common game that ends earlier is given
+  to every member. Needs the SQL `20270102000001_consult.sql`; without it the rest of «Играть» works as before.
 - «Играть»: «вслепую» (against the engine and in the hall: no pieces on the board, the last move is written above it) and
   «одним цветом» (in the hall: all pieces white or all black). The player's board does not tell whose piece it is or where
   it can go; the coach sees the usual board, and so do the players after the game. The hall modes need the SQL

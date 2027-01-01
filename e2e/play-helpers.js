@@ -12,18 +12,22 @@ export const USERS = {
   a: { sub: '00000000-0000-4000-8000-000000000061', is_anonymous: true },
   b: { sub: '00000000-0000-4000-8000-000000000062', is_anonymous: true },
   c: { sub: '00000000-0000-4000-8000-000000000063', is_anonymous: true },
-  d: { sub: '00000000-0000-4000-8000-000000000064', is_anonymous: true }
+  d: { sub: '00000000-0000-4000-8000-000000000064', is_anonymous: true },
+  // only in the worlds that ask for them (two teams)
+  e: { sub: '00000000-0000-4000-8000-000000000065', is_anonymous: true },
+  f: { sub: '00000000-0000-4000-8000-000000000066', is_anonymous: true },
+  g: { sub: '00000000-0000-4000-8000-000000000067', is_anonymous: true }
 };
-export const NICKS = { a: 'Тимур', b: 'Аружан', c: 'Ерлан', d: 'Алия' };
+export const NICKS = { a: 'Тимур', b: 'Аружан', c: 'Ерлан', d: 'Алия', e: 'Санжар', f: 'Дана', g: 'Мирас' };
 
 const iso = (v) => (v instanceof Date ? v.toISOString() : v);
 const isoRow = (r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, iso(v)]));
 
-export async function playWorld() {
+export async function playWorld(keys = ['a', 'b', 'c', 'd']) {
   const P = await createPlayDb();
   await P.addCoach(USERS.coach, 'Тренер Тест');
   const sid = {};
-  for (const k of ['a', 'b', 'c', 'd']) sid[k] = await P.addStudent(USERS.coach, USERS[k], NICKS[k]);
+  for (const k of keys) sid[k] = await P.addStudent(USERS.coach, USERS[k], NICKS[k]);
   const pages = []; // { page, user, topics: Set }
   const log = [];
 
@@ -62,11 +66,12 @@ export async function playWorld() {
       return { students, sets: [], assignments: [], items: [], progress: [], attempts: [], games, missing: [] };
     });
     await context.exposeBinding('__playGame', async (_src, id) => isoRow((await P.as(user, 'select id, student_id, start_fen, movetext, opponent, event, result, color, played_on::text as played_on, created_at, updated_at, reviewed_at, source, engine_level from public.student_games where id = $1', [id])).rows[0]));
-    await page.addInitScript(({ profile }) => {
+    await page.addInitScript(({ profile, botMoves }) => {
       const subs = [];
       window.__pushed = [];
       window.__playDeliver = (m) => subs.slice().forEach((s) => { if (s.topic === m.topic) s.cb(m); });
       window.__tetradPlayTest = {
+        ...(botMoves ? { botMoves } : {}),
         rpc: (fn, args) => window.__playRpc(fn, args),
         listStudents: () => window.__playRpc('__students', {}),
         bus: {
@@ -82,7 +87,7 @@ export async function playWorld() {
         markGameReviewed: async () => ({ ok: true, reviewed_at: new Date().toISOString() }), myStudentLogin: async () => null, signOut: async () => null
       } };
       localStorage.setItem('st.cloud', 'true');
-    }, { profile });
+    }, { profile, botMoves: (opts && opts.botMoves) || null });
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('dialog', (d) => { errors.push('dialog: ' + d.message()); d.dismiss(); });

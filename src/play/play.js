@@ -23,15 +23,18 @@ import { createEngineGame } from './engine-game.js';
 import { createOnlineGame } from './online-game.js';
 import { createPlayBoard, miniBoardHTML } from './board-ui.js';
 import { cloudPlayBackend, testPlayBackend, playMissing } from './backend.js';
+import { createConsult, cleanConsults, TEAM_TIMES } from './consult.js';
+import { createConsultScreen } from './consult-screen.js';
 import { setPlayLock } from './lock.js';
 import { modeHint, lastMoveText } from './modes.js';
 import { PLAY_BOOK, hallBookName, playedItem, engineName } from './save.js';
 
-var BOT_KEY = 'st.play.bot', PREFS_KEY = 'st.play.prefs';
+var BOT_KEY = 'st.play.bot', PREFS_KEY = 'st.play.prefs', SOLO_KEY = 'st.play.solo';
 var NOT_ENABLED = 'Игра с учениками ещё не включена в облаке. Нужно обновление облака (инструкция «Обновление: Играть»).';
 var MODE_NOT_ENABLED = 'Этот режим ещё не включён в облаке: нужно обновление облака. Обычный зал работает: выберите «Обычные».';
 var ERRORS = {
   bad_mode: 'Такой режим нельзя выбрать.',
+  bad_teams: 'Команды должны быть равны или отличаться на одного ученика.', bad_captain: 'Выберите капитанов из своих команд.', bad_solo: 'Выберите, с кем играет ученик без пары.',
   not_found: 'Не найдено. Обновите список.', bad_time: 'Такой контроль времени нельзя выбрать.', too_many: 'Слишком много открытых партий. Дождитесь окончания.',
   twice: 'Один ученик стоит в двух местах.', bad_pairs: 'Пары составлены неверно.', expired: 'Вызов уже не действует.', not_a_coach: 'Нужно войти как тренер.'
 };
@@ -47,15 +50,18 @@ export function createPlay(ctx) {
   var screen = 'home', hallId = null, watch = {}, watchId = null, students = null, studentsErr = null;
   var pairsState = null, ticker = null, lastLock = 0, leaveOk = false, saved = {};
   var serverClock = createServerClock();
+  var team = null, teamScreen = null, consults = []; // «Консультационная игра»: the one on screen; all of the last 12 hours
 
   function role() { return nav.role(); }
   function profile() { return nav.profile() || {}; }
   function myName() { var p = profile(); return cleanName(role() === 'coach' ? p.display_name : p.nick) || 'Я'; }
   function host() { return $('#play-body'); }
   function shown() { return nav.section() === 'play'; }
-  function prefs() { return Object.assign({ level: 2, color: 'w', mode: 'normal', tc: 'none', takebacks: '3', sColor: 'w', sTc: '10+5', hTc: '10+5' }, lsGet(PREFS_KEY, {}) || {}); }
+  function prefs() { return Object.assign({ level: 2, color: 'w', mode: 'normal', tc: 'none', takebacks: '3', sColor: 'w', sTc: '10+5', hTc: '10+5', teamMin: 30, soloMode: 'engine', soloLevel: 3 }, lsGet(PREFS_KEY, {}) || {}); }
   function setPrefs(p) { lsSet(PREFS_KEY, Object.assign(prefs(), p)); }
   function gameLive() { return !!(game && game.view().live); }
+  // a student whose team is playing: the analysis engine is off as in an own game
+  function teamLive() { return role() === 'student' && consults.some(function (c) { return c.phase === 'team'; }); }
   function errText(e) { return playMissing(e) ? NOT_ENABLED : 'Нет связи с облаком. Проверьте интернет.'; }
 
   // ------------------------------------------------------------ saving finished games
@@ -70,7 +76,7 @@ export function createPlay(ctx) {
   }
   function saveEngineGame(st) {
     var item = playedItem({ id: 'pe-' + st.id, now: Date.now(), sans: st.sans, white: st.myColor === 'w' ? st.me : engineName(st.level), black: st.myColor === 'b' ? st.me : engineName(st.level),
-      result: st.result, event: 'Игра с движком' + (st.mode === 'blind' ? ' · вслепую' : '') + (st.takebacks ? ' · возвратов хода: ' + st.takebacks : ''), source: 'engine', level: st.level });
+      result: st.result, event: (st.consult ? 'Консультационная игра: с движком' : 'Игра с движком') + (st.mode === 'blind' ? ' · вслепую' : '') + (st.takebacks ? ' · возвратов хода: ' + st.takebacks : ''), source: 'engine', level: st.level });
     // a student's game goes to the coach (student_games, source 'engine')
     if (role() === 'student') { item.shared = true; item.color = st.myColor; item.cloudId = newUuid(); }
     var r = saveItem(PLAY_BOOK, item);
@@ -113,12 +119,13 @@ export function createPlay(ctx) {
   }
   function onEngineEnd(st) {
     lsSet(BOT_KEY, null);
+    sendSolo(st);
     var r = saveEngineGame(st);
     toast(resultText(st.result, st.reason, st.myColor) + (r ? ' Партия сохранена в «' + PLAY_BOOK + '».' + (r.item.shared ? ' Тренер её увидит.' : '') : ''));
     lockNow();
   }
   function onGameChange() {
-    if (gameKind === 'engine' && game) lsSet(BOT_KEY, game.view().live ? game.state : null);
+    if (gameKind === 'engine' && game) { lsSet(BOT_KEY, game.view().live ? game.state : null); sendSolo(game.state); }
     if (shown() && (screen === 'game' || screen === 'watch')) updateGame(); else bar();
   }
   function openOnline(id) {
@@ -143,13 +150,86 @@ export function createPlay(ctx) {
     g.start().catch(function () { toast('Нет связи с облаком. Партия откроется, когда связь появится.'); });
   }
 
+  // ------------------------------------------------------------ «Консультационная игра»
+  // The board of the student without a pair against the engine: every move goes to the cloud (the score of
+  // the teams, the coach's view). What was not sent is kept on the device and sent with the next poll.
+  var soloSent = '', soloBusy = false;
+  function sendSolo(st) {
+    if (!st || !st.consult) return;
+    var key = st.consult + ':' + st.ucis.length + ':' + st.result;
+    if (key === soloSent) return;
+    soloSent = key;
+    lsSet(SOLO_KEY, { p_consult: st.consult, p_moves: st.ucis, p_white_ms: Math.round(st.white_ms || 0), p_black_ms: Math.round(st.black_ms || 0), p_result: st.result, p_reason: st.reason });
+    flushSolo();
+  }
+  function flushSolo() {
+    var p = lsGet(SOLO_KEY, null); if (!p || !backend || soloBusy) return;
+    soloBusy = true;
+    backend.rpc('consult_engine', p).then(function () {
+      soloBusy = false;
+      if (JSON.stringify(lsGet(SOLO_KEY, null)) === JSON.stringify(p)) lsSet(SOLO_KEY, null); else flushSolo();
+    }, function () { soloBusy = false; });
+  }
+  function consultOf(v) { return v ? consults.filter(function (c) { return c.id === v.consult || c.boards.indexOf(v.id) >= 0; })[0] || null : null; }
+  function closeTeam() { if (team) team.close(); team = null; teamScreen = null; }
+  function openSolo(c) {
+    if (game && gameKind === 'engine' && game.state.consult === c.id) { screen = 'game'; render(); return; }
+    var e = c.engine; if (!e || !e.me || !e.live || !e.moves) return;
+    var p = lsGet(SOLO_KEY, null), mine = p && p.p_consult === c.id && p.p_moves.length >= e.moves.length ? p : null; // not sent yet
+    closeTeam();
+    startEngine({ level: e.level, color: e.side, base: c.base_s, inc: 0, takebacks: 0, ucis: mine ? mine.p_moves : e.moves, white_ms: mine ? mine.p_white_ms : e.white_ms, black_ms: mine ? mine.p_black_ms : e.black_ms, consult: c.id });
+  }
+  // the common game is divided: everybody goes to the own board
+  function toOwnBoard(c, before) {
+    var b = c.boards.filter(function (x) { return x.me && x.live; })[0];
+    if (b) { saved['opened' + b.id] = true; closeTeam(); openOnline(b.id); } else if (c.engine && c.engine.me && c.engine.live) openSolo(c); else return;
+    if (before) toast('У одной команды осталось 5 минут: теперь каждый играет сам, с той же позиции.');
+  }
+  // own: a student who comes back after the division goes on to the own board, not to the score
+  function openConsult(id, own) {
+    saved['opened' + id] = true;
+    if (!(team && team.id === id)) {
+      if (game) stopGame();
+      closeTeam();
+      team = createConsult({
+        backend: backend, id: id, clock: serverClock, me: { k: (role() === 'coach' ? 'c' : 's') + Math.random().toString(36).slice(2, 8), n: myName() }, toast: toast,
+        onChange: function () { if (teamScreen && shown() && screen === 'consult') teamScreen.update(); },
+        onPhase: function (c, before) {
+          if (before === 'team') { lockNow(); poll(); }
+          if ((before === 'team' || (!before && own)) && role() === 'student' && shown() && screen === 'consult' && c.phase === 'boards') toOwnBoard(c, before);
+        },
+        onGameEnd: function (v, c) {
+          // the cloud gives the game to every student; here is the copy on this device
+          saveItem(role() === 'coach' ? hallBookName(Date.now()) : PLAY_BOOK, onlineItem(v, 'Консультационная игра'));
+          toast(resultText(v.result, v.reason, c.side) + ' Партия сохранена.');
+        }
+      });
+      teamScreen = createConsultScreen({
+        team: team, coach: role() === 'coach', host: host, toast: toast, openModal: openModal, errText: errText, playerHTML: playerHTML, movesHTML: movesHTML, lastOf: lastOf,
+        fenAt: function (v, ply, full) { return full ? fenAt({ ucis: v.ucis, startFen: new Chess().fen(), fen: null }, ply, true) : fenAt(v, ply); },
+        home: function () { screen = 'home'; closeTeam(); render(); poll(); },
+        openBoard: function (b) { closeTeam(); openOnline(b); }, openSolo: function () { openSolo(team.view().info); },
+        openHall: function (h) { closeTeam(); if (hallOf(h)) openHall(h); else poll().then(function () { openHall(h); }); }
+      });
+      team.start();
+    }
+    screen = 'consult';
+    render();
+  }
+  function consultsHTML() {
+    return consults.filter(function (c) { return role() === 'coach' || c.phase === 'team' || c.soloLive; }).map(function (c) {
+      return '<div class="ban pl-live"><span class="dot-live"></span><strong>' + esc(c.title || 'Консультационная игра') + '</strong><span>' + (c.phase === 'team' ? 'команда против команды' : c.phase === 'boards' ? (c.soloLive ? 'ваша партия с движком' : 'играют один на один') : 'закончена') + '</span>' +
+        '<div class="ban-act"><button class="btn primary" data-consult="' + esc(c.id) + '">' + (role() === 'coach' ? 'Открыть' : 'К игре') + '</button></div></div>';
+    }).join('');
+  }
+
   function lastOf(v, ply) {
     if (!ply) return null;
     var u = v.ucis[ply - 1];
     return u ? { from: u.slice(0, 2), to: u.slice(2, 4) } : null;
   }
-  function fenAt(v, ply) {
-    if (ply == null || ply >= v.ucis.length) return v.fen;
+  function fenAt(v, ply, replayAll) {
+    if (!replayAll && (ply == null || ply >= v.ucis.length)) return v.fen;
     var g = new Chess(v.startFen);
     for (var i = 0; i < ply; i++) g.move({ from: v.ucis[i].slice(0, 2), to: v.ucis[i].slice(2, 4), promotion: v.ucis[i][4] });
     return g.fen();
@@ -318,15 +398,15 @@ export function createPlay(ctx) {
     if (!v.live && (v.loaded !== false)) {
       over.hidden = false;
       var oh2 = '<p class="gm-result">' + esc(resultText(v.result, v.reason, watching ? null : v.myColor)) + '</p><div class="ban-act">' +
-        (watching ? '' : '<button class="btn primary" data-gm="review">Разобрать в тетради</button><button class="btn" data-gm="home">Новая партия</button>') + '</div>';
+        (watching ? '' : '<button class="btn primary" data-gm="review">Разобрать в тетради</button><button class="btn" data-gm="home">Новая партия</button>' + (consultOf(v) ? '<button class="btn" data-gm="team">Счёт команд</button>' : '')) + '</div>';
       if (over.getAttribute('data-h') !== oh2) { over.innerHTML = oh2; over.setAttribute('data-h', oh2); }
     } else { over.hidden = true; over.innerHTML = ''; over.removeAttribute('data-h'); }
     bar();
   }
   // only the clocks (every tick): no re-rendering of the board
-  function updateClocks() {
-    var g = currentGame(); if (!g || !$('#gm-wrap')) return;
-    var v = g.view();
+  function updateClocks(other) {
+    var g = currentGame(); if ((!g && !other) || !$('#gm-wrap')) return;
+    var v = other || g.view();
     if (!v.clock.on) return;
     ['w', 'b'].forEach(function (s) {
       var el = document.querySelector('[data-clock="' + s + '"]'); if (!el) return;
@@ -364,6 +444,7 @@ export function createPlay(ctx) {
     else if (a === 'offer') { g.offerDraw().then(function () { toast('Ничья предложена.'); }, function (err) { toast(errText(err)); }); return; }
     else if (a === 'accept' || a === 'decline') { g.answerDraw(a === 'accept').catch(function (err) { toast(errText(err)); }); return; }
     else if (a === 'review') { review(v); return; }
+    else if (a === 'team') { var tc = consultOf(v); if (tc) openConsult(tc.id); return; }
     else if (a === 'home') { stopGame(); screen = 'home'; render(); return; }
     else if (a === 'tohall') { screen = 'hall'; render(); return; }
     updateGame();
@@ -487,6 +568,7 @@ export function createPlay(ctx) {
   function hallCardHTML() {
     return '<section class="play-card" id="pl-hall"><h3>Игровой зал</h3><p class="hint-note">Ученики играют друг с другом парами. Вы видите все доски сразу.</p>' +
       '<button class="btn primary" id="pl-hall-new">Собрать игровой зал</button>' +
+      '<p class="hint-note">Консультационная игра: команда против команды на общей доске, под конец каждый играет сам.</p><button class="btn" id="pl-team-new">Собрать команды</button>' +
       (my.halls.length ? '<div class="pl-halls">' + my.halls.map(function (h) {
         var live = h.games.filter(function (g) { return g.live; }).length;
         return '<div class="pl-inv"><span><b>' + esc(h.title || 'Зал') + '</b> · ' + esc(tcLabel(h.base_s, h.inc_s)) + ' · пар: ' + h.games.length + (live ? ', идёт: ' + live : ', все закончили') + '</span><button class="btn" data-hall="' + esc(h.id) + '">Открыть</button></div>';
@@ -496,6 +578,7 @@ export function createPlay(ctx) {
     var html = '';
     // an unfinished game against the engine (this device)
     if (game && gameKind === 'engine' && gameLive()) html += '<div class="ban"><strong>Идёт партия с движком</strong><div class="ban-act"><button class="btn primary" data-open="engine">Продолжить</button></div></div>';
+    html += consultsHTML();
     my.games.forEach(function (g) {
       if (game && gameKind === 'online' && game.id === g.id && gameLive()) return;
       html += '<div class="ban pl-live"><span class="dot-live"></span><strong>' + (g.kind === 'room' ? 'Игровой зал: ' : '') + 'партия против ' + esc(g.opponent) + '</strong><span>' + (g.color === 'w' ? 'вы белыми' : 'вы чёрными') + ' · ' + esc(tcLabel(g.base_s, g.inc_s)) + '</span>' +
@@ -553,7 +636,9 @@ export function createPlay(ctx) {
       backend.rpc('play_cancel', { p_game: b.getAttribute('data-cancel') }).then(poll, function (err) { toast(errText(err)); });
       return;
     }
-    if (e.target.closest('#pl-hall-new')) { openHallSetup(); return; }
+    if (e.target.closest('#pl-hall-new')) { openHallSetup(false); return; }
+    if (e.target.closest('#pl-team-new')) { openHallSetup(true); return; }
+    if ((b = e.target.closest('[data-consult]'))) { var cid = b.getAttribute('data-consult'); beforeNewGame(function () { openConsult(cid, role() === 'student'); }); return; }
     if ((b = e.target.closest('[data-hall]'))) { openHall(b.getAttribute('data-hall')); return; }
     if ((b = e.target.closest('[data-open]'))) { var id = b.getAttribute('data-open'); if (id === 'engine') { screen = 'game'; render(); } else beforeNewGame(function () { openOnline(id); }); return; }
     if ((b = e.target.closest('[data-accept]'))) { var acc = b.getAttribute('data-accept'); beforeNewGame(function () { respond(acc, true); }); return; }
@@ -590,21 +675,23 @@ export function createPlay(ctx) {
   }
 
   // ------------------------------------------------------------ coach: the hall
-  function openHallSetup() {
-    screen = 'hallsetup'; pairsState = null; render();
+  var teams = false; // the setup screen makes a consultation game instead of an ordinary hall
+  function openHallSetup(asTeams) {
+    teams = asTeams; screen = 'hallsetup'; pairsState = null; render();
     if (!students) loadStudents();
   }
   function nickOf(id) { var s = (students || []).filter(function (x) { return x.id === id; })[0]; return s ? s.nick : '?'; }
   function hallSetupHTML() {
     var p = prefs(), list = students || [];
     var picked = pairsState ? pairsState.ids : [];
-    var html = '<h2 class="page-h">Игровой зал</h2><button class="btn" data-hs="back">← Назад</button>';
+    var html = '<h2 class="page-h">' + (teams ? 'Консультационная игра' : 'Игровой зал') + '</h2><button class="btn" data-hs="back">← Назад</button>';
     if (!students) return html + '<p class="hint-note">Загружаю учеников…</p>';
     if (studentsErr) return html + '<p class="status bad">' + esc(studentsErr) + '</p>';
     if (!list.length) return html + '<p class="hint-note">Учеников пока нет. Добавьте их в разделе «Ученики».</p>';
     html += '<section class="play-card"><h3>1. Кто играет</h3><div class="pl-pick">' + list.map(function (s) {
       return '<label class="chk"><input type="checkbox" data-hs-s="' + esc(s.id) + '"' + (picked.indexOf(s.id) >= 0 || (!pairsState && s.bound_at) ? ' checked' : '') + '> ' + esc(s.nick) + (s.bound_at ? '' : ' <span class="hint-note">(ещё не вошёл)</span>') + '</label>';
-    }).join('') + '</div><button class="btn" data-hs="pair">Расставить пары</button></section>';
+    }).join('') + '</div><button class="btn" data-hs="pair">' + (teams ? 'Составить команды' : 'Расставить пары') + '</button></section>';
+    if (pairsState && teams) return html + teamSetupHTML();
     if (pairsState) {
       var opts = function (cur) { return pairsState.ids.map(function (id) { return '<option value="' + esc(id) + '"' + (id === cur ? ' selected' : '') + '>' + esc(nickOf(id)) + '</option>'; }).join(''); };
       html += '<section class="play-card"><h3>2. Пары</h3><p class="hint-note">Слева — белые. Ученика можно поменять в любом месте: он поменяется местами с тем, кто там стоял.</p><div class="hs-pairs">' +
@@ -621,7 +708,44 @@ export function createPlay(ctx) {
     }
     return html;
   }
+  // the teams: the left column is white, the right one black; a row is a pair after the division
+  function teamOf(s) { return pairsState.pairs.map(function (p) { return p[s]; }).concat(pairsState.bye && pairsState.byeSide === s ? [pairsState.bye] : []); }
+  function capOf(s) { var l = teamOf(s), c = pairsState.caps[s]; return l.indexOf(c) >= 0 ? c : l[0]; }
+  function teamSetupHTML() {
+    var p = prefs(), list = function (ids, cur) { return ids.map(function (id) { return '<option value="' + esc(id) + '"' + (id === cur ? ' selected' : '') + '>' + esc(nickOf(id)) + '</option>'; }).join(''); };
+    var S = pairsState;
+    return '<section class="play-card"><h3>2. Команды</h3><p class="hint-note">Слева команда белых, справа команда чёрных. В одной строке те, кто сыграет друг с другом, когда у команды останется 5 минут.</p><div class="hs-pairs">' +
+      S.pairs.map(function (pr, i) {
+        return '<div class="hs-pair"><span class="hs-n">' + (i + 1) + '</span><select data-slot="' + i + ':w" aria-label="Белые, место ' + (i + 1) + '">' + list(S.ids, pr.w) + '</select><span aria-hidden="true">—</span><select data-slot="' + i + ':b" aria-label="Чёрные, место ' + (i + 1) + '">' + list(S.ids, pr.b) + '</select></div>';
+      }).join('') + '</div>' +
+      (S.bye ? '<div class="hs-bye"><span>Без пары:</span><select data-slot="bye" aria-label="Без пары">' + list(S.ids, S.bye) + '</select></div>' +
+        '<p class="hint-note">За какую команду:</p>' + segHTML('byeside', [['w', 'За белых'], ['b', 'За чёрных']], S.byeSide) +
+        '<p class="hint-note">С кем он доиграет один:</p>' + segHTML('solo', [['engine', 'С движком'], ['coach', 'С тренером']], p.soloMode) +
+        (p.soloMode === 'engine' ? '<p class="hint-note">Уровень движка: ' + esc(LEVEL_NAMES[p.soloLevel]) + '</p>' + segHTML('sololevel', LEVELS.map(function (l) { return [l.n, String(l.n)]; }), p.soloLevel) : '') : '') +
+      '<div class="ct-caps">' + ['w', 'b'].map(function (s) { return '<label class="pl-field"><span class="hint-note">Капитан ' + (s === 'w' ? 'белых' : 'чёрных') + ':</span><select class="pl-tc" data-cap="' + s + '">' + list(teamOf(s), capOf(s)) + '</select></label>'; }).join('') + '</div>' +
+      '</section><section class="play-card"><h3>3. Игра</h3><label class="pl-field"><span class="hint-note">Время на команду:</span><select id="hs-team-min" class="pl-tc">' +
+      TEAM_TIMES.map(function (m) { return '<option value="' + m + '"' + (m === +p.teamMin ? ' selected' : '') + '>' + m + ' минут</option>'; }).join('') + '</select></label>' +
+      '<label class="pl-field"><span class="hint-note">Название (необязательно):</span><input id="hs-title" maxlength="60" placeholder="Например: Среда" value="' + esc(S.title || '') + '"></label>' +
+      '<p class="status" id="hs-st"></p><button class="btn primary" data-hs="start">Начать игру</button></section>';
+  }
+  function startTeams(btn) {
+    var st = $('#hs-st'), p = prefs(), S = pairsState, odd = !!S.bye;
+    btn.disabled = true; st.className = 'status'; st.textContent = 'Запускаю…';
+    backend.rpc('consult_start', { p_title: cleanName(S.title, 60), p_base: p.teamMin * 60, p_white: teamOf('w'), p_black: teamOf('b'), p_white_cap: capOf('w'), p_black_cap: capOf('b'),
+      p_solo_mode: odd ? p.soloMode : null, p_solo_level: odd && p.soloMode === 'engine' ? p.soloLevel : null }).then(function (r) {
+      if (!r || !r.ok) { btn.disabled = false; st.className = 'status bad'; st.textContent = ERRORS[r && r.error] || 'Не удалось начать игру.'; return; }
+      toast('Игра началась. Ученики увидят её в «Играть».');
+      openConsult(r.id); poll();
+    }, function (e) { btn.disabled = false; st.className = 'status bad'; st.textContent = /consult_start|PGRST202|42883/.test(String(e && (e.message || e.code))) ? 'Консультационная игра ещё не включена в облаке: нужно обновление облака.' : errText(e); });
+  }
   function onHallSetupClick(e) {
+    var tb = e.target.closest('[data-byeside],[data-solo],[data-sololevel]');
+    if (tb && pairsState) {
+      if (tb.hasAttribute('data-byeside')) pairsState.byeSide = tb.getAttribute('data-byeside');
+      else if (tb.hasAttribute('data-solo')) setPrefs({ soloMode: tb.getAttribute('data-solo') });
+      else setPrefs({ soloLevel: +tb.getAttribute('data-sololevel') });
+      render(); return;
+    }
     var b = e.target.closest('[data-hs]'), sw = e.target.closest('[data-swap]'), bm = e.target.closest('[data-byemode]'), hm = e.target.closest('[data-hmode]');
     if (hm && pairsState) { pairsState.mode = hm.getAttribute('data-hmode'); render(); return; }
     if (sw && pairsState) { var pr = pairsState.pairs[+sw.getAttribute('data-swap')]; var t = pr.w; pr.w = pr.b; pr.b = t; render(); return; }
@@ -632,11 +756,12 @@ export function createPlay(ctx) {
     if (a === 'pair') {
       var ids = Array.prototype.filter.call(host().querySelectorAll('[data-hs-s]'), function (c) { return c.checked; }).map(function (c) { return c.getAttribute('data-hs-s'); });
       if (ids.length < 2) { toast('Выберите хотя бы двух учеников.'); return; }
+      if (teams && (ids.length < 3 || ids.length > 16)) { toast('Для команд нужно от 3 до 16 учеников.'); return; }
       var pu = pairUp(ids);
-      pairsState = { ids: ids, pairs: pu.pairs, bye: pu.bye, byeMode: 'rest', title: pairsState ? pairsState.title : '', mode: pairsState ? pairsState.mode : 'normal' };
+      pairsState = { ids: ids, pairs: pu.pairs, bye: pu.bye, byeMode: 'rest', title: pairsState ? pairsState.title : '', mode: pairsState ? pairsState.mode : 'normal', byeSide: 'w', caps: {} };
       render(); return;
     }
-    if (a === 'start') startHall(b);
+    if (a === 'start') { if (teams) startTeams(b); else startHall(b); }
   }
   function onHallSetupChange(e) {
     var s = e.target.closest('[data-slot]');
@@ -651,6 +776,8 @@ export function createPlay(ctx) {
       render();
     }
     if (e.target.id === 'hs-title' && pairsState) pairsState.title = e.target.value;
+    if (e.target.id === 'hs-team-min') setPrefs({ teamMin: +e.target.value });
+    if (e.target.hasAttribute('data-cap') && pairsState) pairsState.caps[e.target.getAttribute('data-cap')] = e.target.value;
     if (e.target.id === 'hs-tc') setPrefs({ hTc: e.target.value }); // the form is drawn again after every choice
   }
   function startHall(btn) {
@@ -732,6 +859,7 @@ export function createPlay(ctx) {
     h.setAttribute('data-screen', screen);
     if (screen === 'game' && game) { h.innerHTML = gameHTML(game.view(), false); board = null; boardFor = null; updateGame(); }
     else if (screen === 'watch' && watch[watchId]) { h.innerHTML = gameHTML(watch[watchId].view(), true); board = null; boardFor = null; updateGame(); }
+    else if (screen === 'consult' && teamScreen) teamScreen.redraw();
     else if (screen === 'hallsetup') h.innerHTML = hallSetupHTML();
     else if (screen === 'hall') h.innerHTML = hallHTML();
     else { screen = 'home'; renderHome(); }
@@ -746,9 +874,11 @@ export function createPlay(ctx) {
       html = '<span class="dot-live"></span><strong>Идёт партия' + (gameKind === 'engine' ? ' с движком' : '') + '</strong><span>' + (v.turn === v.myColor ? 'ваш ход' : 'ход соперника') +
         (v.clock.on ? ' · ' + fmtClock(v.myColor === 'w' ? v.clock.w : v.clock.b) : '') + '</span><div class="ban-act"><button class="btn primary" data-pb="game">К партии</button></div>';
     } else if (!shown()) {
+      var ct = role() === 'student' ? consults.filter(function (c) { return c.phase === 'team' || (c.soloLive && !gameLive()); })[0] : null;
       var g = my.games.filter(function (x) { return !(game && game.id === x.id); })[0];
       var inv = role() === 'student' ? my.invites[0] : null;
-      if (g) html = '<span class="dot-live"></span><strong>' + (g.kind === 'room' ? 'Игровой зал: ' : '') + 'ваша партия против ' + esc(g.opponent) + '</strong><span>Часы уже идут.</span><div class="ban-act"><button class="btn primary" data-pb="open" data-id="' + esc(g.id) + '">Играть</button></div>';
+      if (ct) html = '<span class="dot-live"></span><strong>Идёт консультационная игра</strong><span>' + (ct.phase === 'team' ? 'Ваша команда играет.' : 'Ваша партия ждёт.') + '</span><div class="ban-act"><button class="btn primary" data-pb="consult" data-id="' + esc(ct.id) + '">К игре</button></div>';
+      else if (g) html = '<span class="dot-live"></span><strong>' + (g.kind === 'room' ? 'Игровой зал: ' : '') + 'ваша партия против ' + esc(g.opponent) + '</strong><span>Часы уже идут.</span><div class="ban-act"><button class="btn primary" data-pb="open" data-id="' + esc(g.id) + '">Играть</button></div>';
       else if (inv) html = '<span class="dot-live"></span><strong>Тренер вызывает вас на партию</strong><span>' + (inv.color === 'w' ? 'вы белыми' : 'вы чёрными') + ' · ' + esc(tcLabel(inv.base_s, inv.inc_s)) + '</span>' +
         '<div class="ban-act"><button class="btn primary" data-pb="accept" data-id="' + esc(inv.id) + '">Принять</button><button class="btn" data-pb="decline" data-id="' + esc(inv.id) + '">Отказаться</button></div>';
     }
@@ -759,6 +889,7 @@ export function createPlay(ctx) {
     var b = e.target.closest('[data-pb]'); if (!b) return;
     var a = b.getAttribute('data-pb'), id = b.getAttribute('data-id');
     if (a === 'game') { screen = 'game'; nav.go('play', null, { force: true }); render(); }
+    else if (a === 'consult') beforeNewGame(function () { nav.go('play', null, { force: true }); openConsult(id, true); });
     else if (a === 'open') beforeNewGame(function () { nav.go('play', null, { force: true }); openOnline(id); });
     else if (a === 'accept') beforeNewGame(function () { respond(id, true); });
     else if (a === 'decline') respond(id, false);
@@ -774,6 +905,10 @@ export function createPlay(ctx) {
       var raw = await backend.rpc('my_play', {});
       serverClock.sample(raw && raw.now_ms, t0, Date.now());
       my = cleanMyPlay(raw); myErr = null;
+      // the cloud without the update has no such function: no consultation games then
+      try { consults = cleanConsults(await backend.rpc('my_consults', {})); } catch (e) { if (playMissing(e) || /my_consults/.test(String(e && e.message))) consults = []; }
+      my.games = my.games.filter(function (g) { return !consults.some(function (c) { return c.gameId === g.id; }); }); // the captain's common game
+      flushSolo();
       afterPoll();
     } catch (e) { myErr = playMissing(e) ? NOT_ENABLED : null; }
     finally { polling = false; }
@@ -787,6 +922,11 @@ export function createPlay(ctx) {
     if (r === 'coach' && (!game || !gameLive())) {
       var g = my.games[0];
       if (g && !saved['opened' + g.id]) { saved['opened' + g.id] = true; if (shown() && screen === 'home') openOnline(g.id); }
+    }
+    // the student is on «Играть» and the team plays: open the consultation game
+    if (r === 'student' && (!game || !gameLive()) && shown() && screen === 'home') {
+      var tg = consults.filter(function (c) { return (c.phase === 'team' || c.soloLive) && !saved['opened' + c.id]; })[0];
+      if (tg) { openConsult(tg.id, true); return; }
     }
     // the student is on «Играть» and a hall game started: open it
     if (r === 'student' && (!game || !gameLive()) && shown() && screen === 'home') {
@@ -815,19 +955,21 @@ export function createPlay(ctx) {
   var ownLock = false;
   function lockNow() {
     lastLock = Date.now();
-    if (gameLive()) { setPlayLock(true); ownLock = true; } else if (ownLock) { setPlayLock(false); ownLock = false; }
+    if (gameLive() || teamLive()) { setPlayLock(true); ownLock = true; } else if (ownLock) { setPlayLock(false); ownLock = false; }
   }
   function tick() {
     if (game) game.tick();
+    if (team) team.tick();
     Object.keys(watch).forEach(function (k) { watch[k].tick(); });
     if (shown() && (screen === 'game' || screen === 'watch')) updateClocks();
+    else if (shown() && screen === 'consult' && team) updateClocks(team.view().game);
     else if (shown() && screen === 'hall') {
       Object.keys(watch).forEach(function (id) {
         var v = watch[id].view(); if (!v.loaded || !v.clock.on) return;
         ['w', 'b'].forEach(function (s) { var el = document.querySelector('[data-hclock="' + id + ':' + s + '"]'); if (el) el.textContent = fmtClock(s === 'w' ? v.clock.w : v.clock.b); });
       });
     } else if (game && gameLive()) bar();
-    if (Date.now() - lastLock > 5000 || (!gameLive() && ownLock)) lockNow();
+    if (Date.now() - lastLock > 5000 || (!gameLive() && !teamLive() && ownLock)) lockNow();
     if (document.visibilityState === 'visible' && Date.now() - lastPoll > pollDelay()) poll();
   }
 
@@ -845,7 +987,8 @@ export function createPlay(ctx) {
     inited = true;
     var h = host();
     h.addEventListener('click', function (e) {
-      if (screen === 'game' || screen === 'watch') onGameClick(e);
+      if (screen === 'consult') { if (teamScreen) teamScreen.click(e); }
+      else if (screen === 'game' || screen === 'watch') onGameClick(e);
       else if (screen === 'hallsetup') onHallSetupClick(e);
       else if (screen === 'hall') onHallClick(e);
       else onHomeClick(e);
@@ -859,7 +1002,7 @@ export function createPlay(ctx) {
     nav.onShow('play', function () { render(); if (Date.now() - lastPoll > 3000) poll(); });
     nav.setGuard(guard);
     nav.onLeave(function (from) { if (from === 'play' && gameLive() && !leaveOk) toast('Партия продолжается: часы идут. Вернуться — «К партии» вверху.'); bar(); });
-    nav.onRole(function () { students = null; my = cleanMyPlay(null); poll(); if (shown()) render(); });
+    nav.onRole(function () { students = null; my = cleanMyPlay(null); consults = []; closeTeam(); if (screen === 'consult') screen = 'home'; poll(); if (shown()) render(); });
     // a game against the engine that was going on when the app was closed
     var st = lsGet(BOT_KEY, null);
     if (st && st.kind === 'engine' && st.live && Array.isArray(st.ucis)) {
