@@ -25,8 +25,9 @@ import { createPlayBoard, miniBoardHTML } from './board-ui.js';
 import { cloudPlayBackend, testPlayBackend, playMissing } from './backend.js';
 import { createConsult, cleanConsults, TEAM_TIMES } from './consult.js';
 import { createConsultScreen } from './consult-screen.js';
+import { groupModes, engineModes, modeSteps, cleanModeId } from './home-modes.js';
 import { setPlayLock } from './lock.js';
-import { modeHint, lastMoveText } from './modes.js';
+import { cleanMode, modeHint, lastMoveText } from './modes.js';
 import { PLAY_BOOK, hallBookName, playedItem, engineName } from './save.js';
 
 var BOT_KEY = 'st.play.bot', PREFS_KEY = 'st.play.prefs', SOLO_KEY = 'st.play.solo';
@@ -57,7 +58,7 @@ export function createPlay(ctx) {
   function myName() { var p = profile(); return cleanName(role() === 'coach' ? p.display_name : p.nick) || 'Я'; }
   function host() { return $('#play-body'); }
   function shown() { return nav.section() === 'play'; }
-  function prefs() { return Object.assign({ level: 2, color: 'w', mode: 'normal', tc: 'none', takebacks: '3', sColor: 'w', sTc: '10+5', hTc: '10+5', teamMin: 30, soloMode: 'engine', soloLevel: 3 }, lsGet(PREFS_KEY, {}) || {}); }
+  function prefs() { return Object.assign({ level: 2, color: 'w', pick: 'engine', hColour: 'white', tc: 'none', takebacks: '3', sColor: 'w', sTc: '10+5', hTc: '10+5', teamMin: 30, soloMode: 'engine', soloLevel: 3 }, lsGet(PREFS_KEY, {}) || {}); }
   function setPrefs(p) { lsSet(PREFS_KEY, Object.assign(prefs(), p)); }
   function gameLive() { return !!(game && game.view().live); }
   // a student whose team is playing: the analysis engine is off as in an own game
@@ -533,17 +534,20 @@ export function createPlay(ctx) {
       return '<option value="' + t.id + '"' + (t.id === cur ? ' selected' : '') + '>' + esc(t.id === 'none' ? 'Без часов' : t.label + ' (' + Math.round(t.base / 60) + ' мин + ' + t.inc + ' с за ход)') + '</option>';
     }).join('') + '</select>';
   }
-  function engineCardHTML() {
+  function field(label, control) { return '<div class="pm-field"><span class="pm-label">' + label + '</span>' + control + '</div>'; }
+  function stepsHTML(id) {
+    var l = modeSteps(id, role() === 'coach');
+    return !l.length ? '' : id === 'teams' ? '<ol class="pm-steps">' + l.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ol>' : '<p class="pm-about">' + l.join(' ') + '</p>';
+  }
+  function engineCardHTML(id) {
     var p = prefs();
-    return '<section class="play-card" id="pl-engine"><h3>С движком</h3>' +
-      '<p class="hint-note">Сила движка:</p>' + segHTML('level', LEVELS.map(function (l) { return [l.n, String(l.n)]; }), p.level) +
-      '<p class="hint-note pl-level-name" id="pl-level-name">Уровень ' + p.level + ': ' + esc(LEVEL_NAMES[p.level]) + '</p>' +
-      '<p class="hint-note">Вы играете:</p>' + segHTML('color', [['w', 'Белыми'], ['b', 'Чёрными'], ['r', 'Случайно']], p.color) +
-      '<p class="hint-note">Фигуры на доске:</p>' + segHTML('emode', [['normal', 'Видны'], ['blind', 'Вслепую']], p.mode) +
-      '<label class="pl-field"><span class="hint-note">Часы:</span>' + tcSelect('pl-tc', p.tc) + '</label>' +
-      (role() === 'student' ? '' : '<label class="pl-field"><span class="hint-note">Вернуть ход:</span><select id="pl-tb" class="pl-tc" aria-label="Сколько раз можно вернуть ход">' +
-        [['inf', 'без ограничений'], ['3', 'до 3 раз за партию'], ['1', '1 раз за партию'], ['0', 'нельзя']].map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === String(p.takebacks) ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></label>') +
-      '<button class="btn primary" id="pl-engine-go">Начать партию</button>' +
+    return '<section class="pm-set" id="pl-engine"><h3>' + (id === 'engine-blind' ? 'Вслепую с движком' : 'Партия с движком') + '</h3>' + stepsHTML(id) +
+      field('Сила движка: <span id="pl-level-name">уровень ' + p.level + ', ' + esc(LEVEL_NAMES[p.level]) + '</span>', segHTML('level', LEVELS.map(function (l) { return [l.n, String(l.n)]; }), p.level)) +
+      field('Вы играете', segHTML('color', [['w', 'Белыми'], ['b', 'Чёрными'], ['r', 'Случайно']], p.color)) +
+      field('Часы', tcSelect('pl-tc', p.tc)) +
+      (role() === 'student' ? '' : field('Вернуть ход', '<select id="pl-tb" class="pl-tc" aria-label="Сколько раз можно вернуть ход">' +
+        [['inf', 'без ограничений'], ['3', 'до 3 раз за партию'], ['1', '1 раз за партию'], ['0', 'нельзя']].map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === String(p.takebacks) ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select>')) +
+      '<button class="btn primary pm-go" id="pl-engine-go">Начать партию</button>' +
       (role() === 'student' ? '<p class="hint-note">Партия придёт тренеру, когда закончится.</p>' : '') + '</section>';
   }
   function studentOptions(list, cur) {
@@ -552,27 +556,50 @@ export function createPlay(ctx) {
   function challengeCardHTML() {
     var p = prefs(), list = students || [];
     var inv = my.invites.filter(function (x) { return x.status === 'invited' || x.status === 'declined'; });
-    return '<section class="play-card" id="pl-challenge"><h3>Партия с учеником</h3>' +
+    return '<section class="pm-set" id="pl-challenge"><h3>Партия с учеником</h3>' +
       (studentsErr ? '<p class="status bad">' + esc(studentsErr) + '</p>' :
         !students ? '<p class="hint-note">Загружаю учеников…</p>' :
         !list.length ? '<p class="hint-note">Учеников пока нет. Добавьте их в разделе «Ученики».</p>' :
-        '<label class="pl-field"><span class="hint-note">Ученик:</span><select id="pl-student" aria-label="Ученик">' + studentOptions(list, p.sStudent) + '</select></label>' +
-        '<p class="hint-note">Ученик играет:</p>' + segHTML('scolor', [['w', 'Белыми'], ['b', 'Чёрными'], ['r', 'Случайно']], p.sColor) +
-        '<label class="pl-field"><span class="hint-note">Часы:</span>' + tcSelect('pl-stc', p.sTc) + '</label>' +
-        '<button class="btn primary" id="pl-challenge-go">Вызвать на партию</button>') +
-      (inv.length ? '<div class="pl-invites">' + inv.map(function (x) {
+        field('Ученик', '<select id="pl-student" aria-label="Ученик">' + studentOptions(list, p.sStudent) + '</select>') +
+        field('Ученик играет', segHTML('scolor', [['w', 'Белыми'], ['b', 'Чёрными'], ['r', 'Случайно']], p.sColor)) +
+        field('Часы', tcSelect('pl-stc', p.sTc)) +
+        '<button class="btn primary pm-go" id="pl-challenge-go">Вызвать на партию</button>') +
+      invitesHTML(inv) + '</section>';
+  }
+  function invitesHTML(inv) {
+    return (inv.length ? '<div class="pl-invites">' + inv.map(function (x) {
         return '<div class="pl-inv"><span><b>' + esc(x.nick) + '</b> · ' + esc(tcLabel(x.base_s, x.inc_s)) + ' · ' + (x.status === 'declined' ? 'отказался' : 'ждём ответа…') + '</span>' +
           (x.status === 'invited' ? '<button class="btn" data-cancel="' + esc(x.id) + '">Отменить</button>' : '') + '</div>';
-      }).join('') + '</div>' : '') + '</section>';
+      }).join('') + '</div>' : '');
   }
-  function hallCardHTML() {
-    return '<section class="play-card" id="pl-hall"><h3>Игровой зал</h3><p class="hint-note">Ученики играют друг с другом парами. Вы видите все доски сразу.</p>' +
-      '<button class="btn primary" id="pl-hall-new">Собрать игровой зал</button>' +
-      '<p class="hint-note">Консультационная игра: команда против команды на общей доске, под конец каждый играет сам.</p><button class="btn" id="pl-team-new">Собрать команды</button>' +
-      (my.halls.length ? '<div class="pl-halls">' + my.halls.map(function (h) {
-        var live = h.games.filter(function (g) { return g.live; }).length;
-        return '<div class="pl-inv"><span><b>' + esc(h.title || 'Зал') + '</b> · ' + esc(tcLabel(h.base_s, h.inc_s)) + ' · пар: ' + h.games.length + (live ? ', идёт: ' + live : ', все закончили') + '</span><button class="btn" data-hall="' + esc(h.id) + '">Открыть</button></div>';
-      }).join('') + '</div>' : '') + '</section>';
+  // the ways to play of a group: the coach goes on to the students, the others read what it is
+  function groupCardHTML(id) {
+    var r = role(), p = prefs(), name = modeName(id);
+    return '<section class="pm-set" id="' + (id === 'teams' ? 'pl-teams' : id === 'challenge' ? 'pl-challenge-info' : 'pl-hall') + '"><h3>' + name + '</h3>' + stepsHTML(id) +
+      (r !== 'coach' ? '<p class="pm-who">' + (r === 'student' ? 'Эту игру начинает тренер. Когда он начнёт, вверху появится кнопка, чтобы войти в игру.' : 'Нужен аккаунт: тренер начинает игру, ученики получают её у себя. Войти можно в разделе «Профиль».') + '</p>' :
+        (id === 'hall-colour' ? field('Какими фигурами играют оба', segHTML('hcolour', [['white', 'Все белые'], ['black', 'Все чёрные']], p.hColour)) : '') +
+        (id === 'teams' ? '<button class="btn primary pm-go" id="pl-team-new">Собрать команды</button><p class="hint-note">Нужно от 3 до 16 учеников.</p>'
+          : '<button class="btn primary pm-go" id="pl-hall-new">Выбрать учеников</button>')) + '</section>';
+  }
+  function modeName(id) { return groupModes(role() === 'coach').concat(engineModes()).filter(function (m) { return m.id === id; })[0].name; }
+  function setHTML(id) {
+    return id === 'engine' || id === 'engine-blind' ? engineCardHTML(id) : id === 'challenge' && role() === 'coach' ? challengeCardHTML() : groupCardHTML(id);
+  }
+  function modeListHTML(title, list, cur) {
+    return '<h3 class="pm-h">' + title + '</h3><div class="pm-list">' + list.map(function (m) {
+      return '<button class="pm-mode" data-mode="' + m.id + '" aria-pressed="' + (m.id === cur) + '">' + m.art + '<span class="pm-text"><b>' + m.name + '</b><span>' + m.line + '</span></span></button>';
+    }).join('') + '</div>';
+  }
+  // the calls that wait for an answer: also seen when another way is chosen (on a phone: in the list)
+  function callsHTML(cur) {
+    var inv = my.invites.filter(function (x) { return x.status === 'invited' || x.status === 'declined'; });
+    return !inv.length ? '' : '<div class="pm-calls' + (cur === 'challenge' ? ' here' : '') + '"><h3 class="pm-h">Ваши вызовы</h3>' + invitesHTML(inv) + '</div>';
+  }
+  function hallsHTML() {
+    return !my.halls.length ? '' : '<h3 class="pm-h">Ваши залы</h3><div class="pm-halls">' + my.halls.map(function (h) {
+      var live = h.games.filter(function (g) { return g.live; }).length;
+      return '<div class="pl-inv"><span><b>' + esc(h.title || 'Зал') + '</b>, ' + esc(tcLabel(h.base_s, h.inc_s)) + ', пар: ' + h.games.length + (live ? ', идёт: ' + live : ', все закончили') + '</span><button class="btn" data-hall="' + esc(h.id) + '">Открыть</button></div>';
+    }).join('') + '</div>';
   }
   function topHTML() {
     var html = '';
@@ -596,12 +623,15 @@ export function createPlay(ctx) {
     return html;
   }
   function renderHome() {
-    var r = role(), h = host();
+    var r = role(), h = host(), cur = cleanModeId(prefs().pick);
+    var engine = modeListHTML('С движком', engineModes(), cur);
+    var people = modeListHTML(r === 'coach' ? 'С учениками' : 'Начинает тренер', groupModes(r === 'coach'), cur);
     var html = '<h2 class="page-h">Играть</h2>' + topHTML() +
       (myErr && r !== 'local' ? '<p class="status warn">' + esc(myErr) + '</p>' : '') +
-      '<div class="play-grid">' + engineCardHTML() + (r === 'coach' ? challengeCardHTML() + hallCardHTML() : '') + '</div>' +
-      (r === 'local' ? '<p class="hint-note">Партии с учениками и игровой зал — для тренера, который вошёл в облако (Профиль → Аккаунт).</p>' : '');
-    h.innerHTML = html;
+      '<div class="pm' + (picked ? ' picked' : '') + '"><div class="pm-pick">' + (r === 'coach' ? people + engine : engine + people) + (r === 'coach' ? callsHTML(cur) + hallsHTML() : '') + '</div>' +
+      '<div class="pm-side"><button class="btn pm-back" data-mode-back>← Все режимы</button>' + setHTML(cur) + '</div></div>';
+    // drawn again only when something changed: a list that is open stays open, the keyboard keeps its place
+    if (homeHTML !== html || !h.querySelector('.pm')) { h.innerHTML = html; homeHTML = html; }
     if (r === 'coach' && students === null && backend) loadStudents();
   }
   function loadStudents() {
@@ -620,7 +650,16 @@ export function createPlay(ctx) {
     var b;
     if ((b = e.target.closest('[data-level]'))) { setPrefs({ level: +b.getAttribute('data-level') }); renderHome(); return; }
     if ((b = e.target.closest('[data-color]'))) { setPrefs({ color: b.getAttribute('data-color') }); renderHome(); return; }
-    if ((b = e.target.closest('[data-emode]'))) { setPrefs({ mode: b.getAttribute('data-emode') }); renderHome(); return; }
+    if ((b = e.target.closest('[data-mode]'))) {
+      var mid = b.getAttribute('data-mode');
+      setPrefs({ pick: mid }); picked = true; renderHome();
+      // the keyboard stays on the chosen way; on a phone the list gives its place to the settings
+      var back = $('[data-mode-back]'), here = $('[data-mode="' + mid + '"]');
+      if (back && back.offsetParent) { back.scrollIntoView({ block: 'nearest' }); back.focus(); } else if (here) here.focus();
+      return;
+    }
+    if (e.target.closest('[data-mode-back]')) { picked = false; renderHome(); var was = $('[data-mode="' + cleanModeId(prefs().pick) + '"]'); if (was) was.focus(); return; }
+    if ((b = e.target.closest('[data-hcolour]'))) { setPrefs({ hColour: b.getAttribute('data-hcolour') }); renderHome(); return; }
     if ((b = e.target.closest('[data-scolor]'))) { setPrefs({ sColor: b.getAttribute('data-scolor') }); renderHome(); return; }
     if (e.target.closest('#pl-engine-go')) {
       var p = prefs(), tc = tcById(($('#pl-tc') || {}).value || p.tc);
@@ -628,7 +667,7 @@ export function createPlay(ctx) {
       var color = p.color === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : p.color;
       var tbv = role() === 'student' ? '3' : String(($('#pl-tb') || {}).value || p.takebacks);
       setPrefs({ takebacks: tbv });
-      beforeNewGame(function () { startEngine({ level: p.level, color: color, mode: p.mode, base: tc.base, inc: tc.inc, takebacks: tbv === 'inf' ? null : +tbv }); });
+      beforeNewGame(function () { startEngine({ level: p.level, color: color, mode: cleanModeId(p.pick) === 'engine-blind' ? 'blind' : 'normal', base: tc.base, inc: tc.inc, takebacks: tbv === 'inf' ? null : +tbv }); });
       return;
     }
     if (e.target.closest('#pl-challenge-go')) { sendChallenge(e.target.closest('#pl-challenge-go')); return; }
@@ -636,7 +675,7 @@ export function createPlay(ctx) {
       backend.rpc('play_cancel', { p_game: b.getAttribute('data-cancel') }).then(poll, function (err) { toast(errText(err)); });
       return;
     }
-    if (e.target.closest('#pl-hall-new')) { openHallSetup(false); return; }
+    if (e.target.closest('#pl-hall-new')) { var hm = cleanModeId(prefs().pick); openHallSetup(false, hm === 'hall-blind' ? 'blind' : hm === 'hall-colour' ? prefs().hColour : 'normal'); return; }
     if (e.target.closest('#pl-team-new')) { openHallSetup(true); return; }
     if ((b = e.target.closest('[data-consult]'))) { var cid = b.getAttribute('data-consult'); beforeNewGame(function () { openConsult(cid, role() === 'student'); }); return; }
     if ((b = e.target.closest('[data-hall]'))) { openHall(b.getAttribute('data-hall')); return; }
@@ -675,16 +714,19 @@ export function createPlay(ctx) {
   }
 
   // ------------------------------------------------------------ coach: the hall
+  var homeHTML = '';
+  var picked = false; // on a phone: the settings of the chosen way are open instead of the list
   var teams = false; // the setup screen makes a consultation game instead of an ordinary hall
-  function openHallSetup(asTeams) {
-    teams = asTeams; screen = 'hallsetup'; pairsState = null; render();
+  var hallMode = 'normal'; // how the students of the next hall see the pieces (modes.js)
+  function openHallSetup(asTeams, mode) {
+    teams = asTeams; hallMode = cleanMode(mode); screen = 'hallsetup'; pairsState = null; render();
     if (!students) loadStudents();
   }
   function nickOf(id) { var s = (students || []).filter(function (x) { return x.id === id; })[0]; return s ? s.nick : '?'; }
   function hallSetupHTML() {
     var p = prefs(), list = students || [];
     var picked = pairsState ? pairsState.ids : [];
-    var html = '<h2 class="page-h">' + (teams ? 'Консультационная игра' : 'Игровой зал') + '</h2><button class="btn" data-hs="back">← Назад</button>';
+    var html = '<h2 class="page-h">' + (teams ? 'Консультационная игра' : { normal: 'Игровой зал', blind: 'Вслепую в парах' }[hallMode] || 'Одним цветом') + '</h2><button class="btn" data-hs="back">← Назад</button>';
     if (!students) return html + '<p class="hint-note">Загружаю учеников…</p>';
     if (studentsErr) return html + '<p class="status bad">' + esc(studentsErr) + '</p>';
     if (!list.length) return html + '<p class="hint-note">Учеников пока нет. Добавьте их в разделе «Ученики».</p>';
@@ -701,8 +743,8 @@ export function createPlay(ctx) {
         }).join('') + '</div>' +
         (pairsState.bye ? '<div class="hs-bye"><span>Без пары:</span><select data-slot="bye" aria-label="Без пары">' + opts(pairsState.bye) + '</select>' +
           segHTML('byemode', [['rest', 'Отдыхает'], ['engine', 'Играет с движком']], pairsState.byeMode) + '</div>' : '') +
-        '</section><section class="play-card"><h3>3. Игра</h3><p class="hint-note">Фигуры на доске:</p>' + segHTML('hmode', [['normal', 'Обычные'], ['white', 'Все белые'], ['black', 'Все чёрные'], ['blind', 'Вслепую']], pairsState.mode) +
-        '<p class="hint-note" id="hs-mode">' + ({ normal: 'Обычная партия.', blind: 'Ученики играют без фигур на доске: ход соперника написан словами. Вы видите фигуры.' }[pairsState.mode] || 'Ученики видят все фигуры одного цвета и запоминают, где чьи. Вы видите обычные цвета.') + '</p><label class="pl-field"><span class="hint-note">Часы:</span>' + tcSelect('hs-tc', p.hTc) + '</label>' +
+        '</section><section class="play-card"><h3>3. Игра</h3>' + (hallMode === 'white' || hallMode === 'black' ? segHTML('hmode', [['white', 'Все белые'], ['black', 'Все чёрные']], hallMode) : '') +
+        '<p class="hint-note" id="hs-mode">' + ({ normal: 'Обычная партия.', blind: 'Ученики играют без фигур на доске: ход соперника написан словами. Вы видите фигуры.' }[hallMode] || 'Ученики видят все фигуры одного цвета и запоминают, где чьи. Вы видите обычные цвета.') + '</p><label class="pl-field"><span class="hint-note">Часы:</span>' + tcSelect('hs-tc', p.hTc) + '</label>' +
         '<label class="pl-field"><span class="hint-note">Название (необязательно):</span><input id="hs-title" maxlength="80" placeholder="Например: Среда, 1 тур" value="' + esc(pairsState.title || '') + '"></label>' +
         '<p class="status" id="hs-st"></p><button class="btn primary" data-hs="start">Запустить зал</button></section>';
     }
@@ -747,7 +789,7 @@ export function createPlay(ctx) {
       render(); return;
     }
     var b = e.target.closest('[data-hs]'), sw = e.target.closest('[data-swap]'), bm = e.target.closest('[data-byemode]'), hm = e.target.closest('[data-hmode]');
-    if (hm && pairsState) { pairsState.mode = hm.getAttribute('data-hmode'); render(); return; }
+    if (hm && pairsState) { hallMode = hm.getAttribute('data-hmode'); render(); return; }
     if (sw && pairsState) { var pr = pairsState.pairs[+sw.getAttribute('data-swap')]; var t = pr.w; pr.w = pr.b; pr.b = t; render(); return; }
     if (bm && pairsState) { pairsState.byeMode = bm.getAttribute('data-byemode'); render(); return; }
     if (!b) return;
@@ -758,7 +800,7 @@ export function createPlay(ctx) {
       if (ids.length < 2) { toast('Выберите хотя бы двух учеников.'); return; }
       if (teams && (ids.length < 3 || ids.length > 16)) { toast('Для команд нужно от 3 до 16 учеников.'); return; }
       var pu = pairUp(ids);
-      pairsState = { ids: ids, pairs: pu.pairs, bye: pu.bye, byeMode: 'rest', title: pairsState ? pairsState.title : '', mode: pairsState ? pairsState.mode : 'normal', byeSide: 'w', caps: {} };
+      pairsState = { ids: ids, pairs: pu.pairs, bye: pu.bye, byeMode: 'rest', title: pairsState ? pairsState.title : '', byeSide: 'w', caps: {} };
       render(); return;
     }
     if (a === 'start') { if (teams) startTeams(b); else startHall(b); }
@@ -787,8 +829,8 @@ export function createPlay(ctx) {
     if (err) { st.className = 'status bad'; st.textContent = err; return; }
     btn.disabled = true; st.className = 'status'; st.textContent = 'Запускаю…';
     // an ordinary hall goes the old way: it works before the cloud gets the update with the modes
-    var special = pairsState.mode !== 'normal';
-    backend.rpc(special ? 'play_start_hall_mode' : 'play_start_hall', Object.assign(special ? { p_mode: pairsState.mode } : {}, { p_title: title, p_base: tc.base, p_inc: tc.inc, p_pairs: pairsState.pairs, p_bye: pairsState.bye || null, p_bye_mode: pairsState.bye ? pairsState.byeMode : null })).then(function (r) {
+    var special = hallMode !== 'normal';
+    backend.rpc(special ? 'play_start_hall_mode' : 'play_start_hall', Object.assign(special ? { p_mode: hallMode } : {}, { p_title: title, p_base: tc.base, p_inc: tc.inc, p_pairs: pairsState.pairs, p_bye: pairsState.bye || null, p_bye_mode: pairsState.bye ? pairsState.byeMode : null })).then(function (r) {
       if (!r || !r.ok) { btn.disabled = false; st.className = 'status bad'; st.textContent = ERRORS[r && r.error] || 'Не удалось запустить зал.'; return; }
       toast('Зал запущен: партий ' + r.games.length + '. Ученики увидят свою партию в «Играть».');
       poll().then(function () { openHall(r.hall_id); });
@@ -996,12 +1038,15 @@ export function createPlay(ctx) {
     h.addEventListener('change', function (e) {
       if (screen === 'hallsetup') onHallSetupChange(e);
       else if (e.target.id === 'pl-tc') setPrefs({ tc: e.target.value });
+      else if (e.target.id === 'pl-tb') setPrefs({ takebacks: e.target.value });
+      else if (e.target.id === 'pl-student') setPrefs({ sStudent: e.target.value });
+      else if (e.target.id === 'pl-stc') setPrefs({ sTc: e.target.value });
     });
     h.addEventListener('input', function (e) { if (e.target.id === 'hs-title' && pairsState) pairsState.title = e.target.value; });
     $('#playbar').addEventListener('click', onBarClick);
     nav.onShow('play', function () { render(); if (Date.now() - lastPoll > 3000) poll(); });
     nav.setGuard(guard);
-    nav.onLeave(function (from) { if (from === 'play' && gameLive() && !leaveOk) toast('Партия продолжается: часы идут. Вернуться — «К партии» вверху.'); bar(); });
+    nav.onLeave(function (from) { if (from === 'play') picked = false; if (from === 'play' && gameLive() && !leaveOk) toast('Партия продолжается: часы идут. Вернуться — «К партии» вверху.'); bar(); });
     nav.onRole(function () { students = null; my = cleanMyPlay(null); consults = []; closeTeam(); if (screen === 'consult') screen = 'home'; poll(); if (shown()) render(); });
     // a game against the engine that was going on when the app was closed
     var st = lsGet(BOT_KEY, null);
@@ -1024,7 +1069,7 @@ export function createPlay(ctx) {
     window.addEventListener('online', function () { poll(); if (game && game.refresh) game.refresh(); });
     document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { poll(); if (game && game.refresh) game.refresh(); } });
     playHooks.challenge = function (sid) {
-      setPrefs({ sStudent: sid });
+      setPrefs({ sStudent: sid, pick: 'challenge' }); picked = true;
       screen = 'home';
       nav.go('play');
       setTimeout(function () { var c = $('#pl-challenge'); if (c && c.scrollIntoView) c.scrollIntoView({ block: 'center' }); }, 50);

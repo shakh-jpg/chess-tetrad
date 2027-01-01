@@ -100,6 +100,15 @@ export async function playWorld(keys = ['a', 'b', 'c', 'd']) {
   return { P, sid, pages, log, open, close: async () => { for (const p of pages) await p.context.close().catch(() => {}); await P.close(); } };
 }
 
+// «Играть», the home screen: choose a way to play (on a phone the list may be behind the settings)
+export async function pickMode(page, id) {
+  const back = page.locator('[data-mode-back]');
+  await expect(page.locator('.pm')).toBeVisible();
+  if (await back.isVisible()) await back.click();
+  await page.locator(`[data-mode="${id}"]`).click();
+  await expect(page.locator('.pm-set')).toBeVisible();
+}
+
 // a square of the play board (respects flipping)
 export async function playSquare(page, sq, flipped) {
   // the board is redrawn on every change of the game: read its box from a fresh element

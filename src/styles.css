@@ -753,7 +753,53 @@ a.btn { text-decoration: none; color: inherit; }
 
 /* ===== «Играть» (play/play.js) ===== */
 .playbar { background: var(--good-soft); }
-.play-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; align-items: start; }
+/* the home screen: the ways to play on the left, the settings of the chosen one on the right (home-modes.js) */
+.pm { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); gap: 32px; align-items: start; }
+.pm-h { font-size: 18px; margin: 24px 0 8px; }
+.pm-h:first-child { margin-top: 4px; }
+.pm-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(272px, 1fr)); gap: 8px; }
+.pm-mode { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 16px; align-items: center; padding: 8px; border: 1px solid transparent; border-radius: 12px; background: transparent; text-align: left; }
+.pm-mode:hover { background: var(--panel); border-color: var(--line); }
+.pm-mode[aria-pressed="true"] { background: var(--panel); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.pm-art { display: block; width: 72px; height: 72px; border-radius: 6px; }
+.pm-move { font: 600 24px var(--f-text); fill: var(--pw-stroke); }
+.pm-plate { fill: var(--sq-l); }
+.pm-arrow { fill: none; stroke: var(--accent); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+.pm-text { display: grid; gap: 2px; }
+.pm-text b { font-size: 16px; font-weight: 600; line-height: 1.25; }
+.pm-text span { color: var(--muted); }
+.pm-side { position: sticky; top: 0; display: grid; gap: 12px; }
+.pm-set { display: flex; flex-direction: column; gap: 16px; padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.pm-set h3 { font-size: 20px; }
+.pm-set .hint-note, .pm-about, .pm-who { margin: 0; }
+.pm-about, .pm-steps { max-width: 60ch; font-size: 15px; text-wrap: pretty; }
+.pm-steps { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
+.pm-steps li::marker { color: var(--muted); }
+.pm-who { padding: 12px; border-radius: 8px; background: var(--panel2); text-wrap: pretty; }
+.pm-field { display: grid; gap: 6px; }
+.pm-label { font-weight: 500; }
+.pm-label span { font-weight: 400; color: var(--muted); }
+.pm-field select { width: 100%; min-height: 44px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.pm-go { min-height: 48px; font-size: 16px; font-weight: 600; }
+.pm .pl-seg:has([data-level]) { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; }
+.pm .pl-seg:has([data-level]) .btn { min-width: 0; padding: 0; margin: 0; }
+.pm-calls { max-width: 640px; }
+.pm-calls.here { display: none; }
+.pm-halls { display: grid; gap: 8px; max-width: 640px; }
+.pm-back { display: none; justify-self: start; }
+@media (min-width: 768px) and (max-width: 999px) { .pm { grid-template-columns: minmax(0, 1fr) minmax(300px, 340px); gap: 20px; } }
+@media (max-width: 767px) {
+  .pm { grid-template-columns: minmax(0, 1fr); }
+  .pm-list { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .pm-mode { background: var(--panel); border-color: var(--line); }
+  .pm:not(.picked) .pm-mode[aria-pressed="true"] { border-color: var(--line); box-shadow: none; }
+  .pm:not(.picked) .pm-side, .pm.picked .pm-pick { display: none; }
+  .pm-back { display: inline-flex; }
+  .pm-calls.here { display: block; }
+  .pm .pl-seg:has([data-level]) { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .pm-side { position: static; }
+  .pm-set { padding: 16px; }
+}
 .play-card { display: flex; flex-direction: column; gap: 6px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
 .play-card h3 { font-size: 18px; }
 .play-card .hint-note { margin: 4px 0 0; }
@@ -857,7 +903,7 @@ a.btn { text-decoration: none; color: inherit; }
 }
 .gm-none { grid-column: 1 / -1; margin: 0; }
 #play-body[data-screen="hallsetup"] { max-width: 820px; }
-#app:not([data-role="coach"]) #play-body[data-screen="home"] { max-width: 560px; }
+#play-body[data-screen="home"] { max-width: 1120px; }
 #play-body[data-screen="game"], #play-body[data-screen="watch"] { padding-bottom: 4px; }
 #play-body > .btn, .play-card > .btn { align-self: flex-start; min-height: 44px; }
 :root[data-theme="dark"] .gm-dot.b { border-color: var(--muted); }

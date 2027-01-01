@@ -6,6 +6,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- «Играть»: every way to play stands on its own with a small board that shows it (ordinary, blind, one colour, hall,
+  consultation game, a game with a student); the settings of the chosen way are next to the list, on a phone they open
+  instead of it. A student sees which games the coach starts and how they go.
+
 ### Added
 - «Играть»: «Консультационная игра», two teams on one common board. The coach sets the teams and the captains; a captain
   makes the move, the team talks over its own trial board, which the other team cannot read. When one team has 5 minutes

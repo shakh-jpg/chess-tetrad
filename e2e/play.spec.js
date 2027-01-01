@@ -4,7 +4,7 @@
 // (a scripted engine plays the fool's mate). Data are invented.
 import { test, expect } from '@playwright/test';
 import { openApp, goSection, fakeCloud } from './helpers.js';
-import { playWorld, playMove, playMoves, poll, PHONE } from './play-helpers.js';
+import { pickMode, playWorld, playMove, playMoves, poll, PHONE } from './play-helpers.js';
 
 const visibleTabs = (page) => page.locator('.secnav-i:visible');
 
@@ -20,7 +20,7 @@ test('engine without an account: fool\'s mate against a scripted engine; no anal
   await expect(page.locator('#sec-title')).toHaveText('Играть');
   await expect(page.locator('#pl-challenge')).toHaveCount(0); // coach tools only for a coach
   await page.locator('[data-level="3"]').click();
-  await expect(page.locator('#pl-level-name')).toContainText('Уровень 3');
+  await expect(page.locator('#pl-level-name')).toContainText('уровень 3');
   await page.locator('[data-color="b"]').click();
   await page.locator('#pl-tc').selectOption('none');
   await page.locator('#pl-engine-go').click();
@@ -121,6 +121,7 @@ test.describe('online', () => {
 
     // from the student's card: «Вызвать на партию» opens the form with this student
     await goSection(c, 'play');
+    await pickMode(c, 'challenge');
     await expect(c.locator('#pl-student option')).toHaveCount(4);
     await c.locator('#pl-student').selectOption({ label: 'Тимур' });
     await c.locator('[data-scolor="b"]').click();
@@ -194,7 +195,7 @@ test.describe('online', () => {
     const c = C.page;
 
     await goSection(c, 'play');
-    await c.locator('#pl-hall-new').click();
+    await pickMode(c, 'hall'); await c.locator('#pl-hall-new').click();
     await expect(c.locator('[data-hs-s]')).toHaveCount(4);
     await c.locator('[data-hs="pair"]').click();
     await expect(c.locator('.hs-pair')).toHaveCount(2);
@@ -268,7 +269,7 @@ test.describe('online', () => {
 
     // a second hall: Тимур and Ерлан; Ерлан resigns
     await c.locator('[data-hv="home"]').click();
-    await c.locator('#pl-hall-new').click();
+    await pickMode(c, 'hall'); await c.locator('#pl-hall-new').click();
     for (const id of [W.sid.b, W.sid.d]) await c.locator(`[data-hs-s="${id}"]`).uncheck();
     await c.locator('[data-hs="pair"]').click();
     await expect(c.locator('.hs-pair')).toHaveCount(1);
@@ -315,6 +316,7 @@ test('phone 375 and 360: five tabs fit with readable labels; the engine game scr
       expect(await t.locator('span').evaluate((s) => s.scrollWidth <= s.clientWidth + 1)).toBe(true);
     }
     await goSection(page, 'play');
+    await pickMode(page, 'engine');
     await page.locator('#pl-tc').selectOption('10+5');
     await page.locator('#pl-engine-go').click();
     await expect(page.locator('#gm-wrap svg')).toBeVisible();
@@ -352,6 +354,8 @@ test('a new game during a game against the engine asks «Прервать тек
     await page.locator('#pl-leave').click(); // «Идёт партия… Всё равно перейти»
     await page.locator('.acc-row[data-sid="s1"]').click();
     await page.locator('#cv-play').click();
+    await expect(page.locator('#pl-challenge')).toBeVisible(); // the form with this student is open
+    await pickMode(page, 'engine');
     await expect(page.locator('#pl-engine-go')).toBeVisible();
   };
   await toCard();

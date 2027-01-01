@@ -1,7 +1,7 @@
 // «Играть»: blind (the engine and the hall) and one colour (the hall). Online games run on the real SQL.
 import { test, expect } from '@playwright/test';
 import { openApp, goSection } from './helpers.js';
-import { playWorld, playMove, playSquare, poll, PHONE } from './play-helpers.js';
+import { pickMode, playWorld, playMove, playSquare, poll, PHONE } from './play-helpers.js';
 
 const pcs = (page, c) => page.locator('#gm-wrap use.pc' + (c ? '.' + c : ''));
 const shot = async (page, name) => { if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/' + name + '.png', fullPage: true }); };
@@ -13,8 +13,9 @@ test.describe('phone, engine', () => {
     await page.addInitScript(() => { window.__tetradPlayTest = { botMoves: ['f2f3', 'g2g4'] }; });
     const errors = await openApp(page);
     await goSection(page, 'play');
+    await shot(page, 'home-phone');
+    await pickMode(page, 'engine-blind');
     await page.locator('[data-color="b"]').click();
-    await page.locator('[data-emode="blind"]').click();
     await shot(page, 'engine-card');
     await page.locator('#pl-engine-go').click();
     await expect(page.locator('#gm-last')).toHaveText('Соперник: 1. f3');
@@ -52,12 +53,14 @@ test.describe('hall', () => {
   test.afterEach(async () => { await W.close(); });
   async function startHall(c, mode) {
     await goSection(c, 'play');
+    await pickMode(c, mode === 'normal' ? 'hall' : mode === 'blind' ? 'hall-blind' : 'hall-colour');
+    if (mode === 'black') await c.locator('[data-hcolour="black"]').click();
     await c.locator('#pl-hall-new').click();
     await expect(c.locator('[data-hs-s]')).toHaveCount(4);
     for (const i of [2, 3]) await c.locator('[data-hs-s]').nth(i).uncheck();
     await c.locator('[data-hs="pair"]').click();
     await c.locator('#hs-tc').selectOption('5+3');
-    await c.locator(`[data-hmode="${mode}"]`).click();
+    if (mode === 'white') await c.locator('[data-hmode="white"]').click();
     await expect(c.locator('#hs-tc')).toHaveValue('5+3'); // the choice of the mode keeps the clock
     await c.locator('[data-hs="start"]').click();
   }
@@ -113,8 +116,8 @@ test.describe('hall', () => {
     await C.page.locator('[data-hv="home"]').click();
     await startHall(C.page, 'black');
     await expect(C.page.locator('#hs-st')).toContainText('Этот режим ещё не включён в облаке');
-    await C.page.locator('[data-hmode="normal"]').click();
-    await C.page.locator('[data-hs="start"]').click();
+    await C.page.locator('[data-hs="back"]').click();
+    await startHall(C.page, 'normal');
     await expect(C.page.locator('.hall-card')).toHaveCount(1);
     for (const x of [C, A, B]) expect(x.errors).toEqual([]);
   });

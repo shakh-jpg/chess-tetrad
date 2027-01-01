@@ -2,7 +2,7 @@
 // Out: ../reports/play_shots/ (or PLAY_SHOTS_OUT). 1280×800, 375×812, 360×780; light and dark. Data are invented.
 import { test, expect } from '@playwright/test';
 import { openApp, goSection, fakeCloud } from './helpers.js';
-import { playWorld, playMove, poll } from './play-helpers.js';
+import { pickMode, playWorld, playMove, poll } from './play-helpers.js';
 
 const OUT = (process.env.PLAY_SHOTS_OUT || '../reports/play_shots').replace(/\/?$/, '/');
 const SIZES = [
@@ -23,6 +23,8 @@ for (const size of SIZES) {
       await openApp(page);
       await goSection(page, 'play');
       await page.screenshot({ path: `${OUT}home-coach-${name}-${theme}.png`, fullPage: true });
+      await pickMode(page, 'engine');
+      await page.screenshot({ path: `${OUT}home-set-${name}-${theme}.png` });
       await page.locator('[data-level="4"]').click();
       await page.locator('#pl-tc').selectOption('10+5');
       await page.locator('#pl-engine-go').click();
@@ -44,6 +46,11 @@ test('hall: setup, the coach\'s boards, a student\'s game (1280 and 375, light a
     const A = await W.open(browser, 'a', { phone: true });
     const c = C.page;
     await goSection(c, 'play');
+    for (const m of ['challenge', 'teams', 'hall-colour']) { await pickMode(c, m); await c.mouse.move(5, 5); await c.screenshot({ path: `${OUT}home-${m}-1280-light.png` }); }
+    await goSection(A.page, 'play'); await A.page.screenshot({ path: `${OUT}home-student-375-light.png`, fullPage: true });
+    await pickMode(A.page, 'teams'); await A.page.screenshot({ path: `${OUT}home-student-teams-375-light.png` });
+    await goSection(A.page, 'tetrad');
+    await pickMode(c, 'hall');
     await c.locator('#pl-hall-new').click();
     await c.locator(`[data-hs-s="${W.sid.d}"]`).uncheck();
     await c.locator('[data-hs="pair"]').click();

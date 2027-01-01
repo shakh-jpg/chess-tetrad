@@ -2,7 +2,7 @@
 // into single games at 5 minutes, a student without a pair (engine, coach). Runs on the real SQL.
 import { test, expect } from '@playwright/test';
 import { goSection } from './helpers.js';
-import { playWorld, playMove, playMoves, poll, NICKS } from './play-helpers.js';
+import { pickMode, playWorld, playMove, playMoves, poll, NICKS } from './play-helpers.js';
 
 const shot = async (page, name) => { if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/' + name + '.png', fullPage: true }); };
 const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
@@ -15,7 +15,7 @@ test.afterEach(async () => { await W.close(); });
 // the coach's setup for `n` students; returns the teams as the keys of the students, seat by seat
 async function setup(c, n, solo) {
   await goSection(c, 'play');
-  await c.locator('#pl-team-new').click();
+  await pickMode(c, 'teams'); await c.locator('#pl-team-new').click();
   await expect(c.locator('[data-hs-s]')).toHaveCount(n);
   await c.locator('[data-hs="pair"]').click();
   if (solo) await c.locator(`[data-solo="${solo}"]`).click();
