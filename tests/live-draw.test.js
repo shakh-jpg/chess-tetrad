@@ -224,12 +224,14 @@ describe('lesson session: drawing while the solution is hidden', () => {
     expect(sS.root.kids.length).toBe(0);                 // still no moves on the student's device
     expect(wire.length).toBe(1);
     expect(wire[0]).toMatch(/^cur /);                    // only the current move and the drawing
-    expect(wire.join('\n')).not.toMatch(/Rd8|Rd7|h6/);
+    // without the random device id: it may hold «h6» by chance
+    const sent = () => wire.join('\n').replace(/"d":"[^"]*"/g, '');
+    expect(sent()).not.toMatch(/Rd8|Rd7|h6/);
     // solving: the coach's solving state and the drawing go together, still without the solution
     cS.mode = 'solve'; cS.solve = { node: cS.root, done: false, wrong: 0, hints: 0, busy: false, msg: '' };
     D.toggleDraw(cS, 'd5', 'd5'); coach.drawChanged(); vi.advanceTimersByTime(150);
     expect(shown(sS)).toEqual({ a: ['d1d8'], m: ['g8', 'd5'] });
     expect(sS.root.kids.length).toBe(0);
-    expect(wire.join('\n')).not.toMatch(/Rd8|Rd7|h6/);
+    expect(sent()).not.toMatch(/Rd8|Rd7|h6/);
   });
 });
