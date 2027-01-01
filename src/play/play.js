@@ -11,7 +11,7 @@
 // No game logic here: engine-game.js / online-game.js; rules, clocks and messages are in their files.
 import { Chess } from '../core/chess.js';
 import { $, esc, lsGet, lsSet } from '../ui/util.js';
-import { fmt } from '../ui/state.js';
+import { fmt, fmtLetters } from '../ui/state.js';
 import { ensureBook } from '../ui/record.js';
 import { newUuid } from '../sync/model.js';
 import { nav } from '../ui/shell.js';
@@ -24,11 +24,14 @@ import { createOnlineGame } from './online-game.js';
 import { createPlayBoard, miniBoardHTML } from './board-ui.js';
 import { cloudPlayBackend, testPlayBackend, playMissing } from './backend.js';
 import { setPlayLock } from './lock.js';
+import { modeHint, lastMoveText } from './modes.js';
 import { PLAY_BOOK, hallBookName, playedItem, engineName } from './save.js';
 
 var BOT_KEY = 'st.play.bot', PREFS_KEY = 'st.play.prefs';
 var NOT_ENABLED = 'Игра с учениками ещё не включена в облаке. Нужно обновление облака (инструкция «Обновление: Играть»).';
+var MODE_NOT_ENABLED = 'Этот режим ещё не включён в облаке: нужно обновление облака. Обычный зал работает: выберите «Обычные».';
 var ERRORS = {
+  bad_mode: 'Такой режим нельзя выбрать.',
   not_found: 'Не найдено. Обновите список.', bad_time: 'Такой контроль времени нельзя выбрать.', too_many: 'Слишком много открытых партий. Дождитесь окончания.',
   twice: 'Один ученик стоит в двух местах.', bad_pairs: 'Пары составлены неверно.', expired: 'Вызов уже не действует.', not_a_coach: 'Нужно войти как тренер.'
 };
@@ -50,7 +53,7 @@ export function createPlay(ctx) {
   function myName() { var p = profile(); return cleanName(role() === 'coach' ? p.display_name : p.nick) || 'Я'; }
   function host() { return $('#play-body'); }
   function shown() { return nav.section() === 'play'; }
-  function prefs() { return Object.assign({ level: 2, color: 'w', tc: 'none', takebacks: '3', sColor: 'w', sTc: '10+5', hTc: '10+5' }, lsGet(PREFS_KEY, {}) || {}); }
+  function prefs() { return Object.assign({ level: 2, color: 'w', mode: 'normal', tc: 'none', takebacks: '3', sColor: 'w', sTc: '10+5', hTc: '10+5' }, lsGet(PREFS_KEY, {}) || {}); }
   function setPrefs(p) { lsSet(PREFS_KEY, Object.assign(prefs(), p)); }
   function gameLive() { return !!(game && game.view().live); }
   function errText(e) { return playMissing(e) ? NOT_ENABLED : 'Нет связи с облаком. Проверьте интернет.'; }
@@ -67,7 +70,7 @@ export function createPlay(ctx) {
   }
   function saveEngineGame(st) {
     var item = playedItem({ id: 'pe-' + st.id, now: Date.now(), sans: st.sans, white: st.myColor === 'w' ? st.me : engineName(st.level), black: st.myColor === 'b' ? st.me : engineName(st.level),
-      result: st.result, event: 'Игра с движком' + (st.takebacks ? ' · возвратов хода: ' + st.takebacks : ''), source: 'engine', level: st.level });
+      result: st.result, event: 'Игра с движком' + (st.mode === 'blind' ? ' · вслепую' : '') + (st.takebacks ? ' · возвратов хода: ' + st.takebacks : ''), source: 'engine', level: st.level });
     // a student's game goes to the coach (student_games, source 'engine')
     if (role() === 'student') { item.shared = true; item.color = st.myColor; item.cloudId = newUuid(); }
     var r = saveItem(PLAY_BOOK, item);
@@ -157,11 +160,13 @@ export function createPlay(ctx) {
     return '<div class="gm">' +
       '<div class="gm-main">' +
       '<div class="gm-player" id="gm-top"></div>' +
+      '<p class="gm-last" id="gm-last" aria-live="polite" hidden></p>' +
       '<div class="board-wrap gm-wrap" id="gm-wrap"></div>' +
       '<div class="gm-player" id="gm-bottom"></div>' +
       '</div>' +
       '<div class="gm-side">' +
       '<p class="gm-status" id="gm-status" aria-live="polite"></p>' +
+      '<p class="hint-note gm-mode" id="gm-mode" hidden></p>' +
       '<div id="gm-offer"></div>' +
       '<div class="gm-moves" id="gm-moves" aria-label="Ходы партии"></div>' +
       '<div class="gm-nav"><button class="btn" data-gm="first" aria-label="К началу">⏮&#xFE0E;</button><button class="btn" data-gm="prev" aria-label="Ход назад">◀&#xFE0E;</button><button class="btn" data-gm="next" aria-label="Ход вперёд">▶&#xFE0E;</button><button class="btn" data-gm="last" aria-label="К последнему ходу">⏭&#xFE0E;</button></div>' +
@@ -240,6 +245,7 @@ export function createPlay(ctx) {
         var cg = currentGame(); var v = cg && cg.view();
         if (v && v.live && viewPly != null) toast('Вы смотрите прошлый ход. Нажмите ⏭, чтобы вернуться к партии.');
       },
+      onIllegal: function () { toast('Так пойти нельзя.'); },
       onMove: function (uci) {
         var cg = currentGame(); if (!cg) return;
         var r = cg.move(uci);
@@ -261,7 +267,13 @@ export function createPlay(ctx) {
     var ply = viewPly == null ? v.ucis.length : viewPly;
     var me = watching ? null : v.myColor;
     var flipped = (me === 'b') !== flip;
-    if (b) b.show({ fen: fenAt(v, viewPly), last: lastOf(v, ply), flipped: flipped, key: ply });
+    // the coach who watches, and everybody after the game, see the ordinary pieces
+    var mode = watching || !v.live ? 'normal' : v.mode || 'normal';
+    if (b) b.show({ fen: fenAt(v, viewPly), last: lastOf(v, ply), flipped: flipped, key: ply, mode: mode });
+    var ml = $('#gm-last'), mh = $('#gm-mode'), lastT = mode !== 'blind' ? '' : !v.sans.length ? 'Ходов пока нет' : (v.turn === v.myColor ? 'Соперник: ' : 'Вы: ') + lastMoveText(v.sans.map(fmtLetters));
+    ml.hidden = !lastT; if (ml.textContent !== lastT) ml.textContent = lastT;
+    var hintT = watching && v.live && v.mode !== 'normal' ? (v.mode === 'blind' ? 'Ученики играют вслепую: у них доска без фигур.' : 'У учеников все фигуры ' + (v.mode === 'white' ? 'белые.' : 'чёрные.')) : modeHint(mode);
+    mh.hidden = !hintT; if (mh.textContent !== hintT) mh.textContent = hintT;
     var topSide = flipped ? 'w' : 'b', botSide = flipped ? 'b' : 'w';
     var lvl = v.kind === 'engine' ? 'уровень ' + v.level : '';
     $('#gm-top').innerHTML = playerHTML(topSide === 'w' ? v.whiteName : v.blackName, topSide, v, v.kind === 'engine' && topSide !== v.myColor ? lvl : '');
@@ -446,6 +458,7 @@ export function createPlay(ctx) {
       '<p class="hint-note">Сила движка:</p>' + segHTML('level', LEVELS.map(function (l) { return [l.n, String(l.n)]; }), p.level) +
       '<p class="hint-note pl-level-name" id="pl-level-name">Уровень ' + p.level + ': ' + esc(LEVEL_NAMES[p.level]) + '</p>' +
       '<p class="hint-note">Вы играете:</p>' + segHTML('color', [['w', 'Белыми'], ['b', 'Чёрными'], ['r', 'Случайно']], p.color) +
+      '<p class="hint-note">Фигуры на доске:</p>' + segHTML('emode', [['normal', 'Видны'], ['blind', 'Вслепую']], p.mode) +
       '<label class="pl-field"><span class="hint-note">Часы:</span>' + tcSelect('pl-tc', p.tc) + '</label>' +
       (role() === 'student' ? '' : '<label class="pl-field"><span class="hint-note">Вернуть ход:</span><select id="pl-tb" class="pl-tc" aria-label="Сколько раз можно вернуть ход">' +
         [['inf', 'без ограничений'], ['3', 'до 3 раз за партию'], ['1', '1 раз за партию'], ['0', 'нельзя']].map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === String(p.takebacks) ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></label>') +
@@ -524,6 +537,7 @@ export function createPlay(ctx) {
     var b;
     if ((b = e.target.closest('[data-level]'))) { setPrefs({ level: +b.getAttribute('data-level') }); renderHome(); return; }
     if ((b = e.target.closest('[data-color]'))) { setPrefs({ color: b.getAttribute('data-color') }); renderHome(); return; }
+    if ((b = e.target.closest('[data-emode]'))) { setPrefs({ mode: b.getAttribute('data-emode') }); renderHome(); return; }
     if ((b = e.target.closest('[data-scolor]'))) { setPrefs({ sColor: b.getAttribute('data-scolor') }); renderHome(); return; }
     if (e.target.closest('#pl-engine-go')) {
       var p = prefs(), tc = tcById(($('#pl-tc') || {}).value || p.tc);
@@ -531,7 +545,7 @@ export function createPlay(ctx) {
       var color = p.color === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : p.color;
       var tbv = role() === 'student' ? '3' : String(($('#pl-tb') || {}).value || p.takebacks);
       setPrefs({ takebacks: tbv });
-      beforeNewGame(function () { startEngine({ level: p.level, color: color, base: tc.base, inc: tc.inc, takebacks: tbv === 'inf' ? null : +tbv }); });
+      beforeNewGame(function () { startEngine({ level: p.level, color: color, mode: p.mode, base: tc.base, inc: tc.inc, takebacks: tbv === 'inf' ? null : +tbv }); });
       return;
     }
     if (e.target.closest('#pl-challenge-go')) { sendChallenge(e.target.closest('#pl-challenge-go')); return; }
@@ -600,14 +614,16 @@ export function createPlay(ctx) {
         }).join('') + '</div>' +
         (pairsState.bye ? '<div class="hs-bye"><span>Без пары:</span><select data-slot="bye" aria-label="Без пары">' + opts(pairsState.bye) + '</select>' +
           segHTML('byemode', [['rest', 'Отдыхает'], ['engine', 'Играет с движком']], pairsState.byeMode) + '</div>' : '') +
-        '</section><section class="play-card"><h3>3. Время</h3><label class="pl-field"><span class="hint-note">Часы:</span>' + tcSelect('hs-tc', p.hTc) + '</label>' +
+        '</section><section class="play-card"><h3>3. Игра</h3><p class="hint-note">Фигуры на доске:</p>' + segHTML('hmode', [['normal', 'Обычные'], ['white', 'Все белые'], ['black', 'Все чёрные'], ['blind', 'Вслепую']], pairsState.mode) +
+        '<p class="hint-note" id="hs-mode">' + ({ normal: 'Обычная партия.', blind: 'Ученики играют без фигур на доске: ход соперника написан словами. Вы видите фигуры.' }[pairsState.mode] || 'Ученики видят все фигуры одного цвета и запоминают, где чьи. Вы видите обычные цвета.') + '</p><label class="pl-field"><span class="hint-note">Часы:</span>' + tcSelect('hs-tc', p.hTc) + '</label>' +
         '<label class="pl-field"><span class="hint-note">Название (необязательно):</span><input id="hs-title" maxlength="80" placeholder="Например: Среда, 1 тур" value="' + esc(pairsState.title || '') + '"></label>' +
         '<p class="status" id="hs-st"></p><button class="btn primary" data-hs="start">Запустить зал</button></section>';
     }
     return html;
   }
   function onHallSetupClick(e) {
-    var b = e.target.closest('[data-hs]'), sw = e.target.closest('[data-swap]'), bm = e.target.closest('[data-byemode]');
+    var b = e.target.closest('[data-hs]'), sw = e.target.closest('[data-swap]'), bm = e.target.closest('[data-byemode]'), hm = e.target.closest('[data-hmode]');
+    if (hm && pairsState) { pairsState.mode = hm.getAttribute('data-hmode'); render(); return; }
     if (sw && pairsState) { var pr = pairsState.pairs[+sw.getAttribute('data-swap')]; var t = pr.w; pr.w = pr.b; pr.b = t; render(); return; }
     if (bm && pairsState) { pairsState.byeMode = bm.getAttribute('data-byemode'); render(); return; }
     if (!b) return;
@@ -617,7 +633,7 @@ export function createPlay(ctx) {
       var ids = Array.prototype.filter.call(host().querySelectorAll('[data-hs-s]'), function (c) { return c.checked; }).map(function (c) { return c.getAttribute('data-hs-s'); });
       if (ids.length < 2) { toast('Выберите хотя бы двух учеников.'); return; }
       var pu = pairUp(ids);
-      pairsState = { ids: ids, pairs: pu.pairs, bye: pu.bye, byeMode: 'rest', title: pairsState ? pairsState.title : '' };
+      pairsState = { ids: ids, pairs: pu.pairs, bye: pu.bye, byeMode: 'rest', title: pairsState ? pairsState.title : '', mode: pairsState ? pairsState.mode : 'normal' };
       render(); return;
     }
     if (a === 'start') startHall(b);
@@ -635,6 +651,7 @@ export function createPlay(ctx) {
       render();
     }
     if (e.target.id === 'hs-title' && pairsState) pairsState.title = e.target.value;
+    if (e.target.id === 'hs-tc') setPrefs({ hTc: e.target.value }); // the form is drawn again after every choice
   }
   function startHall(btn) {
     var st = $('#hs-st'), tc = tcById(($('#hs-tc') || {}).value || prefs().hTc), title = cleanName(($('#hs-title') || {}).value, 80);
@@ -642,11 +659,13 @@ export function createPlay(ctx) {
     var err = checkPairs(pairsState.pairs, pairsState.bye);
     if (err) { st.className = 'status bad'; st.textContent = err; return; }
     btn.disabled = true; st.className = 'status'; st.textContent = 'Запускаю…';
-    backend.rpc('play_start_hall', { p_title: title, p_base: tc.base, p_inc: tc.inc, p_pairs: pairsState.pairs, p_bye: pairsState.bye || null, p_bye_mode: pairsState.bye ? pairsState.byeMode : null }).then(function (r) {
+    // an ordinary hall goes the old way: it works before the cloud gets the update with the modes
+    var special = pairsState.mode !== 'normal';
+    backend.rpc(special ? 'play_start_hall_mode' : 'play_start_hall', Object.assign(special ? { p_mode: pairsState.mode } : {}, { p_title: title, p_base: tc.base, p_inc: tc.inc, p_pairs: pairsState.pairs, p_bye: pairsState.bye || null, p_bye_mode: pairsState.bye ? pairsState.byeMode : null })).then(function (r) {
       if (!r || !r.ok) { btn.disabled = false; st.className = 'status bad'; st.textContent = ERRORS[r && r.error] || 'Не удалось запустить зал.'; return; }
       toast('Зал запущен: партий ' + r.games.length + '. Ученики увидят свою партию в «Играть».');
       poll().then(function () { openHall(r.hall_id); });
-    }, function (e) { btn.disabled = false; st.className = 'status bad'; st.textContent = errText(e); });
+    }, function (e) { btn.disabled = false; st.className = 'status bad'; st.textContent = special && playMissing(e) ? MODE_NOT_ENABLED : errText(e); });
   }
   function hallOf(id) { return my.halls.filter(function (h) { return h.id === id; })[0] || null; }
   function openHall(id) {

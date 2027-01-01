@@ -103,7 +103,7 @@ export function createOnlineGame(o) {
       loaded: !!row, pending: !!pending, illegal: illegal, net: status, opponentHere: opponentHere,
       clock: row ? clockView({ base_s: row.base_s, white_ms: row.white_ms, black_ms: row.black_ms, last_move_ms: row.last_move_ms, turn: g.turn(), live: isLive() && !illegal }, clock.now()) : { on: false, w: 0, b: 0, running: null },
       base_s: row ? row.base_s : 0, inc_s: row ? row.inc_s : 0, drawOffer: row ? row.draw_offer : null, takeback: takebackView(),
-      whiteName: row ? row.white_name : '', blackName: row ? row.black_name : '', hallId: row ? row.hall_id : null
+      whiteName: row ? row.white_name : '', blackName: row ? row.black_name : '', hallId: row ? row.hall_id : null, mode: row ? row.mode : 'normal'
     };
   }
 

@@ -3,17 +3,18 @@
 // (a reload or a closed tab continues the game; the clocks went on meanwhile, as at a real board).
 import { replay, playUci, endCode, resultOfEnd, flagResult, resignResult, uciOf, START_FEN } from './rules.js';
 import { clockView, afterMove } from './clock.js';
+import { cleanMode } from './modes.js';
 import { Chess } from '../core/chess.js';
 
 /**
  * @param {{ bot: any, now?: () => number, onChange?: () => void, onEnd?: (st: any) => void,
- *   state?: any, takebacks?: number|null, level?: number, color?: 'w'|'b', base?: number, inc?: number, id?: string, me?: string }} o
+ *   state?: any, takebacks?: number|null, level?: number, color?: 'w'|'b', base?: number, inc?: number, id?: string, me?: string, mode?: string }} o
  */
 export function createEngineGame(o) {
   var now = o.now || Date.now;
   var st = o.state || {
     id: o.id || ('e' + now().toString(36) + Math.random().toString(36).slice(2, 6)), kind: 'engine', level: o.level || 1,
-    myColor: o.color === 'b' ? 'b' : 'w', me: o.me || 'Я', base_s: o.base || 0, inc_s: o.inc || 0, startFen: START_FEN,
+    myColor: o.color === 'b' ? 'b' : 'w', mode: cleanMode(o.mode), me: o.me || 'Я', base_s: o.base || 0, inc_s: o.inc || 0, startFen: START_FEN,
     ucis: [], sans: [], result: '*', reason: null, live: true, startedAt: now(),
     white_ms: o.base ? o.base * 1000 : null, black_ms: o.base ? o.base * 1000 : null, last_move_ms: now(),
     takebacks: 0, takebackMax: o.takebacks == null ? null : o.takebacks // null: no limit; 0: not allowed
@@ -159,7 +160,7 @@ export function createEngineGame(o) {
         kind: 'engine', id: st.id, myColor: st.myColor, level: st.level, startFen: st.startFen, ucis: st.ucis, sans: st.sans,
         fen: g.fen(), turn: turn(), live: st.live, result: st.result, reason: st.reason, thinking: thinking,
         takeback: { pending: tb.status === 'pending', note: tb.note },
-        clock: clockView(clockState(), now()), base_s: st.base_s, inc_s: st.inc_s, drawOffer: null,
+        clock: clockView(clockState(), now()), base_s: st.base_s, inc_s: st.inc_s, drawOffer: null, mode: cleanMode(st.mode),
         whiteName: st.myColor === 'w' ? st.me : 'Движок', blackName: st.myColor === 'b' ? st.me : 'Движок'
       };
     }

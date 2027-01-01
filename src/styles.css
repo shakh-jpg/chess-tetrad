@@ -782,6 +782,12 @@ a.btn { text-decoration: none; color: inherit; }
 .gm-clock.low { color: var(--bad); }
 .gm-clock.run.low { background: var(--bad); color: var(--bad-ink); border-color: var(--bad); }
 .gm-turn { font-size: 13px; color: var(--accent); font-weight: 600; }
+.gm-last { margin: 0; text-align: center; font: 600 24px/1.25 var(--f-mono); }
+.gm-last:not([hidden]) + .gm-wrap { max-width: min(100%, calc(100dvh - 245px)); } /* the line takes its height from the board */
+.gm-mode { margin: 0; }
+/* blind: the names of the squares are what the player looks at */
+.pb-board[data-mode="blind"] .co { font-size: 32px; }
+.pb-board[data-mode="blind"] .co:not([text-anchor]) { transform: translateY(14px); }
 .gm-side { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
 .gm-status { margin: 0; font-weight: 600; font-size: 15px; }
 .gm-moves { display: grid; grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1fr); gap: 2px 4px; max-height: 30vh; overflow: auto; font-family: var(--f-mono); align-items: center; }
@@ -815,6 +821,7 @@ a.btn { text-decoration: none; color: inherit; }
 @media (max-width: 899px) {
   .gm { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .gm-wrap { max-width: min(100%, calc(100dvh - 250px)); }
+  .gm-last:not([hidden]) + .gm-wrap { max-width: min(100%, calc(100dvh - 295px)); }
   .gm-side { padding: 10px; }
   .gm-moves { max-height: 22vh; }
   .gm-clock { font-size: 20px; min-width: 84px; }

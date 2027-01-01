@@ -20,4 +20,9 @@ export function fmt(san) {
     var M = S.notation === 'fig' ? FIGS : RUS;
     return san.replace(/^[KQRBN]/, function (c) { return M[c]; }).replace(/=([QRBN])/, function (_, c) { return '=' + M[c]; });
   }
+  /** Always with letters (Фb3, or Qb3 in the English notation), for reading a move without the board. */
+  export function fmtLetters(san) {
+    if (!san || S.notation === 'en') return san || '';
+    return san.replace(/[KQRBN]/g, function (c) { return RUS[c]; });
+  }
 

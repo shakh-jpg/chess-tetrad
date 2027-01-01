@@ -11,7 +11,7 @@ const MIGRATIONS = ['20261114000001_init.sql', '20261116000001_student_password.
   '20261122000001_attempts.sql', '20261122000002_parent_consent.sql', '20261122000003_cleanup.sql', '20261123000001_student_games.sql',
   '20261126000001_play.sql', '20261130000001_takeback.sql',
   // the security fixes of 13.12 (takeback pause after a cancel, the request time given back)
-  '20261213000001_security.sql', '20261227000001_move_check.sql'];
+  '20261213000001_security.sql', '20261227000001_move_check.sql', '20270101000001_play_modes.sql'];
 
 export async function createPlayDb() {
   const db = await PGlite.create({ extensions: { pgcrypto } });

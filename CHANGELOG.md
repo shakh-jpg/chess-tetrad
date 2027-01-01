@@ -7,6 +7,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- «Играть»: «вслепую» (against the engine and in the hall: no pieces on the board, the last move is written above it) and
+  «одним цветом» (in the hall: all pieces white or all black). The player's board does not tell whose piece it is or where
+  it can go; the coach sees the usual board, and so do the players after the game. The hall modes need the SQL
+  `20270101000001_play_modes.sql`; before it an ordinary hall works as it did.
 - Scan: when a scan ends, the games it found go into the book by themselves («собрана сама, не проверена»; doubtful moves
   are «?», a game whose moves break off says «не хватает ходов»). «Партия верна» on the review screen confirms one.
   Diagrams confirmed earlier and the students' progress stay next to the game; a deleted game does not come back.

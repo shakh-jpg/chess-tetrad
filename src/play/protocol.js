@@ -10,6 +10,7 @@
 //                 'sync' {}                       (something else changed: resign, draw offer, result)
 import { validTc } from './clock.js';
 import { isUci } from './rules.js';
+import { cleanMode } from './modes.js';
 
 export var UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 var FEN_RE = /^[1-8pnbrqkPNBRQK/]{15,71} [wb] (-|[KQkq]{1,4}) (-|[a-h][36]) [0-9]{1,3} [0-9]{1,4}$/;
@@ -54,6 +55,7 @@ export function isId(v) { return typeof v === 'string' && UUID_RE.test(v); }
  * @property {number} tb_wait_ms
  * @property {number} tb_w
  * @property {number} tb_b
+ * @property {import('./modes.js').PlayMode} mode how the players see the pieces
  * @property {string} white_name
  * @property {string} black_name
  * @property {number|null} now_ms
@@ -78,7 +80,7 @@ export function cleanGame(r) {
     base_s: base, inc_s: inc, start_fen: typeof r.start_fen === 'string' && FEN_RE.test(r.start_fen) ? r.start_fen : 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
     moves: moves, sans: sans,
     white_ms: num(r.white_ms), black_ms: num(r.black_ms), last_move_ms: num(r.last_move_ms),
-    draw_offer: side(r.draw_offer), my_side: side(r.my_side),
+    draw_offer: side(r.draw_offer), my_side: side(r.my_side), mode: cleanMode(r.mode),
     tb_ok: r.tb_ok === true, tb_by: side(r.tb_by), tb_left_ms: Math.max(0, num(r.tb_left_ms) || 0), tb_wait_ms: Math.max(0, num(r.tb_wait_ms) || 0),
     tb_w: Math.max(0, Math.min(99, num(r.tb_w) || 0)), tb_b: Math.max(0, Math.min(99, num(r.tb_b) || 0)),
     white_name: cleanName(r.white_name) || '?', black_name: cleanName(r.black_name) || '?', now_ms: num(r.now_ms)
